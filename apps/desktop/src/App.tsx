@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Amount } from "@/components/amount";
 import { Connections } from "@/components/connections";
+import { NetWorth } from "@/components/net-worth";
 import { Rules } from "@/components/rules";
 import { Spending } from "@/components/spending";
 import { Transactions } from "@/components/transactions";
@@ -44,18 +45,7 @@ export default function App() {
       )}
 
       {data && data.accounts.length > 0 && (
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {Object.entries(data.net_worth).map(([currency, total]) => (
-            <Card key={currency}>
-              <CardHeader>
-                <CardDescription>Net worth · {currency}</CardDescription>
-                <CardTitle className="text-3xl">
-                  <Amount value={total} currency={currency} />
-                </CardTitle>
-              </CardHeader>
-            </Card>
-          ))}
-        </section>
+        <NetWorth netWorth={data.net_worth} history={data.history} changes={data.changes} />
       )}
 
       {data && data.accounts.length > 0 && (

@@ -14,9 +14,11 @@ use uuid::Uuid;
 pub mod budgets;
 pub mod categories;
 pub mod demo;
+pub mod history;
 
 pub use budgets::{Budget, BudgetLine};
 pub use categories::{Category, CategoryKind, CategoryTotal, Rule};
+pub use history::{Change, NetWorthPoint, Snapshot};
 
 /// Time-ordered id (UUIDv7): sortable, and safe to create on any device without a server.
 pub fn new_id() -> Uuid {

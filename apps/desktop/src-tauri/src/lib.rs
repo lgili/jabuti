@@ -8,8 +8,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::{Datelike, Local, Months};
 use jabuti_core::budgets::{budget_lines, parse_amount};
 use jabuti_core::categories::spending_by_category;
+use jabuti_core::history::{changes, net_worth_history};
 use jabuti_core::{
-    Account, BankConnection, Budget, BudgetLine, Category, Rule, Transaction, demo, net_worth,
+    Account, BankConnection, Budget, BudgetLine, Category, Change, NetWorthPoint, Rule,
+    Transaction, demo, net_worth,
 };
 use jabuti_storage::Store;
 use rust_decimal::Decimal;
@@ -26,6 +28,10 @@ struct Dashboard {
     accounts: Vec<Account>,
     /// Currency -> total, as decimal strings (summed in Rust, never in JS).
     net_worth: BTreeMap<String, Decimal>,
+    /// Daily net worth per currency, oldest first.
+    history: Vec<NetWorthPoint>,
+    /// Net worth change over 30/90/365 days and all time, per currency.
+    changes: Vec<Change>,
     transactions: Vec<Transaction>,
     connections: Vec<BankConnection>,
     categories: Vec<Category>,
@@ -72,10 +78,13 @@ fn keychain(owner: &str) -> Result<keyring::Entry, String> {
 
 #[tauri::command]
 fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
-    let store = db.0.lock().map_err(err)?;
+    let mut store = db.0.lock().map_err(err)?;
+    let today = Local::now().date_naive();
+    // Opening the app (or refreshing after a sync) is what builds the daily history.
+    store.record_snapshots(today).map_err(err)?;
+    let history = net_worth_history(&store.list_snapshots().map_err(err)?);
     let accounts = store.list_accounts().map_err(err)?;
     let categories = store.list_categories().map_err(err)?;
-    let today = Local::now().date_naive();
     let month = today.with_day(1).unwrap_or(today);
     let next = month.checked_add_months(Months::new(1)).unwrap_or(month);
     let this_month = store.transactions_between(month, next).map_err(err)?;
@@ -94,6 +103,8 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
     }
     Ok(Dashboard {
         net_worth: net_worth(&accounts),
+        changes: changes(&history, today),
+        history,
         accounts,
         transactions: store.recent_transactions(100).map_err(err)?,
         connections: store.list_connections().map_err(err)?,
@@ -116,8 +127,13 @@ fn load_demo_data(db: State<'_, Db>) -> Result<(), String> {
     for a in &accounts {
         store.upsert_account(a).map_err(err)?;
     }
-    let txs = demo::transactions(&accounts, Local::now().date_naive());
-    store.import_transactions(&txs).map_err(err)?;
+    let today = Local::now().date_naive();
+    store
+        .import_transactions(&demo::transactions(&accounts, today))
+        .map_err(err)?;
+    store
+        .upsert_snapshots(&demo::snapshots(&accounts, today))
+        .map_err(err)?;
     Ok(())
 }
 

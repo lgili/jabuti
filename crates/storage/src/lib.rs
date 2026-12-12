@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use jabuti_core::categories::{categorize, defaults};
 use jabuti_core::{
     Account, AccountKind, BankConnection, Budget, Category, CategoryKind, NaiveDate, Rule,
-    Transaction, new_id,
+    Snapshot, Transaction, new_id,
 };
 use rusqlite::types::Type;
 use rusqlite::{Connection, Row, params};
@@ -93,6 +93,18 @@ CREATE TABLE budgets (
     amount      TEXT NOT NULL,
     updated_at  INTEGER NOT NULL,
     deleted_at  INTEGER
+) STRICT;
+"#,
+    r#"
+CREATE TABLE balance_snapshots (
+    id         TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id),
+    date       TEXT NOT NULL,
+    currency   TEXT NOT NULL,
+    balance    TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    UNIQUE (account_id, date)
 ) STRICT;
 "#,
 ];
@@ -232,6 +244,69 @@ impl Store {
             params![id.to_string(), now_ms()],
         )?;
         Ok(())
+    }
+
+    /// Stores today's balance of every account (the day's last write wins).
+    pub fn record_snapshots(&mut self, date: NaiveDate) -> Result<()> {
+        let snapshots: Vec<Snapshot> = self
+            .list_accounts()?
+            .into_iter()
+            .map(|a| Snapshot {
+                account_id: a.id,
+                date,
+                currency: a.currency,
+                balance: a.balance,
+            })
+            .collect();
+        self.upsert_snapshots(&snapshots)
+    }
+
+    pub fn upsert_snapshots(&mut self, snapshots: &[Snapshot]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO balance_snapshots
+                    (id, account_id, date, currency, balance, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(account_id, date) DO UPDATE SET
+                    currency = excluded.currency, balance = excluded.balance,
+                    updated_at = excluded.updated_at, deleted_at = NULL",
+            )?;
+            let now = now_ms();
+            for s in snapshots {
+                let id = jabuti_core::stable_id(&format!("snapshot:{}:{}", s.account_id, s.date));
+                stmt.execute(params![
+                    id.to_string(),
+                    s.account_id.to_string(),
+                    s.date.to_string(),
+                    s.currency,
+                    s.balance.to_string(),
+                    now
+                ])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// Snapshots of accounts that still exist, oldest first.
+    // shortcut: a deleted account drops out of the whole history; keep its past instead
+    // once accounts can be closed (balance goes to zero on the closing date).
+    pub fn list_snapshots(&self) -> Result<Vec<Snapshot>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.account_id, s.date, s.currency, s.balance
+             FROM balance_snapshots s JOIN accounts a ON a.id = s.account_id
+             WHERE s.deleted_at IS NULL AND a.deleted_at IS NULL
+             ORDER BY s.date",
+        )?;
+        stmt.query_map([], |row| {
+            Ok(Snapshot {
+                account_id: parse(row, 0, Uuid::parse_str)?,
+                date: parse(row, 1, NaiveDate::from_str)?,
+                currency: row.get(2)?,
+                balance: parse(row, 3, Decimal::from_str)?,
+            })
+        })?
+        .collect()
     }
 
     pub fn list_budgets(&self) -> Result<Vec<Budget>> {
@@ -749,5 +824,20 @@ mod tests {
         assert!(store.list_budgets().unwrap().is_empty());
         store.set_budget(&b).unwrap();
         assert_eq!(store.list_budgets().unwrap(), vec![b]);
+    }
+
+    #[test]
+    fn daily_snapshot_keeps_the_last_balance_of_the_day() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut a = demo::accounts().remove(0);
+        store.upsert_account(&a).unwrap();
+        let day: NaiveDate = "2026-12-12".parse().unwrap();
+        store.record_snapshots(day).unwrap();
+        a.balance = "10.01".parse().unwrap();
+        store.upsert_account(&a).unwrap();
+        store.record_snapshots(day).unwrap();
+        let got = store.list_snapshots().unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].date, got[0].balance), (day, a.balance));
     }
 }

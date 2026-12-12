@@ -60,9 +60,25 @@ export interface BankConnection {
   last_error: string | null;
 }
 
+export interface NetWorthPoint {
+  date: string;
+  currency: string;
+  total: string;
+}
+
+export interface Change {
+  currency: string;
+  /** Window in days; 0 = all history. */
+  days: number;
+  start: string;
+  delta: string;
+}
+
 export interface Dashboard {
   accounts: Account[];
   net_worth: Record<string, string>;
+  history: NetWorthPoint[];
+  changes: Change[];
   transactions: Transaction[];
   connections: BankConnection[];
   categories: Category[];

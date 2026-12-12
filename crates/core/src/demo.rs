@@ -2,7 +2,7 @@
 
 use chrono::{Days, NaiveDate};
 
-use crate::{Account, AccountKind, Transaction, new_id};
+use crate::{Account, AccountKind, Snapshot, Transaction, new_id};
 
 /// A month of fake activity on the demo checking account and card, dated relative to `today`.
 pub fn transactions(accounts: &[Account], today: NaiveDate) -> Vec<Transaction> {
@@ -87,4 +87,55 @@ pub fn accounts() -> Vec<Account> {
             "1250.00",
         ),
     ]
+}
+
+/// A year of daily balances per demo account, ending at each account's current balance.
+/// Fake curves: investments grow with some wobble, savings get monthly deposits, checking and
+/// card swing with the monthly salary/bill cycle.
+pub fn snapshots(accounts: &[Account], today: NaiveDate) -> Vec<Snapshot> {
+    use std::f64::consts::TAU;
+    let mut out = Vec::new();
+    for a in accounts {
+        let now: f64 = a.balance.to_string().parse().unwrap_or(0.0);
+        for d in 0..=365u64 {
+            let t = d as f64;
+            let cycle = (TAU * t / 30.0).cos(); // 1 today, swings monthly
+            let v = match a.kind {
+                AccountKind::Investment => {
+                    now * (1.0 - 0.14 * t / 365.0) * (1.0 + 0.02 * (t / 9.0).sin())
+                }
+                AccountKind::Savings => (now - 500.0 * (t / 30.0).floor()).max(0.0),
+                AccountKind::CreditCard => now * (0.6 + 0.4 * cycle),
+                AccountKind::Checking | AccountKind::Cash => {
+                    now * (1.0 - 0.1 * t / 365.0) * (0.8 + 0.2 * cycle)
+                }
+            };
+            out.push(Snapshot {
+                account_id: a.id,
+                date: today - Days::new(d),
+                currency: a.currency.clone(),
+                balance: format!("{v:.2}").parse().expect("formatted decimal"),
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demo_history_ends_at_current_balances() {
+        let accounts = accounts();
+        let today: NaiveDate = "2026-12-12".parse().unwrap();
+        let snaps = snapshots(&accounts, today);
+        for a in &accounts {
+            let last = snaps
+                .iter()
+                .find(|s| s.account_id == a.id && s.date == today)
+                .unwrap();
+            assert_eq!(last.balance, a.balance, "{}", a.name);
+        }
+    }
 }

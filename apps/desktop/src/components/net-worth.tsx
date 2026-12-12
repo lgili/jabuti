@@ -1,0 +1,171 @@
+import { TrendingDown, TrendingUp } from "lucide-react";
+import { useState } from "react";
+import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
+
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import { type ChartConfig, ChartContainer, ChartTooltip } from "@/components/ui/chart";
+import type { Change, NetWorthPoint } from "@/lib/api";
+import { formatMoney, isNegative } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+const RANGES: [number, string, string][] = [
+  [30, "1M", "past month"],
+  [90, "3M", "past 3 months"],
+  [365, "1Y", "past year"],
+  [0, "All", "all time"],
+];
+
+const config = { value: { label: "Net worth", color: "var(--chart-1)" } } satisfies ChartConfig;
+
+const fullDate = (iso: string) =>
+  new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(
+    new Date(iso),
+  );
+
+function daysAgo(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return d.toLocaleDateString("en-CA"); // YYYY-MM-DD in local time
+}
+
+interface Point {
+  date: string;
+  /** For plotting only. */
+  value: number;
+  /** Exact decimal string, for display. */
+  label: string;
+}
+
+function PointTooltip({ active, payload, currency }: { active?: boolean; payload?: { payload: Point }[]; currency: string }) {
+  const p = active && payload?.[0]?.payload;
+  if (!p) return null;
+  return (
+    <div className="bg-background rounded-lg border px-3 py-2 text-xs shadow-xl">
+      <p className="text-sm font-semibold tabular-nums">{formatMoney(p.label, currency)}</p>
+      <p className="text-muted-foreground">{fullDate(p.date)}</p>
+    </div>
+  );
+}
+
+export function NetWorth({
+  netWorth,
+  history,
+  changes,
+}: {
+  netWorth: Record<string, string>;
+  history: NetWorthPoint[];
+  changes: Change[];
+}) {
+  const currencies = Object.keys(netWorth);
+  const [currency, setCurrency] = useState(currencies.includes("BRL") ? "BRL" : currencies[0]);
+  const [range, setRange] = useState(365);
+  if (!currency || !netWorth[currency]) return null;
+
+  const from = range ? daysAgo(range) : "";
+  const data: Point[] = history
+    .filter((p) => p.currency === currency && p.date >= from)
+    .map((p) => ({ date: p.date, value: Number(p.total), label: p.total }));
+  const change = changes.find((c) => c.currency === currency && c.days === range);
+  const down = change ? isNegative(change.delta) : false;
+  // Percent is display-only; the amounts themselves come exact from Rust.
+  const pct = change && Number(change.start) !== 0 ? (Number(change.delta) / Math.abs(Number(change.start))) * 100 : null;
+  const compact = new Intl.NumberFormat(undefined, { style: "currency", currency, notation: "compact" });
+  const rangeLabel = RANGES.find(([d]) => d === range)?.[2];
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <CardDescription>Net worth</CardDescription>
+          <p className="text-5xl font-semibold tracking-tight tabular-nums">{formatMoney(netWorth[currency], currency)}</p>
+          {change && (
+            <p
+              className={cn(
+                "flex items-center gap-1 text-sm tabular-nums",
+                down ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400",
+              )}
+            >
+              {down ? <TrendingDown className="size-4" /> : <TrendingUp className="size-4" />}
+              {down ? "" : "+"}
+              {formatMoney(change.delta, currency)}
+              {pct !== null && ` (${down ? "" : "+"}${pct.toFixed(1)}%)`}
+              <span className="text-muted-foreground"> · {rangeLabel}</span>
+            </p>
+          )}
+        </div>
+        <div className="flex flex-col items-end gap-2">
+          {currencies.length > 1 && (
+            <div className="flex gap-1" role="group" aria-label="Currency">
+              {currencies.map((c) => (
+                <Button key={c} size="sm" variant={c === currency ? "secondary" : "ghost"} onClick={() => setCurrency(c)}>
+                  {c}
+                </Button>
+              ))}
+            </div>
+          )}
+          <div className="flex gap-1" role="group" aria-label="Time range">
+            {RANGES.map(([days, label]) => (
+              <Button
+                key={label}
+                size="sm"
+                variant={days === range ? "secondary" : "ghost"}
+                onClick={() => setRange(days)}
+                aria-pressed={days === range}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {data.length < 2 ? (
+          <p className="text-muted-foreground py-8 text-center text-sm">
+            History builds up from today: Jabuti saves a snapshot of your balances every day it runs.
+          </p>
+        ) : (
+          <ChartContainer config={config} className="aspect-auto h-56 w-full">
+            <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+              <CartesianGrid vertical={false} strokeWidth={1} />
+              <XAxis
+                dataKey="date"
+                tickLine={false}
+                axisLine={false}
+                minTickGap={48}
+                tickMargin={8}
+                tickFormatter={(d: string) =>
+                  new Intl.DateTimeFormat(undefined, {
+                    day: range && range <= 90 ? "numeric" : undefined,
+                    month: "short",
+                    timeZone: "UTC",
+                  }).format(new Date(d))
+                }
+              />
+              <YAxis
+                domain={["auto", "auto"]}
+                tickLine={false}
+                axisLine={false}
+                width={64}
+                tickFormatter={(v: number) => compact.format(v)}
+              />
+              <ChartTooltip cursor={{ strokeWidth: 1 }} content={<PointTooltip currency={currency} />} />
+              <Line
+                dataKey="value"
+                type="monotone"
+                stroke="var(--color-value)"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                dot={false}
+                // Morphing one range into another draws shapes that never existed.
+                isAnimationActive={false}
+                activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }}
+              />
+            </LineChart>
+          </ChartContainer>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
