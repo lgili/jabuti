@@ -138,16 +138,16 @@ pub fn defaults() -> (Vec<Category>, Vec<Rule>) {
     use CategoryKind::*;
     #[rustfmt::skip]
     let table: &[(&str, &str, CategoryKind, &[&str])] = &[
-        ("groceries", "Groceries", Expense, &["supermercado", "mercado", "carrefour", "pao de acucar", "assai", "atacadao", "hortifruti", "sams club"]),
+        ("groceries", "Groceries", Expense, &["supermercado", "supermercados", "mercado", "carrefour", "pao de acucar", "assai", "atacadao", "hortifruti", "sams club", "sams", "giassi", "angeloni", "zaffari", "big"]),
         ("restaurants", "Restaurants & delivery", Expense, &["ifood", "rappi", "restaurante", "padaria", "lanchonete", "mcdonalds", "starbucks"]),
-        ("transport", "Transport", Expense, &["uber", "99app", "posto", "shell", "ipiranga", "estacionamento", "sem parar", "conectcar", "metro"]),
+        ("transport", "Transport", Expense, &["uber", "99app", "didi", "posto", "shell", "ipiranga", "petrobras", "petrobrasprem", "estacionamento", "sem parar", "conectcar", "nutag", "veloe", "metro"]),
         ("housing", "Housing", Expense, &["aluguel", "condominio", "quintoandar"]),
         ("utilities", "Bills & utilities", Expense, &["enel", "sabesp", "copel", "cemig", "light", "comgas", "vivo", "claro", "tim"]),
-        ("health", "Health", Expense, &["farmacia", "drogaria", "drogasil", "droga raia", "unimed", "amil", "hospital", "laboratorio"]),
+        ("health", "Health", Expense, &["farmacia", "drogaria", "drogasil", "droga raia", "unimed", "amil", "hospital", "laboratorio", "wellhub", "gympass", "academia"]),
         ("education", "Education", Expense, &["escola", "faculdade", "curso", "udemy", "alura"]),
         ("shopping", "Shopping", Expense, &["mercadolivre", "mercado livre", "amazon", "shopee", "magalu", "aliexpress", "shein", "renner"]),
-        ("leisure", "Leisure", Expense, &["cinema", "ingresso", "steam", "playstation"]),
-        ("subscriptions", "Subscriptions", Expense, &["netflix", "spotify", "disney", "youtube", "amazon prime", "icloud", "apple com bill"]),
+        ("leisure", "Leisure", Expense, &["cinema", "ingresso", "steam", "playstation", "sesc", "parque"]),
+        ("subscriptions", "Subscriptions", Expense, &["netflix", "spotify", "disney", "youtube", "amazon prime", "icloud", "apple com bill", "applecombill", "google one", "github", "openai", "chatgpt", "anthropic", "claude", "digitalocean"]),
         ("travel", "Travel", Expense, &["airbnb", "booking", "latam", "azul", "gol", "hotel"]),
         ("fees", "Taxes & fees", Expense, &["iof", "tarifa", "juros", "anuidade", "iptu", "ipva", "darf"]),
         ("other_expense", "Other", Expense, &[]),
@@ -155,8 +155,8 @@ pub fn defaults() -> (Vec<Category>, Vec<Rule>) {
         ("investment_income", "Investment income", Income, &["rendimento", "rendimentos", "dividendos", "proventos", "jcp", "juros sobre capital"]),
         ("other_income", "Other income", Income, &[]),
         ("transfers", "Transfers", Transfer, &["pix", "ted", "transferencia"]),
-        ("card_payment", "Card payment", Transfer, &["fatura"]),
-        ("investments", "Investments", Transfer, &["aplicacao", "resgate", "cdb", "tesouro direto"]),
+        ("card_payment", "Card payment", Transfer, &["fatura", "pagamento recebido"]),
+        ("investments", "Investments", Transfer, &["aplicacao", "resgate", "cdb", "tesouro direto", "recebido de investimentos", "consorcio"]),
     ];
     let mut categories = Vec::new();
     let mut rules = Vec::new();
@@ -197,6 +197,9 @@ mod tests {
             ("MERCADOLIVRE*LOJA", Some("Shopping")), // not "mercado" (groceries)
             ("Estimativa", None),                    // "tim" must be a whole word
             ("Loja do Zé", None),
+            ("Transação de NuTag", Some("Transport")),
+            ("Pagamento recebido", Some("Card payment")), // card side of a bill payment
+            ("Supermercados Imperatr", Some("Groceries")),
         ];
         for (description, want) in cases {
             assert_eq!(

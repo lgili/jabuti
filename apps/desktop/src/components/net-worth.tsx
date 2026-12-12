@@ -66,7 +66,8 @@ export function NetWorth({
   const data: Point[] = history
     .filter((p) => p.currency === currency && p.date >= from)
     .map((p) => ({ date: p.date, value: Number(p.total), label: p.total }));
-  const change = changes.find((c) => c.currency === currency && c.days === range);
+  // A single snapshot has nothing to compare against: "+R$0.00" would be noise.
+  const change = data.length < 2 ? undefined : changes.find((c) => c.currency === currency && c.days === range);
   const down = change ? isNegative(change.delta) : false;
   // Percent is display-only; the amounts themselves come exact from Rust.
   const pct = change && Number(change.start) !== 0 ? (Number(change.delta) / Math.abs(Number(change.start))) * 100 : null;

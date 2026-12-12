@@ -172,6 +172,7 @@ fn import_statement(
     bytes: &[u8],
     csv: Option<CsvTarget>,
 ) -> Result<ImportOutcome, String> {
+    clear_demo(store)?;
     let text = jabuti_import::decode(bytes);
     let mut out = ImportOutcome {
         accounts: Vec::new(),
@@ -303,7 +304,8 @@ fn add_connection(db: State<'_, Db>, owner: String, item_id: String) -> Result<(
     if load_credentials(owner).is_err() {
         return Err(format!("save {owner}'s Pluggy credentials first"));
     }
-    let store = db.0.lock().map_err(err)?;
+    let mut store = db.0.lock().map_err(err)?;
+    clear_demo(&mut store)?;
     if store
         .list_connections()
         .map_err(err)?
@@ -330,6 +332,12 @@ fn add_connection(db: State<'_, Db>, owner: String, item_id: String) -> Result<(
 /// Each keychain read can make macOS ask for the login password, so read once per person per run.
 static CREDENTIALS: LazyLock<Mutex<HashMap<String, PluggyCredentials>>> =
     LazyLock::new(Default::default);
+
+/// Real data replaces the demo: mixing both would make every total wrong.
+fn clear_demo(store: &mut Store) -> Result<(), String> {
+    let ids: Vec<Uuid> = jabuti_core::demo::accounts().iter().map(|a| a.id).collect();
+    store.delete_accounts(&ids).map_err(err)
+}
 
 fn load_credentials(owner: &str) -> Result<PluggyCredentials, String> {
     if let Some(c) = CREDENTIALS.lock().map_err(err)?.get(owner) {
@@ -530,6 +538,22 @@ mod tests {
             "re-import duplicated rows"
         );
         assert_eq!(store.list_accounts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn real_data_replaces_the_demo() {
+        let mut store = Store::open_in_memory().unwrap();
+        for a in jabuti_core::demo::accounts() {
+            store.upsert_account(&a).unwrap();
+        }
+        import_statement(&mut store, "extrato.ofx", OFX, None).unwrap();
+        let names: Vec<_> = store
+            .list_accounts()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.institution)
+            .collect();
+        assert_eq!(names, ["Banco Teste"]);
     }
 
     #[test]

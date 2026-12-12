@@ -110,8 +110,6 @@ CREATE TABLE balance_snapshots (
 ];
 
 /// Migration count after which the default categories and rules exist.
-const CATEGORIES_MIGRATION: usize = 3;
-
 pub struct Store {
     conn: Connection,
 }
@@ -142,19 +140,22 @@ impl Store {
         for sql in MIGRATIONS.iter().skip(applied as usize) {
             tx.execute_batch(sql)?;
         }
-        // Seeded once, when the tables are created; deleting a default later is respected.
-        if (applied as usize) < CATEGORIES_MIGRATION {
-            let (categories, rules) = defaults();
-            for c in &categories {
-                tx.execute(
-                    "INSERT INTO categories (id, name, kind, updated_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![c.id.to_string(), c.name, c.kind.as_str(), now_ms()],
-                )?;
-            }
-            for r in &rules {
-                insert_rule(&tx, r)?;
-            }
+        // Defaults have stable ids and deletes are tombstones, so re-seeding on every open adds
+        // new defaults from app updates without resurrecting ones the person removed.
+        let (categories, rules) = defaults();
+        for c in &categories {
+            tx.execute(
+                "INSERT OR IGNORE INTO categories (id, name, kind, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                params![c.id.to_string(), c.name, c.kind.as_str(), now_ms()],
+            )?;
         }
+        for r in &rules {
+            tx.execute(
+                "INSERT OR IGNORE INTO rules (id, pattern, category_id, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                params![r.id.to_string(), r.pattern, r.category_id.to_string(), now_ms()],
+            )?;
+        }
+        categorize_uncategorized(&tx)?;
         tx.pragma_update(None, "user_version", MIGRATIONS.len() as i64)?;
         tx.commit()
     }
@@ -174,7 +175,8 @@ impl Store {
     pub fn recent_transactions(&self, limit: u32) -> Result<Vec<Transaction>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, account_id, date, description, amount, currency, pending, category_id
-             FROM transactions WHERE deleted_at IS NULL ORDER BY date DESC, id DESC LIMIT ?1",
+             FROM transactions WHERE deleted_at IS NULL AND date <= date('now', 'localtime')
+             ORDER BY date DESC, id DESC LIMIT ?1",
         )?;
         stmt.query_map([limit], transaction_from_row)?.collect()
     }
@@ -236,6 +238,23 @@ impl Store {
         let n = categorize_uncategorized(&tx)?;
         tx.commit()?;
         Ok(n)
+    }
+
+    /// Tombstones accounts with their transactions; their balance history drops out with them.
+    pub fn delete_accounts(&mut self, ids: &[Uuid]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for id in ids {
+            let (id, now) = (id.to_string(), now_ms());
+            tx.execute(
+                "UPDATE transactions SET deleted_at = ?2, updated_at = ?2 WHERE account_id = ?1 AND deleted_at IS NULL",
+                params![id, now],
+            )?;
+            tx.execute(
+                "UPDATE accounts SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+                params![id, now],
+            )?;
+        }
+        tx.commit()
     }
 
     pub fn delete_rule(&self, id: Uuid) -> Result<()> {

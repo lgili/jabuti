@@ -2,7 +2,7 @@
 
 use chrono::{Days, NaiveDate};
 
-use crate::{Account, AccountKind, Snapshot, Transaction, new_id};
+use crate::{Account, AccountKind, Snapshot, Transaction, new_id, stable_id};
 
 /// A month of fake activity on the demo checking account and card, dated relative to `today`.
 pub fn transactions(accounts: &[Account], today: NaiveDate) -> Vec<Transaction> {
@@ -47,9 +47,10 @@ pub fn transactions(accounts: &[Account], today: NaiveDate) -> Vec<Transaction> 
         .collect()
 }
 
+/// Stable ids, so demo data can be found and removed once real data arrives.
 pub fn accounts() -> Vec<Account> {
     let a = |name: &str, institution: &str, kind, currency: &str, balance: &str| Account {
-        id: new_id(),
+        id: stable_id(&format!("demo:account:{institution}:{name}")),
         name: name.into(),
         institution: institution.into(),
         kind,
