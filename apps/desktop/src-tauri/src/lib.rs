@@ -46,6 +46,23 @@ struct Dashboard {
     budget_total: BTreeMap<String, Decimal>,
 }
 
+/// Where a CSV goes (OFX files name their own accounts).
+#[derive(Deserialize)]
+struct CsvTarget {
+    /// Existing account, or `None` to create one named after the file.
+    account_id: Option<Uuid>,
+    /// Card exports often list purchases as positive numbers.
+    positive_is_spending: bool,
+}
+
+#[derive(Serialize)]
+struct ImportOutcome {
+    accounts: Vec<String>,
+    transactions: usize,
+    categorized: usize,
+    skipped: usize,
+}
+
 #[derive(Serialize, Deserialize)]
 struct PluggyCredentials {
     client_id: String,
@@ -135,6 +152,86 @@ fn load_demo_data(db: State<'_, Db>) -> Result<(), String> {
         .upsert_snapshots(&demo::snapshots(&accounts, today))
         .map_err(err)?;
     Ok(())
+}
+
+/// Imports an OFX or CSV statement. Re-importing the same file changes nothing.
+#[tauri::command]
+fn import_file(
+    db: State<'_, Db>,
+    file_name: String,
+    bytes: Vec<u8>,
+    csv: Option<CsvTarget>,
+) -> Result<ImportOutcome, String> {
+    let mut store = db.0.lock().map_err(err)?;
+    import_statement(&mut store, &file_name, &bytes, csv)
+}
+
+fn import_statement(
+    store: &mut Store,
+    file_name: &str,
+    bytes: &[u8],
+    csv: Option<CsvTarget>,
+) -> Result<ImportOutcome, String> {
+    let text = jabuti_import::decode(bytes);
+    let mut out = ImportOutcome {
+        accounts: Vec::new(),
+        transactions: 0,
+        categorized: 0,
+        skipped: 0,
+    };
+    if jabuti_import::ofx::looks_like_ofx(&text) {
+        for s in jabuti_import::ofx::parse(&text).map_err(err)? {
+            store.upsert_account(&s.account).map_err(err)?;
+            out.categorized += store.import_transactions(&s.transactions).map_err(err)?;
+            out.transactions += s.transactions.len();
+            out.skipped += s.skipped;
+            out.accounts
+                .push(format!("{} · {}", s.account.institution, s.account.name));
+        }
+        return Ok(out);
+    }
+
+    let target = csv.ok_or("this is not an OFX file; choose where the CSV goes")?;
+    let accounts = store.list_accounts().map_err(err)?;
+    let account = match target.account_id {
+        Some(id) => accounts
+            .into_iter()
+            .find(|a| a.id == id)
+            .ok_or("that account no longer exists")?,
+        None => {
+            let stem = std::path::Path::new(file_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Imported")
+                .to_owned();
+            // shortcut: a CSV has no balance; the new account starts at zero until balance
+            // editing exists.
+            let a = Account {
+                id: jabuti_core::stable_id(&format!("csv:account:{stem}")),
+                name: stem,
+                institution: "Imported".into(),
+                kind: if target.positive_is_spending {
+                    jabuti_core::AccountKind::CreditCard
+                } else {
+                    jabuti_core::AccountKind::Checking
+                },
+                currency: "BRL".into(),
+                balance: Decimal::ZERO,
+            };
+            store.upsert_account(&a).map_err(err)?;
+            a
+        }
+    };
+    let parsed =
+        jabuti_import::csv::parse(&text, &account, target.positive_is_spending).map_err(err)?;
+    out.categorized = store
+        .import_transactions(&parsed.transactions)
+        .map_err(err)?;
+    out.transactions = parsed.transactions.len();
+    out.skipped = parsed.skipped;
+    out.accounts
+        .push(format!("{} · {}", account.institution, account.name));
+    Ok(out)
 }
 
 #[tauri::command]
@@ -320,8 +417,59 @@ pub fn run() {
             add_rule,
             delete_rule,
             set_budget,
-            delete_budget
+            delete_budget,
+            import_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Jabuti");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OFX: &[u8] = b"OFXHEADER:100\r\nCHARSET:1252\r\n\r\n<OFX><SIGNONMSGSRSV1><SONRS><FI><ORG>Banco Teste</FI></SONRS></SIGNONMSGSRSV1>\
+<BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>BRL<BANKACCTFROM><BANKID>0341<ACCTID>98765-4<ACCTTYPE>CHECKING</BANKACCTFROM><BANKTRANLIST>\
+<STMTTRN><DTPOSTED>20261208<TRNAMT>-74.90<FITID>T1<MEMO>PADARIA BOM P\xc3O</STMTTRN>\
+<STMTTRN><DTPOSTED>20261209<TRNAMT>-120.00<FITID>T2<MEMO>UBER *TRIP</STMTTRN>\
+<STMTTRN><DTPOSTED>20261210<TRNAMT>350.00<FITID>T3<MEMO>LOJA DO ZE</STMTTRN>\
+</BANKTRANLIST><LEDGERBAL><BALAMT>1520.10</LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>";
+
+    #[test]
+    fn ofx_import_creates_the_account_categorizes_and_is_idempotent() {
+        let mut store = Store::open_in_memory().unwrap();
+        let out = import_statement(&mut store, "extrato.ofx", OFX, None).unwrap();
+        assert_eq!(out.accounts, ["Banco Teste · Checking ••7654"]);
+        assert_eq!((out.transactions, out.categorized), (3, 2)); // padaria, uber; "loja do ze" has no rule
+        let accounts = store.list_accounts().unwrap();
+        assert_eq!(accounts[0].balance.to_string(), "1520.10");
+
+        import_statement(&mut store, "extrato.ofx", OFX, None).unwrap();
+        assert_eq!(
+            store.recent_transactions(10).unwrap().len(),
+            3,
+            "re-import duplicated rows"
+        );
+        assert_eq!(store.list_accounts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn csv_needs_a_target_and_can_create_a_card_account() {
+        let mut store = Store::open_in_memory().unwrap();
+        let csv = b"date,title,amount\n2026-12-07,IFD*IFOOD CLUB,45.90\n";
+        assert!(import_statement(&mut store, "cartao.csv", csv, None).is_err());
+        let target = CsvTarget {
+            account_id: None,
+            positive_is_spending: true,
+        };
+        let out = import_statement(&mut store, "cartao.csv", csv, Some(target)).unwrap();
+        assert_eq!(out.accounts, ["Imported · cartao"]);
+        let t = store.recent_transactions(1).unwrap().remove(0);
+        assert_eq!(t.amount.to_string(), "-45.90");
+        assert!(t.category_id.is_some());
+        assert_eq!(
+            store.list_accounts().unwrap()[0].kind,
+            jabuti_core::AccountKind::CreditCard
+        );
+    }
 }

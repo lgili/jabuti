@@ -1,0 +1,12 @@
+[package]
+name = "jabuti-import"
+description = "Bank statement import for Jabuti: OFX (1.x SGML and 2.x XML) and CSV."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jabuti-core.workspace = true
+chrono.workspace = true
+csv = "1.4"
+rust_decimal.workspace = true

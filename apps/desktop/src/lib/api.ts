@@ -99,6 +99,19 @@ export interface SyncOutcome {
   error: string | null;
 }
 
+export interface ImportOutcome {
+  accounts: string[];
+  transactions: number;
+  categorized: number;
+  skipped: number;
+}
+
+export interface CsvTarget {
+  /** null = new account named after the file. */
+  account_id: string | null;
+  positive_is_spending: boolean;
+}
+
 export interface NewConnection {
   owner: string;
   itemId: string;
@@ -115,6 +128,8 @@ export const api = {
     invoke<void>("set_category", { transactionId, categoryId }),
   addRule: (pattern: string, categoryId: string) => invoke<number>("add_rule", { pattern, categoryId }),
   deleteRule: (id: string) => invoke<void>("delete_rule", { id }),
+  importFile: (fileName: string, bytes: number[], csv: CsvTarget | null) =>
+    invoke<ImportOutcome>("import_file", { fileName, bytes, csv }),
   setBudget: (categoryId: string, currency: string, amount: string) =>
     invoke<void>("set_budget", { categoryId, currency, amount }),
   deleteBudget: (categoryId: string, currency: string) => invoke<void>("delete_budget", { categoryId, currency }),

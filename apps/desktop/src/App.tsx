@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Amount } from "@/components/amount";
 import { Connections } from "@/components/connections";
+import { ImportStatement } from "@/components/import-statement";
 import { NetWorth } from "@/components/net-worth";
 import { Rules } from "@/components/rules";
 import { Spending } from "@/components/spending";
@@ -65,10 +66,14 @@ export default function App() {
         <Card>
           <CardHeader>
             <CardTitle>No accounts yet</CardTitle>
-            <CardDescription>Add a bank connection above, or explore Jabuti with fake demo data.</CardDescription>
+            <CardDescription>
+              Connect a bank above, import a statement exported from your bank (OFX or CSV), or explore Jabuti
+              with fake demo data.
+            </CardDescription>
           </CardHeader>
-          <CardContent>
-            <Button variant="outline" onClick={loadDemo}>
+          <CardContent className="flex flex-wrap items-start gap-3">
+            <ImportStatement accounts={data.accounts} onImported={refresh} />
+            <Button variant="outline" size="sm" onClick={loadDemo}>
               Load demo data
             </Button>
           </CardContent>
@@ -77,7 +82,10 @@ export default function App() {
 
       {data && data.accounts.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-muted-foreground text-sm font-medium">Accounts</h2>
+          <div className="flex items-start justify-between gap-4">
+            <h2 className="text-muted-foreground pt-2 text-sm font-medium">Accounts</h2>
+            <ImportStatement accounts={data.accounts} onImported={refresh} />
+          </div>
           <Card className="divide-y py-0">
             {data.accounts.map((a) => (
               <div key={a.id} className="flex items-center justify-between gap-4 px-6 py-4">
