@@ -1,8 +1,8 @@
 //! Tauri shell: thin. All logic lives in the `jabuti-*` crates; this file maps commands to
 //! them, owns the database handle and keeps aggregator credentials in the OS keychain.
 
-use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{Datelike, Local, Months};
@@ -63,7 +63,7 @@ struct ImportOutcome {
     skipped: usize,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct PluggyCredentials {
     client_id: String,
     client_secret: String,
@@ -327,11 +327,23 @@ fn add_connection(db: State<'_, Db>, owner: String, item_id: String) -> Result<(
         .map_err(err)
 }
 
+/// Each keychain read can make macOS ask for the login password, so read once per person per run.
+static CREDENTIALS: LazyLock<Mutex<HashMap<String, PluggyCredentials>>> =
+    LazyLock::new(Default::default);
+
 fn load_credentials(owner: &str) -> Result<PluggyCredentials, String> {
+    if let Some(c) = CREDENTIALS.lock().map_err(err)?.get(owner) {
+        return Ok(c.clone());
+    }
     let secret = keychain(owner)?
         .get_password()
         .map_err(|_| format!("no Pluggy credentials saved for {owner}"))?;
-    serde_json::from_str(&secret).map_err(err)
+    let creds: PluggyCredentials = serde_json::from_str(&secret).map_err(err)?;
+    CREDENTIALS
+        .lock()
+        .map_err(err)?
+        .insert(owner.into(), creds.clone());
+    Ok(creds)
 }
 
 fn login(owner: &str) -> Result<jabuti_pluggy::Client, String> {
@@ -369,7 +381,9 @@ async fn save_pluggy_credentials(
         };
         keychain(&owner)?
             .set_password(&serde_json::to_string(&creds).map_err(err)?)
-            .map_err(err)
+            .map_err(err)?;
+        CREDENTIALS.lock().map_err(err)?.insert(owner, creds);
+        Ok(())
     })
     .await
     .map_err(err)?
@@ -457,6 +471,17 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let store = Store::open(dir.join("jabuti.db"))?;
             app.manage(Db(Mutex::new(store)));
+            // Built here, not from config, to route window.open: bank/Google logins opened by the
+            // Pluggy widget go to the real browser, where passkeys work and Google trusts the page.
+            let config = app.config().app.windows[0].clone();
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .on_new_window(|url, _| {
+                    if url.scheme() == "https" {
+                        let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                })
+                .build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

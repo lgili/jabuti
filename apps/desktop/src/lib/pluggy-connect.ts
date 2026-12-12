@@ -18,6 +18,8 @@ export async function openPluggyConnect(owner: string, itemId?: string): Promise
       selectedConnectorId: start.connector_id ?? undefined,
       updateItem: itemId,
       language: "pt",
+      // Logins happen in the system browser (see on_new_window); the widget follows the item status.
+      forceOauthInBrowser: true,
       theme: document.documentElement.classList.contains("dark") ? "dark" : "light",
       onSuccess: ({ item }) => resolve(item.id),
       onError: (e) => {
