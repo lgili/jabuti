@@ -112,17 +112,20 @@ export interface CsvTarget {
   positive_is_spending: boolean;
 }
 
-export interface NewConnection {
-  owner: string;
-  itemId: string;
-  clientId?: string;
-  clientSecret?: string;
+export interface ConnectStart {
+  token: string;
+  connector_id: number | null;
 }
 
 export const api = {
   dashboard: () => invoke<Dashboard>("dashboard"),
   loadDemoData: () => invoke<void>("load_demo_data"),
-  addConnection: (c: NewConnection) => invoke<void>("add_connection", { ...c }),
+  addConnection: (owner: string, itemId: string) => invoke<void>("add_connection", { owner, itemId }),
+  hasPluggyCredentials: (owner: string) => invoke<boolean>("has_pluggy_credentials", { owner }),
+  savePluggyCredentials: (owner: string, clientId: string, clientSecret: string) =>
+    invoke<void>("save_pluggy_credentials", { owner, clientId, clientSecret }),
+  pluggyConnectStart: (owner: string, itemId: string | null) =>
+    invoke<ConnectStart>("pluggy_connect_start", { owner, itemId }),
   syncAll: () => invoke<SyncOutcome[]>("sync_all"),
   setCategory: (transactionId: string, categoryId: string | null) =>
     invoke<void>("set_category", { transactionId, categoryId }),

@@ -290,45 +290,29 @@ fn delete_rule(db: State<'_, Db>, id: Uuid) -> Result<(), String> {
     db.0.lock().map_err(err)?.delete_rule(id).map_err(err)
 }
 
-/// Links a Pluggy item to a person. Credentials are optional when that person already
-/// saved theirs (one Pluggy app per person, many bank items).
+/// Links a Pluggy item to a person whose credentials are already saved. Adding an item that
+/// is already linked is a no-op (the widget returns the same id on re-authorization).
 #[tauri::command]
-fn add_connection(
-    db: State<'_, Db>,
-    owner: String,
-    item_id: String,
-    client_id: Option<String>,
-    client_secret: Option<String>,
-) -> Result<(), String> {
+fn add_connection(db: State<'_, Db>, owner: String, item_id: String) -> Result<(), String> {
     let (owner, item_id) = (owner.trim(), item_id.trim());
     if owner.is_empty() {
         return Err("owner is required".into());
     }
     // Pluggy item ids are UUIDs; rejecting anything else keeps junk out of request URLs.
-    uuid::Uuid::parse_str(item_id).map_err(|_| "item id must be a Pluggy item UUID")?;
-
-    let entry = keychain(owner)?;
-    match (
-        client_id.as_deref().map(str::trim),
-        client_secret.as_deref().map(str::trim),
-    ) {
-        (Some(id), Some(secret)) if !id.is_empty() && !secret.is_empty() => {
-            let creds = PluggyCredentials {
-                client_id: id.into(),
-                client_secret: secret.into(),
-            };
-            entry
-                .set_password(&serde_json::to_string(&creds).map_err(err)?)
-                .map_err(err)?;
-        }
-        _ if entry.get_password().is_err() => {
-            return Err(format!("no Pluggy credentials saved for {owner} yet"));
-        }
-        _ => {}
+    Uuid::parse_str(item_id).map_err(|_| "item id must be a Pluggy item UUID")?;
+    if load_credentials(owner).is_err() {
+        return Err(format!("save {owner}'s Pluggy credentials first"));
     }
-
-    db.0.lock()
+    let store = db.0.lock().map_err(err)?;
+    if store
+        .list_connections()
         .map_err(err)?
+        .iter()
+        .any(|c| c.item_id == item_id)
+    {
+        return Ok(());
+    }
+    store
         .upsert_connection(&BankConnection {
             id: jabuti_core::new_id(),
             owner: owner.into(),
@@ -341,6 +325,78 @@ fn add_connection(
             last_error: None,
         })
         .map_err(err)
+}
+
+fn load_credentials(owner: &str) -> Result<PluggyCredentials, String> {
+    let secret = keychain(owner)?
+        .get_password()
+        .map_err(|_| format!("no Pluggy credentials saved for {owner}"))?;
+    serde_json::from_str(&secret).map_err(err)
+}
+
+fn login(owner: &str) -> Result<jabuti_pluggy::Client, String> {
+    let creds = load_credentials(owner)?;
+    jabuti_pluggy::Client::login(&creds.client_id, &creds.client_secret).map_err(err)
+}
+
+#[tauri::command]
+fn has_pluggy_credentials(owner: String) -> bool {
+    load_credentials(owner.trim()).is_ok()
+}
+
+/// Checks the credentials against Pluggy, then stores them in the OS keychain.
+#[tauri::command]
+async fn save_pluggy_credentials(
+    owner: String,
+    client_id: String,
+    client_secret: String,
+) -> Result<(), String> {
+    let (owner, client_id, client_secret) = (
+        owner.trim().to_owned(),
+        client_id.trim().to_owned(),
+        client_secret.trim().to_owned(),
+    );
+    if owner.is_empty() || client_id.is_empty() || client_secret.is_empty() {
+        return Err("name, Client ID and Client Secret are all required".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        // Never echo the secret: Pluggy's error text is replaced by a plain message.
+        jabuti_pluggy::Client::login(&client_id, &client_secret)
+            .map_err(|_| "Pluggy did not accept this Client ID / Client Secret pair".to_owned())?;
+        let creds = PluggyCredentials {
+            client_id,
+            client_secret,
+        };
+        keychain(&owner)?
+            .set_password(&serde_json::to_string(&creds).map_err(err)?)
+            .map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[derive(Serialize)]
+struct ConnectStart {
+    token: String,
+    /// MeuPluggy connector id, so the widget skips the bank list.
+    connector_id: Option<i64>,
+}
+
+/// Token for the Pluggy Connect widget; with `item_id` the widget re-authorizes that item.
+#[tauri::command]
+async fn pluggy_connect_start(
+    owner: String,
+    item_id: Option<String>,
+) -> Result<ConnectStart, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = login(owner.trim())?;
+        Ok(ConnectStart {
+            token: client.connect_token(item_id.as_deref()).map_err(err)?,
+            connector_id: client.meu_pluggy_connector_id().unwrap_or(None),
+        })
+    })
+    .await
+    .map_err(err)?
 }
 
 /// Syncs every connection. Runs off the UI thread; the DB lock is held only while writing.
@@ -381,12 +437,7 @@ async fn sync_all(app: AppHandle) -> Result<Vec<SyncOutcome>, String> {
 }
 
 fn sync_one(db: &Db, c: &BankConnection) -> Result<(Option<String>, usize, usize, usize), String> {
-    let secret = keychain(&c.owner)?
-        .get_password()
-        .map_err(|_| format!("no Pluggy credentials saved for {}", c.owner))?;
-    let creds: PluggyCredentials = serde_json::from_str(&secret).map_err(err)?;
-    let client =
-        jabuti_pluggy::Client::login(&creds.client_id, &creds.client_secret).map_err(err)?;
+    let client = login(&c.owner)?;
     let since = jabuti_pluggy::since_for(c);
     let fetched = client.fetch(&c.item_id, since).map_err(err)?;
     let (updated, accounts, txs, skipped) = jabuti_pluggy::to_domain(c, &fetched, now_ms());
@@ -412,6 +463,9 @@ pub fn run() {
             dashboard,
             load_demo_data,
             add_connection,
+            has_pluggy_credentials,
+            save_pluggy_credentials,
+            pluggy_connect_start,
             sync_all,
             set_category,
             add_rule,

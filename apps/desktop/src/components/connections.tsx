@@ -1,5 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { type FormEvent, useState } from "react";
+import { Check, Landmark } from "lucide-react";
+import { type FormEvent, type ReactNode, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, type BankConnection, type SyncOutcome } from "@/lib/api";
 import { daysUntil, timeAgo } from "@/lib/format";
+import { openPluggyConnect } from "@/lib/pluggy-connect";
 
 const RENEW_WARNING_DAYS = 30;
 // IDs and secrets are case-sensitive: stop macOS from capitalizing or "correcting" them.
@@ -21,8 +23,18 @@ function Link({ href, children }: { href: string; children: string }) {
   );
 }
 
-function ConnectionRow({ c }: { c: BankConnection }) {
+function ConnectionRow({ c, onReauthorized }: { c: BankConnection; onReauthorized: () => void }) {
+  const [error, setError] = useState<string | null>(null);
   const renewIn = c.consent_expires_at ? daysUntil(c.consent_expires_at) : null;
+  const renewSoon = renewIn !== null && renewIn <= RENEW_WARNING_DAYS;
+
+  const reauthorize = () => {
+    setError(null);
+    openPluggyConnect(c.owner, c.item_id)
+      .then((id) => id && onReauthorized())
+      .catch((e) => setError(String(e)));
+  };
+
   return (
     <div className="flex items-start justify-between gap-4 px-6 py-4">
       <div className="min-w-0">
@@ -32,70 +44,193 @@ function ConnectionRow({ c }: { c: BankConnection }) {
         <p className="text-muted-foreground text-sm">
           {c.last_synced_at ? `Synced ${timeAgo(c.last_synced_at)}` : "Never synced"}
         </p>
-        {c.last_error && <p className="text-sm text-red-600 dark:text-red-400">{c.last_error}</p>}
+        {(error ?? c.last_error) && (
+          <p className="text-sm text-red-600 dark:text-red-400">{error ?? c.last_error}</p>
+        )}
       </div>
-      <div className="flex shrink-0 gap-2">
-        {renewIn !== null && renewIn <= RENEW_WARNING_DAYS && (
-          <Badge variant="destructive">{renewIn < 0 ? "Re-authorize now" : `Re-authorize in ${renewIn}d`}</Badge>
+      <div className="flex shrink-0 items-center gap-2">
+        {renewSoon && (
+          <Badge variant="destructive">{renewIn < 0 ? "Consent expired" : `Consent ends in ${renewIn}d`}</Badge>
         )}
         {c.status && <Badge variant="secondary">{c.status}</Badge>}
+        {(renewSoon || c.last_error) && (
+          <Button size="sm" variant="outline" onClick={reauthorize}>
+            Re-authorize
+          </Button>
+        )}
       </div>
     </div>
   );
 }
 
-function AddConnection({ onAdded }: { onAdded: () => void }) {
+function Step({ n, done, title, children }: { n: number; done?: boolean; title: string; children?: ReactNode }) {
+  return (
+    <li className="flex gap-3">
+      <span
+        className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium ${
+          done ? "bg-emerald-600 text-white" : "bg-muted text-muted-foreground"
+        }`}
+      >
+        {done ? <Check className="size-3.5" /> : n}
+      </span>
+      <div className="min-w-0 flex-1 space-y-3">
+        <p className="pt-0.5 text-sm font-medium">{title}</p>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+/** Once per person: Pluggy app credentials, checked against Pluggy, kept in the OS keychain. */
+function CredentialsForm({ owner, onSaved }: { owner: string; onSaved: () => void }) {
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const form = e.currentTarget;
-    const f = new FormData(form);
-    const value = (k: string) => String(f.get(k) ?? "").trim() || undefined;
+    const f = new FormData(e.currentTarget);
+    setBusy(true);
+    setError(null);
     api
-      .addConnection({
-        owner: value("owner") ?? "",
-        itemId: value("itemId") ?? "",
-        clientId: value("clientId"),
-        clientSecret: value("clientSecret"),
-      })
-      .then(() => {
-        form.reset();
-        setError(null);
-        onAdded();
-      })
-      .catch((err) => setError(String(err)));
+      .savePluggyCredentials(owner, String(f.get("clientId") ?? ""), String(f.get("clientSecret") ?? ""))
+      .then(onSaved)
+      .catch((err) => setError(String(err)))
+      .finally(() => setBusy(false));
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      <p className="text-muted-foreground text-sm">
-        1. Connect your banks at <Link href="https://meu.pluggy.ai">meu.pluggy.ai</Link> (free). 2. At{" "}
-        <Link href="https://dashboard.pluggy.ai">dashboard.pluggy.ai</Link>, create an app with the Meu Pluggy
-        connector and authorize each bank. 3. Paste the item ID below. Each person uses their own Pluggy app;
-        credentials go to the macOS Keychain.
-      </p>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
-          <Label htmlFor="owner">Whose accounts</Label>
-          <Input id="owner" name="owner" placeholder="e.g. Ana" required />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="itemId">Pluggy item ID</Label>
-          <Input id="itemId" name="itemId" placeholder="00000000-0000-…" required {...RAW} />
-        </div>
+    <form onSubmit={submit} className="space-y-3">
+      <ol className="text-muted-foreground list-[lower-alpha] space-y-1 pl-5 text-sm">
+        <li>
+          Create a free account at <Link href="https://meu.pluggy.ai">meu.pluggy.ai</Link> and connect your banks
+          there.
+        </li>
+        <li>
+          With the same login, open <Link href="https://dashboard.pluggy.ai">dashboard.pluggy.ai</Link>, create an
+          application and copy its Client ID and Client Secret (the secret is shown only once).
+        </li>
+      </ol>
+      <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-2">
           <Label htmlFor="clientId">Client ID</Label>
-          <Input id="clientId" name="clientId" placeholder="Only the first time per person" {...RAW} />
+          <Input id="clientId" name="clientId" required {...RAW} />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="clientSecret">Client secret</Label>
-          <Input id="clientSecret" name="clientSecret" type="password" autoComplete="off" {...RAW} />
+          <Label htmlFor="clientSecret">Client Secret</Label>
+          <Input id="clientSecret" name="clientSecret" type="password" autoComplete="off" required {...RAW} />
         </div>
       </div>
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
-      <Button type="submit">Add connection</Button>
+      <Button type="submit" size="sm" disabled={busy}>
+        {busy ? "Checking…" : "Check and save"}
+      </Button>
+      <p className="text-muted-foreground text-xs">Stored in the macOS Keychain, never in Jabuti's database.</p>
     </form>
+  );
+}
+
+/** Advanced fallback: paste an item id copied from the Pluggy dashboard. */
+function ManualItem({ owner, onAdded }: { owner: string; onAdded: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const itemId = String(new FormData(e.currentTarget).get("itemId") ?? "");
+    api
+      .addConnection(owner, itemId)
+      .then(onAdded)
+      .catch((err) => setError(String(err)));
+  };
+  return (
+    <details className="text-sm">
+      <summary className="text-muted-foreground cursor-pointer">I already have an item ID</summary>
+      <form onSubmit={submit} className="mt-3 flex flex-wrap items-start gap-2">
+        <Input name="itemId" placeholder="00000000-0000-…" required className="w-80" {...RAW} />
+        <Button type="submit" size="sm" variant="outline">
+          Add
+        </Button>
+        {error && <p className="w-full text-red-600 dark:text-red-400">{error}</p>}
+      </form>
+    </details>
+  );
+}
+
+function ConnectWizard({ owners, onConnected }: { owners: string[]; onConnected: () => void }) {
+  const [name, setName] = useState(owners.length === 1 ? owners[0] : "");
+  const [owner, setOwner] = useState<string | null>(null);
+  const [hasCreds, setHasCreds] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const choose = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const who = name.trim();
+    if (!who) return;
+    api.hasPluggyCredentials(who).then((has) => {
+      setOwner(who);
+      setHasCreds(has);
+    });
+  };
+
+  const connect = async (who: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const itemId = await openPluggyConnect(who);
+      if (itemId) {
+        await api.addConnection(who, itemId);
+        await api.syncAll();
+        onConnected();
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ol className="space-y-5">
+      <Step n={1} done={owner !== null} title={owner ? `Accounts of ${owner}` : "Whose accounts are these?"}>
+        {owner === null && (
+          <form onSubmit={choose} className="flex gap-2">
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Ana"
+              list="jabuti-owners"
+              className="w-60"
+              autoFocus
+            />
+            <datalist id="jabuti-owners">
+              {owners.map((o) => (
+                <option key={o} value={o} />
+              ))}
+            </datalist>
+            <Button type="submit" size="sm">
+              Continue
+            </Button>
+          </form>
+        )}
+      </Step>
+      {owner !== null && (
+        <Step n={2} done={hasCreds} title={hasCreds ? "Pluggy access saved" : "Set up free Pluggy access (once)"}>
+          {!hasCreds && <CredentialsForm owner={owner} onSaved={() => setHasCreds(true)} />}
+        </Step>
+      )}
+      {owner !== null && hasCreds && (
+        <Step n={3} title="Connect your banks">
+          <p className="text-muted-foreground text-sm">
+            Pluggy&apos;s login opens here. Sign in with your Meu Pluggy account and Jabuti imports everything you
+            connected there.
+          </p>
+          <Button onClick={() => connect(owner)} disabled={busy}>
+            <Landmark /> {busy ? "Connecting…" : "Connect bank"}
+          </Button>
+          {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+          <ManualItem owner={owner} onAdded={onConnected} />
+        </Step>
+      )}
+    </ol>
   );
 }
 
@@ -128,7 +263,7 @@ export function Connections({ connections, onChanged }: { connections: BankConne
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setAdding((v) => !v)}>
-            {adding ? "Close" : "Add"}
+            {adding ? "Close" : "Connect bank"}
           </Button>
           {connections.length > 0 && (
             <Button onClick={sync} disabled={syncing}>
@@ -139,7 +274,7 @@ export function Connections({ connections, onChanged }: { connections: BankConne
       </CardHeader>
       <div className="divide-y border-t">
         {connections.map((c) => (
-          <ConnectionRow key={c.id} c={c} />
+          <ConnectionRow key={c.id} c={c} onReauthorized={sync} />
         ))}
         {syncError && <p className="px-6 py-3 text-sm text-red-600 dark:text-red-400">{syncError}</p>}
         {outcomes.some((o) => !o.error) && (
@@ -152,8 +287,9 @@ export function Connections({ connections, onChanged }: { connections: BankConne
         )}
         {adding && (
           <CardContent className="py-5">
-            <AddConnection
-              onAdded={() => {
+            <ConnectWizard
+              owners={[...new Set(connections.map((c) => c.owner))]}
+              onConnected={() => {
                 setAdding(false);
                 onChanged();
               }}

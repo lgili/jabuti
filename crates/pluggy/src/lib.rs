@@ -93,6 +93,26 @@ struct Auth {
     api_key: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConnectToken {
+    access_token: String,
+}
+
+#[derive(Deserialize)]
+struct PConnector {
+    id: i64,
+    name: String,
+}
+
+/// The free personal-use connector that mirrors a person's Meu Pluggy banks.
+pub fn is_meu_pluggy(name: &str) -> bool {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .eq_ignore_ascii_case("meupluggy")
+}
+
 /// Everything fetched for one item in one sync.
 #[derive(Debug, Clone)]
 pub struct Fetched {
@@ -131,6 +151,34 @@ impl Client {
             req = req.query(k, v);
         }
         Ok(req.call()?.body_mut().read_json()?)
+    }
+
+    /// Short-lived (30 min) token for the Pluggy Connect widget. With `item_id`, the widget
+    /// re-authorizes that item instead of creating a new one.
+    pub fn connect_token(&self, item_id: Option<&str>) -> Result<String> {
+        let body = match item_id {
+            Some(id) => serde_json::json!({ "itemId": id }),
+            None => serde_json::json!({}),
+        };
+        let token: ConnectToken = self
+            .agent
+            .post(format!("{BASE}/connect_token"))
+            .header("X-API-KEY", &self.api_key)
+            .send_json(body)?
+            .body_mut()
+            .read_json()?;
+        Ok(token.access_token)
+    }
+
+    /// Id of the MeuPluggy connector, so the widget can open straight on it.
+    pub fn meu_pluggy_connector_id(&self) -> Result<Option<i64>> {
+        let page: Page<PConnector> =
+            self.get(&format!("{BASE}/connectors"), &[("name", "MeuPluggy")])?;
+        Ok(page
+            .results
+            .into_iter()
+            .find(|c| is_meu_pluggy(&c.name))
+            .map(|c| c.id))
     }
 
     /// Fetches the item, its accounts and their transactions dated on/after `since`
@@ -396,6 +444,24 @@ mod tests {
         // Same input, same ids: re-syncing never duplicates.
         let (_, _, again, _) = to_domain(&conn(None), &fixture(), 99);
         assert_eq!(txs, again);
+    }
+
+    #[test]
+    fn finds_the_meu_pluggy_connector_by_name() {
+        assert!(is_meu_pluggy("MeuPluggy"));
+        assert!(is_meu_pluggy("Meu Pluggy"));
+        assert!(!is_meu_pluggy("Nubank"));
+        let page: Page<PConnector> = serde_json::from_str(
+            r#"{"results":[{"id":1,"name":"Nubank"},{"id":200,"name":"MeuPluggy"}],"next":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            page.results
+                .iter()
+                .find(|c| is_meu_pluggy(&c.name))
+                .map(|c| c.id),
+            Some(200)
+        );
     }
 
     #[test]

@@ -16,6 +16,7 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.91.0",
+    "pluggy-connect-sdk": "2.16.0",
     "radix-ui": "^1.8.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
