@@ -1,0 +1,15 @@
+[package]
+name = "jabuti-pluggy"
+description = "Pluggy (Open Finance Brasil) bank sync for Jabuti, incl. the free Meu Pluggy connector."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jabuti-core.workspace = true
+chrono.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq.workspace = true

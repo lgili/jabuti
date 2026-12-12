@@ -1,51 +1,188 @@
-//! Tauri shell: thin. All logic lives in the `jabuti-*` crates; this file only maps
-//! commands to them and owns the database handle.
+//! Tauri shell: thin. All logic lives in the `jabuti-*` crates; this file maps commands to
+//! them, owns the database handle and keeps aggregator credentials in the OS keychain.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use jabuti_core::{Account, demo, net_worth};
+use jabuti_core::{Account, BankConnection, Transaction, demo, net_worth};
 use jabuti_storage::Store;
 use rust_decimal::Decimal;
-use serde::Serialize;
-use tauri::{Manager, State};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
 
 struct Db(Mutex<Store>);
+
+const KEYCHAIN_SERVICE: &str = "com.lgili.jabuti";
 
 #[derive(Serialize)]
 struct Dashboard {
     accounts: Vec<Account>,
     /// Currency -> total, as decimal strings (summed in Rust, never in JS).
     net_worth: BTreeMap<String, Decimal>,
+    transactions: Vec<Transaction>,
+    connections: Vec<BankConnection>,
 }
 
-fn db_err(e: impl std::fmt::Display) -> String {
+#[derive(Serialize, Deserialize)]
+struct PluggyCredentials {
+    client_id: String,
+    client_secret: String,
+}
+
+#[derive(Serialize)]
+struct SyncOutcome {
+    owner: String,
+    institution: Option<String>,
+    accounts: usize,
+    transactions: usize,
+    skipped: usize,
+    error: Option<String>,
+}
+
+fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn keychain(owner: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, &format!("pluggy:{owner}")).map_err(err)
 }
 
 #[tauri::command]
 fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
-    let accounts =
-        db.0.lock()
-            .map_err(db_err)?
-            .list_accounts()
-            .map_err(db_err)?;
+    let store = db.0.lock().map_err(err)?;
+    let accounts = store.list_accounts().map_err(err)?;
     Ok(Dashboard {
         net_worth: net_worth(&accounts),
         accounts,
+        transactions: store.recent_transactions(100).map_err(err)?,
+        connections: store.list_connections().map_err(err)?,
     })
 }
 
 #[tauri::command]
 fn load_demo_data(db: State<'_, Db>) -> Result<(), String> {
-    let store = db.0.lock().map_err(db_err)?;
-    if !store.list_accounts().map_err(db_err)?.is_empty() {
+    let store = db.0.lock().map_err(err)?;
+    if !store.list_accounts().map_err(err)?.is_empty() {
         return Err("demo data only loads into an empty database".into());
     }
     for a in demo::accounts() {
-        store.upsert_account(&a).map_err(db_err)?;
+        store.upsert_account(&a).map_err(err)?;
     }
     Ok(())
+}
+
+/// Links a Pluggy item to a person. Credentials are optional when that person already
+/// saved theirs (one Pluggy app per person, many bank items).
+#[tauri::command]
+fn add_connection(
+    db: State<'_, Db>,
+    owner: String,
+    item_id: String,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+) -> Result<(), String> {
+    let (owner, item_id) = (owner.trim(), item_id.trim());
+    if owner.is_empty() {
+        return Err("owner is required".into());
+    }
+    // Pluggy item ids are UUIDs; rejecting anything else keeps junk out of request URLs.
+    uuid::Uuid::parse_str(item_id).map_err(|_| "item id must be a Pluggy item UUID")?;
+
+    let entry = keychain(owner)?;
+    match (
+        client_id.as_deref().map(str::trim),
+        client_secret.as_deref().map(str::trim),
+    ) {
+        (Some(id), Some(secret)) if !id.is_empty() && !secret.is_empty() => {
+            let creds = PluggyCredentials {
+                client_id: id.into(),
+                client_secret: secret.into(),
+            };
+            entry
+                .set_password(&serde_json::to_string(&creds).map_err(err)?)
+                .map_err(err)?;
+        }
+        _ if entry.get_password().is_err() => {
+            return Err(format!("no Pluggy credentials saved for {owner} yet"));
+        }
+        _ => {}
+    }
+
+    db.0.lock()
+        .map_err(err)?
+        .upsert_connection(&BankConnection {
+            id: jabuti_core::new_id(),
+            owner: owner.into(),
+            provider: jabuti_pluggy::PROVIDER.into(),
+            item_id: item_id.into(),
+            institution: None,
+            status: None,
+            consent_expires_at: None,
+            last_synced_at: None,
+            last_error: None,
+        })
+        .map_err(err)
+}
+
+/// Syncs every connection. Runs off the UI thread; the DB lock is held only while writing.
+#[tauri::command]
+async fn sync_all(app: AppHandle) -> Result<Vec<SyncOutcome>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Db>();
+        let connections = db.0.lock().map_err(err)?.list_connections().map_err(err)?;
+        Ok(connections
+            .iter()
+            .map(|c| match sync_one(&db, c) {
+                Ok((institution, accounts, transactions, skipped)) => SyncOutcome {
+                    owner: c.owner.clone(),
+                    institution,
+                    accounts,
+                    transactions,
+                    skipped,
+                    error: None,
+                },
+                Err(e) => {
+                    if let Ok(store) = db.0.lock() {
+                        let _ = store.record_sync_error(c.id, &e);
+                    }
+                    SyncOutcome {
+                        owner: c.owner.clone(),
+                        institution: c.institution.clone(),
+                        accounts: 0,
+                        transactions: 0,
+                        skipped: 0,
+                        error: Some(e),
+                    }
+                }
+            })
+            .collect())
+    })
+    .await
+    .map_err(err)?
+}
+
+fn sync_one(db: &Db, c: &BankConnection) -> Result<(Option<String>, usize, usize, usize), String> {
+    let secret = keychain(&c.owner)?
+        .get_password()
+        .map_err(|_| format!("no Pluggy credentials saved for {}", c.owner))?;
+    let creds: PluggyCredentials = serde_json::from_str(&secret).map_err(err)?;
+    let client =
+        jabuti_pluggy::Client::login(&creds.client_id, &creds.client_secret).map_err(err)?;
+    let since = jabuti_pluggy::since_for(c);
+    let fetched = client.fetch(&c.item_id, since).map_err(err)?;
+    let (updated, accounts, txs, skipped) = jabuti_pluggy::to_domain(c, &fetched, now_ms());
+    db.0.lock()
+        .map_err(err)?
+        .apply_sync(&updated, &accounts, &txs, since)
+        .map_err(err)?;
+    Ok((updated.institution, accounts.len(), txs.len(), skipped))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -59,7 +196,12 @@ pub fn run() {
             app.manage(Db(Mutex::new(store)));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![dashboard, load_demo_data])
+        .invoke_handler(tauri::generate_handler![
+            dashboard,
+            load_demo_data,
+            add_connection,
+            sync_all
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Jabuti");
 }

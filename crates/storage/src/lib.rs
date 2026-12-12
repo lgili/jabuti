@@ -1,16 +1,16 @@
 //! Local storage: one SQLite file per user, versioned migrations via `PRAGMA user_version`.
 //!
 //! Conventions every table follows (so device sync can be added without a rewrite):
-//! - `id` is a UUIDv7 created on the device;
+//! - `id` is a UUID: v7 for local records, v5 (`jabuti_core::stable_id`) for synced ones;
 //! - `updated_at` on every write;
 //! - rows are never hard-deleted: `deleted_at` is a tombstone and reads filter it out;
-//! - money is TEXT holding a `Decimal`, never REAL.
+//! - money is TEXT holding a `Decimal`, never REAL; dates are TEXT `YYYY-MM-DD`.
 
 use std::path::Path;
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use jabuti_core::{Account, AccountKind};
+use jabuti_core::{Account, AccountKind, BankConnection, NaiveDate, Transaction};
 use rusqlite::types::Type;
 use rusqlite::{Connection, Row, params};
 use rust_decimal::Decimal;
@@ -19,7 +19,8 @@ use uuid::Uuid;
 pub use rusqlite::{Error, Result};
 
 /// Append-only: never edit a released migration, add a new one.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE accounts (
     id          TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
@@ -30,7 +31,37 @@ CREATE TABLE accounts (
     updated_at  INTEGER NOT NULL,
     deleted_at  INTEGER
 ) STRICT;
-"#];
+"#,
+    r#"
+CREATE TABLE transactions (
+    id          TEXT PRIMARY KEY,
+    account_id  TEXT NOT NULL REFERENCES accounts(id),
+    date        TEXT NOT NULL,
+    description TEXT NOT NULL,
+    amount      TEXT NOT NULL,
+    currency    TEXT NOT NULL,
+    pending     INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    deleted_at  INTEGER
+) STRICT;
+CREATE INDEX transactions_by_account_date ON transactions(account_id, date);
+
+CREATE TABLE bank_connections (
+    id                 TEXT PRIMARY KEY,
+    owner              TEXT NOT NULL,
+    provider           TEXT NOT NULL,
+    item_id            TEXT NOT NULL,
+    institution        TEXT,
+    status             TEXT,
+    consent_expires_at TEXT,
+    last_synced_at     INTEGER,
+    last_error         TEXT,
+    updated_at         INTEGER NOT NULL,
+    deleted_at         INTEGER,
+    UNIQUE (provider, item_id)
+) STRICT;
+"#,
+];
 
 pub struct Store {
     conn: Connection,
@@ -67,24 +98,7 @@ impl Store {
     }
 
     pub fn upsert_account(&self, a: &Account) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO accounts (id, name, institution, kind, currency, balance, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name, institution = excluded.institution, kind = excluded.kind,
-                currency = excluded.currency, balance = excluded.balance,
-                updated_at = excluded.updated_at",
-            params![
-                a.id.to_string(),
-                a.name,
-                a.institution,
-                a.kind.as_str(),
-                a.currency,
-                a.balance.to_string(),
-                now_ms(),
-            ],
-        )?;
-        Ok(())
+        upsert_account(&self.conn, a)
     }
 
     pub fn list_accounts(&self) -> Result<Vec<Account>> {
@@ -94,6 +108,138 @@ impl Store {
         )?;
         stmt.query_map([], account_from_row)?.collect()
     }
+
+    pub fn recent_transactions(&self, limit: u32) -> Result<Vec<Transaction>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, account_id, date, description, amount, currency, pending FROM transactions
+             WHERE deleted_at IS NULL ORDER BY date DESC, id DESC LIMIT ?1",
+        )?;
+        stmt.query_map([limit], transaction_from_row)?.collect()
+    }
+
+    pub fn upsert_connection(&self, c: &BankConnection) -> Result<()> {
+        upsert_connection(&self.conn, c)
+    }
+
+    pub fn list_connections(&self) -> Result<Vec<BankConnection>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, owner, provider, item_id, institution, status, consent_expires_at,
+                    last_synced_at, last_error
+             FROM bank_connections WHERE deleted_at IS NULL ORDER BY owner, institution",
+        )?;
+        stmt.query_map([], connection_from_row)?.collect()
+    }
+
+    pub fn record_sync_error(&self, connection_id: Uuid, error: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE bank_connections SET last_error = ?2, updated_at = ?3 WHERE id = ?1",
+            params![connection_id.to_string(), error, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Writes one fetched sync atomically: the connection, its accounts and transactions.
+    ///
+    /// Pending transactions of these accounts dated on/after `since` are tombstoned first, then
+    /// every fetched transaction is upserted (reviving the ones still returned). A pending
+    /// purchase whose id changes when it settles therefore never shows up twice.
+    pub fn apply_sync(
+        &mut self,
+        connection: &BankConnection,
+        accounts: &[Account],
+        transactions: &[Transaction],
+        since: Option<NaiveDate>,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        upsert_connection(&tx, connection)?;
+        let now = now_ms();
+        for a in accounts {
+            upsert_account(&tx, a)?;
+            let from = since.map_or_else(|| "0000-01-01".to_owned(), |d| d.to_string());
+            tx.execute(
+                "UPDATE transactions SET deleted_at = ?3, updated_at = ?3
+                 WHERE account_id = ?1 AND pending = 1 AND date >= ?2 AND deleted_at IS NULL",
+                params![a.id.to_string(), from, now],
+            )?;
+        }
+        for t in transactions {
+            upsert_transaction(&tx, t)?;
+        }
+        tx.commit()
+    }
+}
+
+fn upsert_account(c: &Connection, a: &Account) -> Result<()> {
+    c.execute(
+        "INSERT INTO accounts (id, name, institution, kind, currency, balance, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name, institution = excluded.institution, kind = excluded.kind,
+            currency = excluded.currency, balance = excluded.balance,
+            updated_at = excluded.updated_at, deleted_at = NULL",
+        params![
+            a.id.to_string(),
+            a.name,
+            a.institution,
+            a.kind.as_str(),
+            a.currency,
+            a.balance.to_string(),
+            now_ms(),
+        ],
+    )?;
+    Ok(())
+}
+
+fn upsert_transaction(c: &Connection, t: &Transaction) -> Result<()> {
+    c.execute(
+        "INSERT INTO transactions
+            (id, account_id, date, description, amount, currency, pending, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(id) DO UPDATE SET
+            account_id = excluded.account_id, date = excluded.date,
+            description = excluded.description, amount = excluded.amount,
+            currency = excluded.currency, pending = excluded.pending,
+            updated_at = excluded.updated_at, deleted_at = NULL",
+        params![
+            t.id.to_string(),
+            t.account_id.to_string(),
+            t.date.to_string(),
+            t.description,
+            t.amount.to_string(),
+            t.currency,
+            t.pending,
+            now_ms(),
+        ],
+    )?;
+    Ok(())
+}
+
+fn upsert_connection(c: &Connection, b: &BankConnection) -> Result<()> {
+    c.execute(
+        "INSERT INTO bank_connections
+            (id, owner, provider, item_id, institution, status, consent_expires_at,
+             last_synced_at, last_error, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(id) DO UPDATE SET
+            owner = excluded.owner, provider = excluded.provider, item_id = excluded.item_id,
+            institution = excluded.institution, status = excluded.status,
+            consent_expires_at = excluded.consent_expires_at,
+            last_synced_at = excluded.last_synced_at, last_error = excluded.last_error,
+            updated_at = excluded.updated_at, deleted_at = NULL",
+        params![
+            b.id.to_string(),
+            b.owner,
+            b.provider,
+            b.item_id,
+            b.institution,
+            b.status,
+            b.consent_expires_at,
+            b.last_synced_at,
+            b.last_error,
+            now_ms(),
+        ],
+    )?;
+    Ok(())
 }
 
 fn account_from_row(row: &Row) -> Result<Account> {
@@ -104,6 +250,32 @@ fn account_from_row(row: &Row) -> Result<Account> {
         kind: parse(row, 3, AccountKind::from_str)?,
         currency: row.get(4)?,
         balance: parse(row, 5, Decimal::from_str)?,
+    })
+}
+
+fn transaction_from_row(row: &Row) -> Result<Transaction> {
+    Ok(Transaction {
+        id: parse(row, 0, Uuid::parse_str)?,
+        account_id: parse(row, 1, Uuid::parse_str)?,
+        date: parse(row, 2, NaiveDate::from_str)?,
+        description: row.get(3)?,
+        amount: parse(row, 4, Decimal::from_str)?,
+        currency: row.get(5)?,
+        pending: row.get(6)?,
+    })
+}
+
+fn connection_from_row(row: &Row) -> Result<BankConnection> {
+    Ok(BankConnection {
+        id: parse(row, 0, Uuid::parse_str)?,
+        owner: row.get(1)?,
+        provider: row.get(2)?,
+        item_id: row.get(3)?,
+        institution: row.get(4)?,
+        status: row.get(5)?,
+        consent_expires_at: row.get(6)?,
+        last_synced_at: row.get(7)?,
+        last_error: row.get(8)?,
     })
 }
 
@@ -180,5 +352,72 @@ mod tests {
             )
             .unwrap();
         assert!(store.list_accounts().is_err());
+    }
+
+    fn connection() -> BankConnection {
+        BankConnection {
+            id: jabuti_core::new_id(),
+            owner: "Ana".into(),
+            provider: "pluggy".into(),
+            item_id: "item-1".into(),
+            institution: Some("Nubank".into()),
+            status: Some("UPDATED".into()),
+            consent_expires_at: None,
+            last_synced_at: Some(1),
+            last_error: None,
+        }
+    }
+
+    fn tx(account: &Account, key: &str, date: &str, amount: &str, pending: bool) -> Transaction {
+        Transaction {
+            id: jabuti_core::stable_id(key),
+            account_id: account.id,
+            date: date.parse().unwrap(),
+            description: key.into(),
+            amount: amount.parse().unwrap(),
+            currency: "BRL".into(),
+            pending,
+        }
+    }
+
+    #[test]
+    fn resync_is_idempotent() {
+        let mut store = Store::open_in_memory().unwrap();
+        let (c, a) = (connection(), demo::accounts().remove(0));
+        let txs = vec![tx(&a, "t1", "2026-12-01", "-42.50", false)];
+        store
+            .apply_sync(&c, std::slice::from_ref(&a), &txs, None)
+            .unwrap();
+        store
+            .apply_sync(&c, std::slice::from_ref(&a), &txs, None)
+            .unwrap();
+        assert_eq!(store.recent_transactions(10).unwrap(), txs);
+        assert_eq!(store.list_connections().unwrap(), vec![c]);
+    }
+
+    #[test]
+    fn settled_pending_purchase_does_not_appear_twice() {
+        let mut store = Store::open_in_memory().unwrap();
+        let (c, a) = (connection(), demo::accounts().remove(0));
+        let old = tx(&a, "old", "2026-11-01", "-10.00", false);
+        let pending = tx(&a, "pending-id", "2026-12-05", "-99.90", true);
+        store
+            .apply_sync(&c, std::slice::from_ref(&a), &[old.clone(), pending], None)
+            .unwrap();
+
+        // Next sync: the bank settled it under a new id.
+        let settled = tx(&a, "posted-id", "2026-12-05", "-99.90", false);
+        let since = Some("2026-12-01".parse().unwrap());
+        store
+            .apply_sync(
+                &c,
+                std::slice::from_ref(&a),
+                std::slice::from_ref(&settled),
+                since,
+            )
+            .unwrap();
+
+        // The old posted one (before the window) is untouched; the pending one is gone.
+        assert_eq!(store.recent_transactions(10).unwrap(), vec![settled, old]);
     }
 }

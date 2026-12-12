@@ -1,0 +1,440 @@
+//! Pluggy (Open Finance Brasil) bank sync, including the free personal Meu Pluggy connector.
+//!
+//! Two halves, so the money rules are testable without a network:
+//! - [`Client`]: blocking HTTP (`/auth`, `/items`, `/accounts`, cursor-paged `/v2/transactions`);
+//! - [`to_domain`]: pure mapping from Pluggy JSON to Jabuti types.
+//!
+//! Sign rules (docs.pluggy.ai, Dec 2026):
+//! - credit card `balance` is the amount owed (positive) -> stored negative;
+//! - credit card transaction `amount`: purchase positive, bill payment negative -> negated.
+//!   The `type` field (DEBIT/CREDIT) is not reliable for cards, so it is ignored;
+//! - bank account transaction `amount`: outflow negative -> kept as is.
+
+use std::time::Duration;
+
+use chrono::{DateTime, Days, NaiveDate};
+use jabuti_core::{Account, AccountKind, BankConnection, Transaction, stable_id};
+use rust_decimal::Decimal;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+pub const PROVIDER: &str = "pluggy";
+const BASE: &str = "https://api.pluggy.ai";
+/// Days re-fetched before the last sync, so pending transactions that settle are picked up.
+const OVERLAP_DAYS: u64 = 10;
+const MAX_PAGES: usize = 1000;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Pluggy request failed: {0}")]
+    Http(#[from] ureq::Error),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+// ---- Pluggy API shapes (only the fields Jabuti uses) ----
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub id: String,
+    pub status: Option<String>,
+    pub consent_expires_at: Option<String>,
+    pub connector: Option<Connector>,
+    pub error: Option<ItemError>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Connector {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ItemError {
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PAccount {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub subtype: Option<String>,
+    pub name: String,
+    pub marketing_name: Option<String>,
+    pub balance: f64,
+    pub currency_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PTransaction {
+    pub id: String,
+    /// Open Finance provider id: stabler than `id` across re-authorizations.
+    pub provider_id: Option<String>,
+    pub date: String,
+    pub description: String,
+    pub amount: f64,
+    pub amount_in_account_currency: Option<f64>,
+    pub currency_code: Option<String>,
+    pub status: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Page<T> {
+    results: Vec<T>,
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Auth {
+    api_key: String,
+}
+
+/// Everything fetched for one item in one sync.
+#[derive(Debug, Clone)]
+pub struct Fetched {
+    pub item: Item,
+    pub accounts: Vec<(PAccount, Vec<PTransaction>)>,
+}
+
+// ---- HTTP ----
+
+pub struct Client {
+    agent: ureq::Agent,
+    api_key: String,
+}
+
+impl Client {
+    /// Exchanges the app credentials for an API key (valid ~2 h: enough for one sync).
+    pub fn login(client_id: &str, client_secret: &str) -> Result<Self> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(60)))
+            .build()
+            .into();
+        let auth: Auth = agent
+            .post(format!("{BASE}/auth"))
+            .send_json(serde_json::json!({ "clientId": client_id, "clientSecret": client_secret }))?
+            .body_mut()
+            .read_json()?;
+        Ok(Self {
+            agent,
+            api_key: auth.api_key,
+        })
+    }
+
+    fn get<T: DeserializeOwned>(&self, url: &str, query: &[(&str, &str)]) -> Result<T> {
+        let mut req = self.agent.get(url).header("X-API-KEY", &self.api_key);
+        for (k, v) in query {
+            req = req.query(k, v);
+        }
+        Ok(req.call()?.body_mut().read_json()?)
+    }
+
+    /// Fetches the item, its accounts and their transactions dated on/after `since`
+    /// (all available history when `None`).
+    pub fn fetch(&self, item_id: &str, since: Option<NaiveDate>) -> Result<Fetched> {
+        let item: Item = self.get(&format!("{BASE}/items/{item_id}"), &[])?;
+        let accounts: Page<PAccount> =
+            self.get(&format!("{BASE}/accounts"), &[("itemId", item_id)])?;
+        let mut out = Vec::with_capacity(accounts.results.len());
+        for account in accounts.results {
+            let txs = self.transactions(&account.id, since)?;
+            out.push((account, txs));
+        }
+        Ok(Fetched {
+            item,
+            accounts: out,
+        })
+    }
+
+    fn transactions(
+        &self,
+        account_id: &str,
+        since: Option<NaiveDate>,
+    ) -> Result<Vec<PTransaction>> {
+        let from = since.map(|d| d.to_string());
+        let mut query = vec![("accountId", account_id)];
+        if let Some(from) = &from {
+            query.push(("dateFrom", from));
+        }
+        let mut page: Page<PTransaction> = self.get(&format!("{BASE}/v2/transactions"), &query)?;
+        let mut out = std::mem::take(&mut page.results);
+        for _ in 0..MAX_PAGES {
+            let Some(next) = page.next.take() else { break };
+            // `next` is the full query string of the following page.
+            let next = next.trim_start_matches('?');
+            page = self.get(&format!("{BASE}/v2/transactions?{next}"), &[])?;
+            out.append(&mut page.results);
+        }
+        Ok(out)
+    }
+}
+
+// ---- Pure mapping ----
+
+/// Start date for an incremental sync: a few days before the last one, or full history.
+pub fn since_for(connection: &BankConnection) -> Option<NaiveDate> {
+    let last = DateTime::from_timestamp_millis(connection.last_synced_at?)?.date_naive();
+    last.checked_sub_days(Days::new(OVERLAP_DAYS))
+}
+
+/// Maps one fetch to Jabuti types. Returns the updated connection (stamped `now_ms`), the
+/// accounts, the transactions and how many transactions were skipped as unreadable.
+pub fn to_domain(
+    connection: &BankConnection,
+    fetched: &Fetched,
+    now_ms: i64,
+) -> (BankConnection, Vec<Account>, Vec<Transaction>, usize) {
+    let institution = fetched
+        .item
+        .connector
+        .as_ref()
+        .map_or_else(|| "Pluggy".to_owned(), |c| c.name.clone());
+    let updated = BankConnection {
+        institution: Some(institution.clone()),
+        status: fetched.item.status.clone(),
+        consent_expires_at: fetched.item.consent_expires_at.clone(),
+        last_synced_at: Some(now_ms),
+        last_error: fetched.item.error.as_ref().map(|e| e.message.clone()),
+        ..connection.clone()
+    };
+
+    let (mut accounts, mut txs, mut skipped) = (Vec::new(), Vec::new(), 0);
+    for (pa, ptxs) in &fetched.accounts {
+        let account = map_account(pa, &institution);
+        for pt in ptxs {
+            match map_transaction(pt, pa, &account) {
+                Some(t) => txs.push(t),
+                None => skipped += 1,
+            }
+        }
+        accounts.push(account);
+    }
+    (updated, accounts, txs, skipped)
+}
+
+fn is_card(pa: &PAccount) -> bool {
+    pa.kind.eq_ignore_ascii_case("CREDIT")
+        || pa
+            .subtype
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("CREDIT_CARD"))
+}
+
+fn map_account(pa: &PAccount, institution: &str) -> Account {
+    let kind = if is_card(pa) {
+        AccountKind::CreditCard
+    } else if pa
+        .subtype
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case("SAVINGS_ACCOUNT"))
+    {
+        AccountKind::Savings
+    } else {
+        AccountKind::Checking
+    };
+    let balance = decimal(pa.balance);
+    Account {
+        id: stable_id(&format!("{PROVIDER}:account:{}", pa.id)),
+        name: pa.marketing_name.clone().unwrap_or_else(|| pa.name.clone()),
+        institution: institution.to_owned(),
+        kind,
+        currency: pa.currency_code.clone().unwrap_or_else(|| "BRL".to_owned()),
+        balance: if kind == AccountKind::CreditCard {
+            -balance
+        } else {
+            balance
+        },
+    }
+}
+
+fn map_transaction(pt: &PTransaction, pa: &PAccount, account: &Account) -> Option<Transaction> {
+    // shortcut: takes the date part of the UTC timestamp; revisit if real data shows
+    // transactions landing one day off in Brazilian time.
+    let date = NaiveDate::parse_from_str(pt.date.get(..10)?, "%Y-%m-%d").ok()?;
+    // International purchases: book the amount in the account's own currency.
+    let (raw, currency) = match pt.amount_in_account_currency {
+        Some(a) => (a, account.currency.clone()),
+        None => (
+            pt.amount,
+            pt.currency_code
+                .clone()
+                .unwrap_or_else(|| account.currency.clone()),
+        ),
+    };
+    let amount = if is_card(pa) {
+        -decimal(raw)
+    } else {
+        decimal(raw)
+    };
+    let source_id = pt.provider_id.as_deref().unwrap_or(&pt.id);
+    Some(Transaction {
+        id: stable_id(&format!("{PROVIDER}:tx:{}:{source_id}", pa.id)),
+        account_id: account.id,
+        date,
+        description: pt.description.clone(),
+        amount,
+        currency,
+        pending: pt
+            .status
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("PENDING")),
+    })
+}
+
+/// JSON numbers arrive as f64. Rust prints an f64 as the shortest text that round-trips, so
+/// `-212.45` becomes "-212.45" and parses to the exact decimal the bank sent.
+fn decimal(value: f64) -> Decimal {
+    value.to_string().parse().unwrap_or(Decimal::ZERO)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conn(last_synced_at: Option<i64>) -> BankConnection {
+        BankConnection {
+            id: jabuti_core::new_id(),
+            owner: "Ana".into(),
+            provider: PROVIDER.into(),
+            item_id: "item-1".into(),
+            institution: None,
+            status: None,
+            consent_expires_at: None,
+            last_synced_at,
+            last_error: None,
+        }
+    }
+
+    fn fixture() -> Fetched {
+        let item: Item = serde_json::from_str(
+            r#"{"id":"item-1","status":"UPDATED","executionStatus":"SUCCESS",
+                "consentExpiresAt":"2027-12-01T00:00:00.000Z","connector":{"name":"Nubank"}}"#,
+        )
+        .unwrap();
+        let bank: PAccount = serde_json::from_str(
+            r#"{"id":"acc-bank","type":"BANK","subtype":"CHECKING_ACCOUNT","name":"Conta 1234",
+                "balance":4231.57,"currencyCode":"BRL"}"#,
+        )
+        .unwrap();
+        let card: PAccount = serde_json::from_str(
+            r#"{"id":"acc-card","type":"CREDIT","subtype":"CREDIT_CARD","name":"Mastercard",
+                "marketingName":"Nubank Ultravioleta","balance":1842.3,"currencyCode":"BRL"}"#,
+        )
+        .unwrap();
+        let bank_txs: Vec<PTransaction> = serde_json::from_str(
+            r#"[{"id":"b1","date":"2026-12-03T00:00:00.000Z","description":"Mercado","amount":-212.45,"type":"DEBIT","status":"POSTED"},
+                {"id":"b2","date":"2026-12-05T00:00:00.000Z","description":"Salário","amount":2482.26,"type":"CREDIT","status":"POSTED"},
+                {"id":"b3","date":"garbage","description":"?","amount":1}]"#,
+        )
+        .unwrap();
+        let card_txs: Vec<PTransaction> = serde_json::from_str(
+            r#"[{"id":"c1","providerId":"of-1","date":"2026-12-04T00:00:00.000Z","description":"MERCADOLIVRE","amount":159.2,"type":"CREDIT","status":"PENDING"},
+                {"id":"c2","date":"2026-12-06T00:00:00.000Z","description":"Pagamento fatura","amount":-1000,"status":"POSTED"},
+                {"id":"c3","date":"2026-12-07T00:00:00.000Z","description":"AMAZON US","amount":58,"amountInAccountCurrency":298.19,"currencyCode":"USD","status":"POSTED"}]"#,
+        )
+        .unwrap();
+        Fetched {
+            item,
+            accounts: vec![(bank, bank_txs), (card, card_txs)],
+        }
+    }
+
+    fn amount_of(txs: &[Transaction], description: &str) -> String {
+        txs.iter()
+            .find(|t| t.description == description)
+            .unwrap()
+            .amount
+            .to_string()
+    }
+
+    #[test]
+    fn maps_signs_by_account_type_not_by_type_field() {
+        let (_, accounts, txs, skipped) = to_domain(&conn(None), &fixture(), 42);
+        assert_eq!(accounts[0].balance.to_string(), "4231.57");
+        assert_eq!(accounts[1].balance.to_string(), "-1842.3"); // owed on the card
+        assert_eq!(accounts[1].kind, AccountKind::CreditCard);
+        assert_eq!(accounts[1].name, "Nubank Ultravioleta");
+
+        assert_eq!(amount_of(&txs, "Mercado"), "-212.45");
+        assert_eq!(amount_of(&txs, "Salário"), "2482.26");
+        // Card purchase is positive in Pluggy (and tagged CREDIT!), spending for us.
+        assert_eq!(amount_of(&txs, "MERCADOLIVRE"), "-159.2");
+        assert_eq!(amount_of(&txs, "Pagamento fatura"), "1000");
+        assert_eq!(skipped, 1); // "garbage" date is skipped, not booked as zero
+    }
+
+    #[test]
+    fn international_purchase_uses_account_currency() {
+        let (_, _, txs, _) = to_domain(&conn(None), &fixture(), 42);
+        let t = txs.iter().find(|t| t.description == "AMAZON US").unwrap();
+        assert_eq!(
+            (t.amount.to_string().as_str(), t.currency.as_str()),
+            ("-298.19", "BRL")
+        );
+    }
+
+    #[test]
+    fn pending_flag_ids_and_connection_metadata() {
+        let (c, _, txs, _) = to_domain(&conn(None), &fixture(), 42);
+        assert_eq!(c.institution.as_deref(), Some("Nubank"));
+        assert_eq!(
+            c.consent_expires_at.as_deref(),
+            Some("2027-12-01T00:00:00.000Z")
+        );
+        assert_eq!(c.last_synced_at, Some(42));
+        let ml = txs
+            .iter()
+            .find(|t| t.description == "MERCADOLIVRE")
+            .unwrap();
+        assert!(ml.pending);
+        assert_eq!(ml.id, stable_id("pluggy:tx:acc-card:of-1")); // provider id preferred
+        // Same input, same ids: re-syncing never duplicates.
+        let (_, _, again, _) = to_domain(&conn(None), &fixture(), 99);
+        assert_eq!(txs, again);
+    }
+
+    #[test]
+    fn decimals_survive_the_f64_json_hop() {
+        for (f, s) in [
+            (0.1, "0.1"),
+            (159.2, "159.2"),
+            (-212.45, "-212.45"),
+            (85320.1, "85320.1"),
+        ] {
+            assert_eq!(decimal(f).to_string(), s);
+        }
+    }
+
+    #[test]
+    fn incremental_sync_overlaps_the_last_one() {
+        assert_eq!(since_for(&conn(None)), None);
+        let dec_15 = DateTime::parse_from_rfc3339("2026-12-15T12:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(since_for(&conn(Some(dec_15))), "2026-12-05".parse().ok());
+    }
+
+    /// Real API smoke test. Run with your Pluggy app credentials:
+    /// `PLUGGY_CLIENT_ID=… PLUGGY_CLIENT_SECRET=… PLUGGY_ITEM_ID=… cargo test -p jabuti-pluggy -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_fetch() {
+        let env = |k| std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
+        let client = Client::login(&env("PLUGGY_CLIENT_ID"), &env("PLUGGY_CLIENT_SECRET")).unwrap();
+        let fetched = client.fetch(&env("PLUGGY_ITEM_ID"), None).unwrap();
+        let (c, accounts, txs, skipped) = to_domain(&conn(None), &fetched, 0);
+        println!(
+            "{:?}: {} accounts, {} transactions, {skipped} skipped",
+            c.institution,
+            accounts.len(),
+            txs.len()
+        );
+        for a in &accounts {
+            println!("  {} [{:?}] {} {}", a.name, a.kind, a.balance, a.currency);
+        }
+    }
+}

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
+pub use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -15,6 +16,15 @@ pub mod demo;
 /// Time-ordered id (UUIDv7): sortable, and safe to create on any device without a server.
 pub fn new_id() -> Uuid {
     Uuid::now_v7()
+}
+
+const NAMESPACE: Uuid = Uuid::from_u128(0x6a61_6275_7469_4f4e_a7c1_9d2b_3e5f_0001);
+
+/// Deterministic id for data that comes from an outside source (UUIDv5 of `key`).
+/// Re-syncing the same record never duplicates it, and two devices syncing the same bank
+/// produce the same id. Key format: `"<provider>:<kind>:<external id>"`.
+pub fn stable_id(key: &str) -> Uuid {
+    Uuid::new_v5(&NAMESPACE, key.as_bytes())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +74,37 @@ pub struct Account {
     pub currency: String,
     /// Signed: what you owe (credit card) is negative.
     pub balance: Decimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transaction {
+    pub id: Uuid,
+    pub account_id: Uuid,
+    pub date: NaiveDate,
+    pub description: String,
+    /// Signed from the account's point of view: money out (spending) is negative.
+    pub amount: Decimal,
+    pub currency: String,
+    /// Not settled yet (open card bill, scheduled debit). May still change or vanish.
+    pub pending: bool,
+}
+
+/// A link to a bank aggregator item (one bank login of one person).
+/// The provider credentials live in the OS keychain under `owner`, never here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BankConnection {
+    pub id: Uuid,
+    /// Whose aggregator account this is (e.g. "Luiz", "Ana"); the keychain key.
+    pub owner: String,
+    pub provider: String,
+    pub item_id: String,
+    pub institution: Option<String>,
+    pub status: Option<String>,
+    /// When the user must re-authorize (yearly for Meu Pluggy). ISO 8601.
+    pub consent_expires_at: Option<String>,
+    /// Unix ms of the last successful sync.
+    pub last_synced_at: Option<i64>,
+    pub last_error: Option<String>,
 }
 
 /// Net worth per currency. Currencies are never mixed without an explicit FX rate.
@@ -118,5 +159,11 @@ mod tests {
         let json = serde_json::to_string(&acct("BRL", "1234.50")).unwrap();
         assert!(json.contains(r#""balance":"1234.50""#), "{json}");
         assert!(json.contains(r#""kind":"checking""#), "{json}");
+    }
+
+    #[test]
+    fn stable_id_is_deterministic_and_distinct() {
+        assert_eq!(stable_id("pluggy:account:a"), stable_id("pluggy:account:a"));
+        assert_ne!(stable_id("pluggy:account:a"), stable_id("pluggy:account:b"));
     }
 }
