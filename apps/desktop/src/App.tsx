@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Amount } from "@/components/amount";
 import { Connections } from "@/components/connections";
+import { Rules } from "@/components/rules";
+import { Spending } from "@/components/spending";
 import { Transactions } from "@/components/transactions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -56,13 +58,17 @@ export default function App() {
         </section>
       )}
 
+      {data && (
+        <Spending month={data.month} spending={data.spending} total={data.spending_total} categories={data.categories} />
+      )}
+
       {data && <Connections connections={data.connections} onChanged={refresh} />}
 
       {data && data.accounts.length === 0 && (
         <Card>
           <CardHeader>
             <CardTitle>No accounts yet</CardTitle>
-            <CardDescription>Connect a bank above, or explore Jabuti with fake demo data.</CardDescription>
+            <CardDescription>Add a bank connection above, or explore Jabuti with fake demo data.</CardDescription>
           </CardHeader>
           <CardContent>
             <Button variant="outline" onClick={loadDemo}>
@@ -92,7 +98,17 @@ export default function App() {
         </section>
       )}
 
-      {data && <Transactions transactions={data.transactions} accounts={data.accounts} />}
+      {data && (
+        <Transactions
+          transactions={data.transactions}
+          accounts={data.accounts}
+          categories={data.categories}
+          onChanged={refresh}
+          onError={setError}
+        />
+      )}
+
+      {data && <Rules rules={data.rules} categories={data.categories} onChanged={refresh} />}
     </main>
   );
 }

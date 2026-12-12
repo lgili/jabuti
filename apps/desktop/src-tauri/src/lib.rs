@@ -5,11 +5,16 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use jabuti_core::{Account, BankConnection, Transaction, demo, net_worth};
+use chrono::{Datelike, Local, Months};
+use jabuti_core::categories::spending_by_category;
+use jabuti_core::{
+    Account, BankConnection, Category, CategoryTotal, Rule, Transaction, demo, net_worth,
+};
 use jabuti_storage::Store;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
+use uuid::Uuid;
 
 struct Db(Mutex<Store>);
 
@@ -22,6 +27,13 @@ struct Dashboard {
     net_worth: BTreeMap<String, Decimal>,
     transactions: Vec<Transaction>,
     connections: Vec<BankConnection>,
+    categories: Vec<Category>,
+    rules: Vec<Rule>,
+    /// First day of the month `spending` covers (the current one).
+    month: chrono::NaiveDate,
+    spending: Vec<CategoryTotal>,
+    /// Currency -> total spent this month.
+    spending_total: BTreeMap<String, Decimal>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -58,24 +70,73 @@ fn keychain(owner: &str) -> Result<keyring::Entry, String> {
 fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
     let store = db.0.lock().map_err(err)?;
     let accounts = store.list_accounts().map_err(err)?;
+    let categories = store.list_categories().map_err(err)?;
+    let today = Local::now().date_naive();
+    let month = today.with_day(1).unwrap_or(today);
+    let next = month.checked_add_months(Months::new(1)).unwrap_or(month);
+    let this_month = store.transactions_between(month, next).map_err(err)?;
+    let spending = spending_by_category(&this_month, &categories);
+    let mut spending_total = BTreeMap::new();
+    for s in &spending {
+        *spending_total
+            .entry(s.currency.clone())
+            .or_insert(Decimal::ZERO) += s.spent;
+    }
     Ok(Dashboard {
         net_worth: net_worth(&accounts),
         accounts,
         transactions: store.recent_transactions(100).map_err(err)?,
         connections: store.list_connections().map_err(err)?,
+        spending,
+        spending_total,
+        categories,
+        rules: store.list_rules().map_err(err)?,
+        month,
     })
 }
 
 #[tauri::command]
 fn load_demo_data(db: State<'_, Db>) -> Result<(), String> {
-    let store = db.0.lock().map_err(err)?;
+    let mut store = db.0.lock().map_err(err)?;
     if !store.list_accounts().map_err(err)?.is_empty() {
         return Err("demo data only loads into an empty database".into());
     }
-    for a in demo::accounts() {
-        store.upsert_account(&a).map_err(err)?;
+    let accounts = demo::accounts();
+    for a in &accounts {
+        store.upsert_account(a).map_err(err)?;
     }
+    let txs = demo::transactions(&accounts, Local::now().date_naive());
+    store.import_transactions(&txs).map_err(err)?;
     Ok(())
+}
+
+#[tauri::command]
+fn set_category(
+    db: State<'_, Db>,
+    transaction_id: Uuid,
+    category_id: Option<Uuid>,
+) -> Result<(), String> {
+    db.0.lock()
+        .map_err(err)?
+        .set_category(transaction_id, category_id)
+        .map_err(err)
+}
+
+/// Returns how many uncategorized transactions the new rule categorized.
+#[tauri::command]
+fn add_rule(db: State<'_, Db>, pattern: String, category_id: Uuid) -> Result<usize, String> {
+    if jabuti_core::categories::normalize(&pattern).is_empty() {
+        return Err("type some text to match, e.g. \"padaria\"".into());
+    }
+    db.0.lock()
+        .map_err(err)?
+        .add_rule(&pattern, category_id)
+        .map_err(err)
+}
+
+#[tauri::command]
+fn delete_rule(db: State<'_, Db>, id: Uuid) -> Result<(), String> {
+    db.0.lock().map_err(err)?.delete_rule(id).map_err(err)
 }
 
 /// Links a Pluggy item to a person. Credentials are optional when that person already
@@ -200,7 +261,10 @@ pub fn run() {
             dashboard,
             load_demo_data,
             add_connection,
-            sync_all
+            sync_all,
+            set_category,
+            add_rule,
+            delete_rule
         ])
         .run(tauri::generate_context!())
         .expect("error while running Jabuti");

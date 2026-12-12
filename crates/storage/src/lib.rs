@@ -10,7 +10,11 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use jabuti_core::{Account, AccountKind, BankConnection, NaiveDate, Transaction};
+use jabuti_core::categories::{categorize, defaults};
+use jabuti_core::{
+    Account, AccountKind, BankConnection, Category, CategoryKind, NaiveDate, Rule, Transaction,
+    new_id,
+};
 use rusqlite::types::Type;
 use rusqlite::{Connection, Row, params};
 use rust_decimal::Decimal;
@@ -61,7 +65,30 @@ CREATE TABLE bank_connections (
     UNIQUE (provider, item_id)
 ) STRICT;
 "#,
+    r#"
+CREATE TABLE categories (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+) STRICT;
+
+CREATE TABLE rules (
+    id          TEXT PRIMARY KEY,
+    pattern     TEXT NOT NULL,
+    category_id TEXT NOT NULL REFERENCES categories(id),
+    updated_at  INTEGER NOT NULL,
+    deleted_at  INTEGER
+) STRICT;
+
+ALTER TABLE transactions ADD COLUMN category_id TEXT REFERENCES categories(id);
+CREATE INDEX transactions_by_date ON transactions(date);
+"#,
 ];
+
+/// Migration count after which the default categories and rules exist.
+const CATEGORIES_MIGRATION: usize = 3;
 
 pub struct Store {
     conn: Connection,
@@ -93,6 +120,19 @@ impl Store {
         for sql in MIGRATIONS.iter().skip(applied as usize) {
             tx.execute_batch(sql)?;
         }
+        // Seeded once, when the tables are created; deleting a default later is respected.
+        if (applied as usize) < CATEGORIES_MIGRATION {
+            let (categories, rules) = defaults();
+            for c in &categories {
+                tx.execute(
+                    "INSERT INTO categories (id, name, kind, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![c.id.to_string(), c.name, c.kind.as_str(), now_ms()],
+                )?;
+            }
+            for r in &rules {
+                insert_rule(&tx, r)?;
+            }
+        }
         tx.pragma_update(None, "user_version", MIGRATIONS.len() as i64)?;
         tx.commit()
     }
@@ -111,10 +151,90 @@ impl Store {
 
     pub fn recent_transactions(&self, limit: u32) -> Result<Vec<Transaction>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, account_id, date, description, amount, currency, pending FROM transactions
-             WHERE deleted_at IS NULL ORDER BY date DESC, id DESC LIMIT ?1",
+            "SELECT id, account_id, date, description, amount, currency, pending, category_id
+             FROM transactions WHERE deleted_at IS NULL ORDER BY date DESC, id DESC LIMIT ?1",
         )?;
         stmt.query_map([limit], transaction_from_row)?.collect()
+    }
+
+    /// Transactions dated in `[from, to)`.
+    pub fn transactions_between(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<Transaction>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, account_id, date, description, amount, currency, pending, category_id
+             FROM transactions WHERE deleted_at IS NULL AND date >= ?1 AND date < ?2",
+        )?;
+        stmt.query_map(
+            params![from.to_string(), to.to_string()],
+            transaction_from_row,
+        )?
+        .collect()
+    }
+
+    /// Upserts transactions (e.g. imported or demo) and auto-categorizes the new ones.
+    pub fn import_transactions(&mut self, transactions: &[Transaction]) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        for t in transactions {
+            upsert_transaction(&tx, t)?;
+        }
+        let n = categorize_uncategorized(&tx)?;
+        tx.commit()?;
+        Ok(n)
+    }
+
+    pub fn list_categories(&self) -> Result<Vec<Category>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, kind FROM categories WHERE deleted_at IS NULL ORDER BY kind, name",
+        )?;
+        stmt.query_map([], |row| {
+            Ok(Category {
+                id: parse(row, 0, Uuid::parse_str)?,
+                name: row.get(1)?,
+                kind: parse(row, 2, CategoryKind::from_str)?,
+            })
+        })?
+        .collect()
+    }
+
+    pub fn list_rules(&self) -> Result<Vec<Rule>> {
+        list_rules(&self.conn)
+    }
+
+    /// Saves a rule and applies it to every uncategorized transaction. Returns how many it
+    /// categorized. Transactions already categorized (by hand or by another rule) are kept.
+    pub fn add_rule(&mut self, pattern: &str, category_id: Uuid) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        insert_rule(
+            &tx,
+            &Rule {
+                id: new_id(),
+                pattern: pattern.trim().into(),
+                category_id,
+            },
+        )?;
+        let n = categorize_uncategorized(&tx)?;
+        tx.commit()?;
+        Ok(n)
+    }
+
+    pub fn delete_rule(&self, id: Uuid) -> Result<()> {
+        self.conn.execute(
+            "UPDATE rules SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![id.to_string(), now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Manual categorization; `None` clears it.
+    pub fn set_category(&self, transaction_id: Uuid, category_id: Option<Uuid>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE transactions SET category_id = ?2, updated_at = ?3 WHERE id = ?1",
+            params![
+                transaction_id.to_string(),
+                category_id.map(|c| c.to_string()),
+                now_ms()
+            ],
+        )?;
+        Ok(())
     }
 
     pub fn upsert_connection(&self, c: &BankConnection) -> Result<()> {
@@ -165,8 +285,59 @@ impl Store {
         for t in transactions {
             upsert_transaction(&tx, t)?;
         }
+        categorize_uncategorized(&tx)?;
         tx.commit()
     }
+}
+
+fn list_rules(c: &Connection) -> Result<Vec<Rule>> {
+    let mut stmt = c.prepare(
+        "SELECT id, pattern, category_id FROM rules WHERE deleted_at IS NULL ORDER BY pattern",
+    )?;
+    stmt.query_map([], |row| {
+        Ok(Rule {
+            id: parse(row, 0, Uuid::parse_str)?,
+            pattern: row.get(1)?,
+            category_id: parse(row, 2, Uuid::parse_str)?,
+        })
+    })?
+    .collect()
+}
+
+fn insert_rule(c: &Connection, r: &Rule) -> Result<()> {
+    c.execute(
+        "INSERT INTO rules (id, pattern, category_id, updated_at) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            r.id.to_string(),
+            r.pattern,
+            r.category_id.to_string(),
+            now_ms()
+        ],
+    )?;
+    Ok(())
+}
+
+/// Runs the rules over uncategorized transactions; returns how many got a category.
+fn categorize_uncategorized(c: &Connection) -> Result<usize> {
+    let rules = list_rules(c)?;
+    let mut stmt = c.prepare(
+        "SELECT id, description FROM transactions WHERE category_id IS NULL AND deleted_at IS NULL",
+    )?;
+    let pending: Vec<(String, String)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_>>()?;
+    let now = now_ms();
+    let mut n = 0;
+    for (id, description) in pending {
+        if let Some(category) = categorize(&description, &rules) {
+            c.execute(
+                "UPDATE transactions SET category_id = ?2, updated_at = ?3 WHERE id = ?1",
+                params![id, category.to_string(), now],
+            )?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 fn upsert_account(c: &Connection, a: &Account) -> Result<()> {
@@ -193,12 +364,13 @@ fn upsert_account(c: &Connection, a: &Account) -> Result<()> {
 fn upsert_transaction(c: &Connection, t: &Transaction) -> Result<()> {
     c.execute(
         "INSERT INTO transactions
-            (id, account_id, date, description, amount, currency, pending, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            (id, account_id, date, description, amount, currency, pending, category_id, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(id) DO UPDATE SET
             account_id = excluded.account_id, date = excluded.date,
             description = excluded.description, amount = excluded.amount,
             currency = excluded.currency, pending = excluded.pending,
+            category_id = COALESCE(transactions.category_id, excluded.category_id),
             updated_at = excluded.updated_at, deleted_at = NULL",
         params![
             t.id.to_string(),
@@ -208,6 +380,7 @@ fn upsert_transaction(c: &Connection, t: &Transaction) -> Result<()> {
             t.amount.to_string(),
             t.currency,
             t.pending,
+            t.category_id.map(|c| c.to_string()),
             now_ms(),
         ],
     )?;
@@ -262,6 +435,11 @@ fn transaction_from_row(row: &Row) -> Result<Transaction> {
         amount: parse(row, 4, Decimal::from_str)?,
         currency: row.get(5)?,
         pending: row.get(6)?,
+        category_id: row
+            .get::<_, Option<String>>(7)?
+            .map(|s| Uuid::parse_str(&s))
+            .transpose()
+            .map_err(|e| Error::FromSqlConversionFailure(7, Type::Text, e.into()))?,
     })
 }
 
@@ -377,6 +555,7 @@ mod tests {
             amount: amount.parse().unwrap(),
             currency: "BRL".into(),
             pending,
+            category_id: None,
         }
     }
 
@@ -419,5 +598,89 @@ mod tests {
 
         // The old posted one (before the window) is untouched; the pending one is gone.
         assert_eq!(store.recent_transactions(10).unwrap(), vec![settled, old]);
+    }
+
+    #[test]
+    fn sync_auto_categorizes_but_never_overrides_a_manual_choice() {
+        let mut store = Store::open_in_memory().unwrap();
+        let (c, a) = (connection(), demo::accounts().remove(0));
+        let cats = store.list_categories().unwrap();
+        let named = |n: &str| cats.iter().find(|c| c.name == n).unwrap().id;
+
+        let ifood = tx(&a, "IFD*IFOOD CLUB", "2026-12-03", "-68.90", false);
+        store
+            .apply_sync(
+                &c,
+                std::slice::from_ref(&a),
+                std::slice::from_ref(&ifood),
+                None,
+            )
+            .unwrap();
+        let got = store.recent_transactions(1).unwrap().remove(0);
+        assert_eq!(got.category_id, Some(named("Restaurants & delivery")));
+
+        store
+            .set_category(ifood.id, Some(named("Leisure")))
+            .unwrap();
+        store
+            .apply_sync(
+                &c,
+                std::slice::from_ref(&a),
+                std::slice::from_ref(&ifood),
+                None,
+            )
+            .unwrap();
+        let got = store.recent_transactions(1).unwrap().remove(0);
+        assert_eq!(got.category_id, Some(named("Leisure")));
+    }
+
+    #[test]
+    fn new_rule_applies_to_uncategorized_only_and_can_be_deleted() {
+        let mut store = Store::open_in_memory().unwrap();
+        let a = demo::accounts().remove(0);
+        store.upsert_account(&a).unwrap();
+        let ze = tx(&a, "Loja do Zé", "2026-12-03", "-45.00", false);
+        assert_eq!(
+            store
+                .import_transactions(std::slice::from_ref(&ze))
+                .unwrap(),
+            0
+        );
+
+        let shopping = store
+            .list_categories()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name == "Shopping")
+            .unwrap()
+            .id;
+        assert_eq!(store.add_rule("  loja do ze ", shopping).unwrap(), 1);
+        assert_eq!(
+            store.recent_transactions(1).unwrap()[0].category_id,
+            Some(shopping)
+        );
+
+        let rule = store
+            .list_rules()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.pattern == "loja do ze")
+            .unwrap();
+        store.delete_rule(rule.id).unwrap();
+        assert!(store.list_rules().unwrap().iter().all(|r| r.id != rule.id));
+    }
+
+    #[test]
+    fn defaults_are_seeded_once() {
+        let path = std::env::temp_dir().join(format!("jabuti-test-{}.db", jabuti_core::new_id()));
+        let n = Store::open(&path).unwrap().list_categories().unwrap().len();
+        assert!(n > 10);
+        assert_eq!(
+            Store::open(&path).unwrap().list_categories().unwrap().len(),
+            n
+        );
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
     }
 }

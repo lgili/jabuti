@@ -1,0 +1,256 @@
+//! Categories, auto-categorization rules and spending totals.
+
+use std::collections::BTreeMap;
+use std::str::FromStr;
+
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{Transaction, stable_id};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CategoryKind {
+    Expense,
+    Income,
+    /// Money moving between your own accounts (card bill, investing): not spending.
+    Transfer,
+}
+
+impl CategoryKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Expense => "expense",
+            Self::Income => "income",
+            Self::Transfer => "transfer",
+        }
+    }
+}
+
+impl FromStr for CategoryKind {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "expense" => Self::Expense,
+            "income" => Self::Income,
+            "transfer" => Self::Transfer,
+            other => return Err(format!("unknown category kind: {other}")),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Category {
+    pub id: Uuid,
+    pub name: String,
+    pub kind: CategoryKind,
+}
+
+/// "Description contains `pattern` as whole words" -> category. Case and accents are ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    pub id: Uuid,
+    pub pattern: String,
+    pub category_id: Uuid,
+}
+
+/// Lowercase, accents stripped, anything not a letter/digit becomes one space.
+/// "IFD*IFOOD  Club" -> "ifd ifood club"; "Salário" -> "salario".
+pub fn normalize(s: &str) -> String {
+    let mapped: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect();
+    mapped.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The category of the longest rule whose pattern appears in `description` as whole words
+/// (longest = most specific: "amazon prime" beats "amazon"). Ties go to the first rule.
+pub fn categorize(description: &str, rules: &[Rule]) -> Option<Uuid> {
+    let text = format!(" {} ", normalize(description));
+    let mut best: Option<(usize, Uuid)> = None;
+    for r in rules {
+        let p = normalize(&r.pattern);
+        if !p.is_empty()
+            && text.contains(&format!(" {p} "))
+            && best.is_none_or(|(len, _)| p.len() > len)
+        {
+            best = Some((p.len(), r.category_id));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CategoryTotal {
+    /// `None` = uncategorized.
+    pub category_id: Option<Uuid>,
+    pub currency: String,
+    /// Positive = money spent (refunds already netted out).
+    pub spent: Decimal,
+}
+
+/// Spending per category and currency, largest first. Income and transfers are left out;
+/// uncategorized transactions count only when money went out.
+pub fn spending_by_category(txs: &[Transaction], categories: &[Category]) -> Vec<CategoryTotal> {
+    let kind: BTreeMap<Uuid, CategoryKind> = categories.iter().map(|c| (c.id, c.kind)).collect();
+    let mut totals: BTreeMap<(Option<Uuid>, String), Decimal> = BTreeMap::new();
+    for t in txs {
+        let counts = match t.category_id {
+            Some(id) => kind.get(&id) == Some(&CategoryKind::Expense),
+            None => t.amount.is_sign_negative(),
+        };
+        if counts {
+            *totals
+                .entry((t.category_id, t.currency.clone()))
+                .or_default() -= t.amount;
+        }
+    }
+    let mut out: Vec<CategoryTotal> = totals
+        .into_iter()
+        .filter(|(_, spent)| *spent > Decimal::ZERO)
+        .map(|((category_id, currency), spent)| CategoryTotal {
+            category_id,
+            currency,
+            spent,
+        })
+        .collect();
+    out.sort_by(|a, b| a.currency.cmp(&b.currency).then(b.spent.cmp(&a.spent)));
+    out
+}
+
+/// Starter categories and rules (tuned for Brazilian bank statements). Stable ids, so every
+/// device seeds the same rows.
+pub fn defaults() -> (Vec<Category>, Vec<Rule>) {
+    use CategoryKind::*;
+    #[rustfmt::skip]
+    let table: &[(&str, &str, CategoryKind, &[&str])] = &[
+        ("groceries", "Groceries", Expense, &["supermercado", "mercado", "carrefour", "pao de acucar", "assai", "atacadao", "hortifruti", "sams club"]),
+        ("restaurants", "Restaurants & delivery", Expense, &["ifood", "rappi", "restaurante", "padaria", "lanchonete", "mcdonalds", "starbucks"]),
+        ("transport", "Transport", Expense, &["uber", "99app", "posto", "shell", "ipiranga", "estacionamento", "sem parar", "conectcar", "metro"]),
+        ("housing", "Housing", Expense, &["aluguel", "condominio", "quintoandar"]),
+        ("utilities", "Bills & utilities", Expense, &["enel", "sabesp", "copel", "cemig", "light", "comgas", "vivo", "claro", "tim"]),
+        ("health", "Health", Expense, &["farmacia", "drogaria", "drogasil", "droga raia", "unimed", "amil", "hospital", "laboratorio"]),
+        ("education", "Education", Expense, &["escola", "faculdade", "curso", "udemy", "alura"]),
+        ("shopping", "Shopping", Expense, &["mercadolivre", "mercado livre", "amazon", "shopee", "magalu", "aliexpress", "shein", "renner"]),
+        ("leisure", "Leisure", Expense, &["cinema", "ingresso", "steam", "playstation"]),
+        ("subscriptions", "Subscriptions", Expense, &["netflix", "spotify", "disney", "youtube", "amazon prime", "icloud", "apple com bill"]),
+        ("travel", "Travel", Expense, &["airbnb", "booking", "latam", "azul", "gol", "hotel"]),
+        ("fees", "Taxes & fees", Expense, &["iof", "tarifa", "juros", "anuidade", "iptu", "ipva", "darf"]),
+        ("other_expense", "Other", Expense, &[]),
+        ("salary", "Salary", Income, &["salario"]),
+        ("investment_income", "Investment income", Income, &["rendimento", "rendimentos", "dividendos", "proventos", "jcp", "juros sobre capital"]),
+        ("other_income", "Other income", Income, &[]),
+        ("transfers", "Transfers", Transfer, &["pix", "ted", "transferencia"]),
+        ("card_payment", "Card payment", Transfer, &["fatura"]),
+        ("investments", "Investments", Transfer, &["aplicacao", "resgate", "cdb", "tesouro direto"]),
+    ];
+    let mut categories = Vec::new();
+    let mut rules = Vec::new();
+    for (slug, name, kind, patterns) in table {
+        let id = stable_id(&format!("default:category:{slug}"));
+        categories.push(Category {
+            id,
+            name: (*name).into(),
+            kind: *kind,
+        });
+        rules.extend(patterns.iter().map(|p| Rule {
+            id: stable_id(&format!("default:rule:{p}")),
+            pattern: (*p).into(),
+            category_id: id,
+        }));
+    }
+    (categories, rules)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn named(categories: &[Category], name: &str) -> Uuid {
+        categories.iter().find(|c| c.name == name).unwrap().id
+    }
+
+    #[test]
+    fn default_rules_categorize_real_looking_descriptions() {
+        let (cats, rules) = defaults();
+        let cases = [
+            ("IFD*IFOOD CLUB", Some("Restaurants & delivery")),
+            ("UBER *TRIP HELP.UBER.COM", Some("Transport")),
+            ("Salário ACME LTDA", Some("Salary")),
+            ("Pagamento de fatura", Some("Card payment")),
+            ("AMAZON PRIME CANAIS", Some("Subscriptions")), // longer rule wins over "amazon"
+            ("Amazon Marketplace", Some("Shopping")),
+            ("MERCADOLIVRE*LOJA", Some("Shopping")), // not "mercado" (groceries)
+            ("Estimativa", None),                    // "tim" must be a whole word
+            ("Loja do Zé", None),
+        ];
+        for (description, want) in cases {
+            assert_eq!(
+                categorize(description, &rules),
+                want.map(|n| named(&cats, n)),
+                "{description}"
+            );
+        }
+    }
+
+    #[test]
+    fn defaults_have_unique_stable_ids() {
+        let (cats, rules) = defaults();
+        let (again, _) = defaults();
+        assert_eq!(cats, again);
+        let mut ids: Vec<_> = rules.iter().map(|r| r.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), rules.len(), "duplicate default pattern");
+    }
+
+    #[test]
+    fn spending_skips_income_and_transfers_and_nets_refunds() {
+        let (cats, _) = defaults();
+        let tx = |cat: Option<&str>, amount: &str| Transaction {
+            id: crate::new_id(),
+            account_id: crate::new_id(),
+            date: "2026-12-01".parse().unwrap(),
+            description: String::new(),
+            amount: amount.parse().unwrap(),
+            currency: "BRL".into(),
+            pending: false,
+            category_id: cat.map(|n| named(&cats, n)),
+        };
+        let txs = [
+            tx(Some("Shopping"), "-200.00"),
+            tx(Some("Shopping"), "50.00"), // refund
+            tx(Some("Groceries"), "-300.10"),
+            tx(Some("Salary"), "8000"),
+            tx(Some("Card payment"), "-1500"),
+            tx(None, "-10"),
+            tx(None, "25"), // uncategorized inflow is not "negative spending"
+        ];
+        let got: Vec<_> = spending_by_category(&txs, &cats)
+            .into_iter()
+            .map(|t| (t.category_id, t.spent.to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (Some(named(&cats, "Groceries")), "300.10".into()),
+                (Some(named(&cats, "Shopping")), "150.00".into()),
+                (None, "10".into()),
+            ]
+        );
+    }
+}

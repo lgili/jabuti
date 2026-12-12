@@ -282,6 +282,7 @@ fn map_transaction(pt: &PTransaction, pa: &PAccount, account: &Account) -> Optio
             .status
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("PENDING")),
+        category_id: None, // rules run when the sync is stored
     })
 }
 

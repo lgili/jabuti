@@ -20,6 +20,28 @@ export interface Transaction {
   amount: string;
   currency: string;
   pending: boolean;
+  category_id: string | null;
+}
+
+export type CategoryKind = "expense" | "income" | "transfer";
+
+export interface Category {
+  id: string;
+  name: string;
+  kind: CategoryKind;
+}
+
+export interface Rule {
+  id: string;
+  pattern: string;
+  category_id: string;
+}
+
+export interface CategoryTotal {
+  category_id: string | null;
+  currency: string;
+  /** Positive decimal string. */
+  spent: string;
 }
 
 export interface BankConnection {
@@ -39,6 +61,12 @@ export interface Dashboard {
   net_worth: Record<string, string>;
   transactions: Transaction[];
   connections: BankConnection[];
+  categories: Category[];
+  rules: Rule[];
+  /** "YYYY-MM-01" of the month `spending` covers. */
+  month: string;
+  spending: CategoryTotal[];
+  spending_total: Record<string, string>;
 }
 
 export interface SyncOutcome {
@@ -62,4 +90,8 @@ export const api = {
   loadDemoData: () => invoke<void>("load_demo_data"),
   addConnection: (c: NewConnection) => invoke<void>("add_connection", { ...c }),
   syncAll: () => invoke<SyncOutcome[]>("sync_all"),
+  setCategory: (transactionId: string, categoryId: string | null) =>
+    invoke<void>("set_category", { transactionId, categoryId }),
+  addRule: (pattern: string, categoryId: string) => invoke<number>("add_rule", { pattern, categoryId }),
+  deleteRule: (id: string) => invoke<void>("delete_rule", { id }),
 };

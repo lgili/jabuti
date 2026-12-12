@@ -1,12 +1,31 @@
 import { Amount } from "@/components/amount";
+import { CategorySelect } from "@/components/category-select";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import type { Account, Transaction } from "@/lib/api";
+import { type Account, api, type Category, type Transaction } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 
-export function Transactions({ transactions, accounts }: { transactions: Transaction[]; accounts: Account[] }) {
+export function Transactions({
+  transactions,
+  accounts,
+  categories,
+  onChanged,
+  onError,
+}: {
+  transactions: Transaction[];
+  accounts: Account[];
+  categories: Category[];
+  onChanged: () => void;
+  onError: (e: string) => void;
+}) {
   if (transactions.length === 0) return null;
   const accountName = new Map(accounts.map((a) => [a.id, `${a.institution} · ${a.name}`]));
+
+  const setCategory = (t: Transaction, categoryId: string | null) =>
+    api
+      .setCategory(t.id, categoryId)
+      .then(onChanged)
+      .catch((e) => onError(String(e)));
 
   return (
     <section className="space-y-3">
@@ -20,6 +39,12 @@ export function Transactions({ transactions, accounts }: { transactions: Transac
               <p className="text-muted-foreground truncate text-xs">{accountName.get(t.account_id)}</p>
             </div>
             {t.pending && <Badge variant="outline">Pending</Badge>}
+            <CategorySelect
+              categories={categories}
+              value={t.category_id}
+              onChange={(id) => setCategory(t, id)}
+              allowNone
+            />
             <Amount value={t.amount} currency={t.currency} className="w-32 text-right text-sm font-medium" />
           </div>
         ))}

@@ -101,7 +101,7 @@ function AddConnection({ onAdded }: { onAdded: () => void }) {
 
 export function Connections({ connections, onChanged }: { connections: BankConnection[]; onChanged: () => void }) {
   const [syncing, setSyncing] = useState(false);
-  const [adding, setAdding] = useState(connections.length === 0);
+  const [adding, setAdding] = useState(false);
   const [outcomes, setOutcomes] = useState<SyncOutcome[]>([]);
   const [syncError, setSyncError] = useState<string | null>(null);
 

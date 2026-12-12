@@ -11,7 +11,10 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod categories;
 pub mod demo;
+
+pub use categories::{Category, CategoryKind, CategoryTotal, Rule};
 
 /// Time-ordered id (UUIDv7): sortable, and safe to create on any device without a server.
 pub fn new_id() -> Uuid {
@@ -87,6 +90,8 @@ pub struct Transaction {
     pub currency: String,
     /// Not settled yet (open card bill, scheduled debit). May still change or vanish.
     pub pending: bool,
+    /// Set by a rule or by hand. A re-sync never overwrites it.
+    pub category_id: Option<Uuid>,
 }
 
 /// A link to a bank aggregator item (one bank login of one person).
