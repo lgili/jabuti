@@ -1,54 +1,260 @@
-import { Amount } from "@/components/amount";
+import { Pencil } from "lucide-react";
+import { type FormEvent, useState } from "react";
+
+import { CategorySelect } from "@/components/category-select";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import type { Category, CategoryTotal } from "@/lib/api";
-import { formatMoney } from "@/lib/format";
+import { Input } from "@/components/ui/input";
+import { api, type BudgetLine, type Category } from "@/lib/api";
+import { formatMoney, isNegative } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+const RAW = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false } as const;
+
+/** Today's day within `month` ("YYYY-MM-01") and the month's length, for the pace marker. */
+function monthDay(month: string): { day: number; days: number } {
+  const [y, m] = month.split("-").map(Number);
+  const days = new Date(y, m, 0).getDate();
+  const now = new Date();
+  return { day: now.getFullYear() === y && now.getMonth() + 1 === m ? now.getDate() : days, days };
+}
+
+function BudgetForm({
+  initial,
+  onSave,
+  onRemove,
+  onCancel,
+}: {
+  initial: string;
+  onSave: (amount: string) => void;
+  onRemove?: () => void;
+  onCancel: () => void;
+}) {
+  const [amount, setAmount] = useState(initial);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    onSave(amount);
+  };
+  return (
+    <form onSubmit={submit} className="flex items-center gap-1.5">
+      <Input
+        autoFocus
+        value={amount}
+        onChange={(e) => setAmount(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && onCancel()}
+        placeholder="Monthly limit"
+        inputMode="decimal"
+        className="h-8 w-28"
+        aria-label="Monthly limit"
+        {...RAW}
+      />
+      <Button type="submit" size="sm">
+        Save
+      </Button>
+      {onRemove && (
+        <Button type="button" size="sm" variant="ghost" onClick={onRemove}>
+          Remove
+        </Button>
+      )}
+    </form>
+  );
+}
+
+function Row({
+  line,
+  name,
+  progress,
+  maxSpent,
+  editing,
+  onEdit,
+  onSave,
+  onRemove,
+  onCancel,
+}: {
+  line: BudgetLine;
+  name: string;
+  progress: number;
+  maxSpent: number;
+  editing: boolean;
+  onEdit: () => void;
+  onSave: (amount: string) => void;
+  onRemove: () => void;
+  onCancel: () => void;
+}) {
+  const cur = line.currency;
+  // Number() only for bar proportions, never for money shown to the user.
+  const ratio = line.limit ? Number(line.spent) / Number(line.limit) : Number(line.spent) / maxSpent;
+  const over = line.remaining !== null && isNegative(line.remaining);
+  const ahead = line.limit !== null && !over && ratio > progress;
+
+  return (
+    <div className="grid grid-cols-[10rem_1fr_14rem] items-center gap-4 text-sm">
+      <span className={cn("truncate", !line.category_id && "text-muted-foreground")}>{name}</span>
+      <div className="bg-muted relative h-2 rounded-full">
+        <div
+          className={cn(
+            "h-full rounded-full",
+            !line.limit && (line.category_id ? "bg-primary/40" : "bg-muted-foreground/30"),
+            line.limit && "bg-primary",
+            ahead && "bg-amber-500",
+            over && "bg-red-500",
+          )}
+          style={{ width: `${Math.min(ratio, 1) * 100}%` }}
+        />
+        {line.limit && (
+          <div
+            className="bg-foreground/50 absolute -top-1 h-4 w-px"
+            style={{ left: `${progress * 100}%` }}
+            title="How much of the month has passed"
+          />
+        )}
+      </div>
+      {editing ? (
+        <BudgetForm initial={line.limit ?? ""} onSave={onSave} onRemove={line.limit ? onRemove : undefined} onCancel={onCancel} />
+      ) : (
+        <div className="group flex items-center justify-end gap-2">
+          <div className="text-right tabular-nums">
+            <span className="font-medium">{formatMoney(line.spent, cur)}</span>
+            {line.limit && <span className="text-muted-foreground"> of {formatMoney(line.limit, cur)}</span>}
+            {line.remaining !== null && (
+              <p className={cn("text-xs", over ? "text-red-600 dark:text-red-400" : "text-muted-foreground")}>
+                {over
+                  ? `${formatMoney(line.remaining.replace("-", ""), cur)} over`
+                  : `${formatMoney(line.remaining, cur)} left`}
+              </p>
+            )}
+          </div>
+          {line.category_id && (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="text-muted-foreground hover:text-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              aria-label={`${line.limit ? "Edit" : "Set"} budget for ${name}`}
+            >
+              <Pencil className="size-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function Spending({
   month,
   spending,
   total,
+  budgetTotal,
   categories,
+  onChanged,
 }: {
   month: string;
-  spending: CategoryTotal[];
+  spending: BudgetLine[];
   total: Record<string, string>;
+  budgetTotal: Record<string, string>;
   categories: Category[];
+  onChanged: () => void;
 }) {
-  if (spending.length === 0) return null;
+  const [editing, setEditing] = useState<string | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
   const name = new Map(categories.map((c) => [c.id, c.name]));
   const monthName = new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" }).format(new Date(month));
+  const { day, days } = monthDay(month);
+  const progress = day / days;
   const currencies = [...new Set(spending.map((s) => s.currency))];
+  // shortcut: new budgets use the main spending currency (BRL by default); add a picker for multi-currency budgets.
+  const mainCurrency = Object.keys(total)[0] ?? "BRL";
+  const expenseCategories = categories.filter(
+    (c) => c.kind === "expense" && !spending.some((s) => s.category_id === c.id && s.limit),
+  );
+
+  // Opening, cancelling or finishing an edit clears any stale error.
+  const edit = (key: string | null) => {
+    setEditing(key);
+    setError(null);
+  };
+  const pick = (categoryId: string | null) => {
+    setAdding(categoryId);
+    setError(null);
+  };
+  const done = () => {
+    edit(null);
+    pick(null);
+    onChanged();
+  };
+  const save = (categoryId: string, currency: string, amount: string) =>
+    api
+      .setBudget(categoryId, currency, amount)
+      .then(done)
+      .catch((e) => setError(String(e)));
+  const remove = (categoryId: string, currency: string) =>
+    api
+      .deleteBudget(categoryId, currency)
+      .then(done)
+      .catch((e) => setError(String(e)));
 
   return (
     <Card>
       <CardHeader>
-        <CardDescription>Spending · {monthName}</CardDescription>
-        <CardTitle className="flex flex-wrap gap-x-6 text-2xl tabular-nums">
+        <CardDescription>
+          Spending · {monthName} · day {day} of {days}
+        </CardDescription>
+        <CardTitle className="flex flex-wrap items-baseline gap-x-6 text-2xl tabular-nums">
+          {Object.keys(total).length === 0 && <span>{formatMoney("0", mainCurrency)}</span>}
           {Object.entries(total).map(([cur, value]) => (
-            <span key={cur}>{formatMoney(value, cur)}</span>
+            <span key={cur}>
+              {formatMoney(value, cur)}
+              {budgetTotal[cur] && (
+                <span className="text-muted-foreground text-base font-normal"> of {formatMoney(budgetTotal[cur], cur)} budgeted</span>
+              )}
+            </span>
           ))}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
+        {spending.length === 0 && <p className="text-muted-foreground text-sm">No spending yet this month.</p>}
         {currencies.map((cur) => {
           const rows = spending.filter((s) => s.currency === cur);
-          // Bar widths only: Number() is fine for proportions, never for money.
-          const max = Math.max(...rows.map((s) => Number(s.spent)));
-          return rows.map((s) => (
-            <div key={`${cur}-${s.category_id}`} className="grid grid-cols-[10rem_1fr_7rem] items-center gap-3 text-sm">
-              <span className={s.category_id ? "truncate" : "text-muted-foreground truncate"}>
-                {s.category_id ? name.get(s.category_id) : "Uncategorized"}
-              </span>
-              <div className="bg-muted h-2 overflow-hidden rounded-full">
-                <div
-                  className={s.category_id ? "bg-primary h-full rounded-full" : "bg-muted-foreground/40 h-full rounded-full"}
-                  style={{ width: `${(Number(s.spent) / max) * 100}%` }}
-                />
-              </div>
-              <Amount value={s.spent} currency={cur} className="text-right font-medium" />
-            </div>
-          ));
+          const maxSpent = Math.max(...rows.map((s) => Number(s.spent)), 1);
+          return rows.map((line) => {
+            const key = `${cur}-${line.category_id}`;
+            return (
+              <Row
+                key={key}
+                line={line}
+                name={line.category_id ? (name.get(line.category_id) ?? "?") : "Uncategorized"}
+                progress={progress}
+                maxSpent={maxSpent}
+                editing={editing === key}
+                onEdit={() => edit(key)}
+                onCancel={() => edit(null)}
+                onSave={(amount) => line.category_id && save(line.category_id, cur, amount)}
+                onRemove={() => line.category_id && remove(line.category_id, cur)}
+              />
+            );
+          });
         })}
+        <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+          <CategorySelect
+            categories={expenseCategories}
+            value={adding}
+            onChange={pick}
+            className="w-56"
+          />
+          {adding ? (
+            <BudgetForm
+              key={adding}
+              initial=""
+              onSave={(amount) => save(adding, mainCurrency, amount)}
+              onCancel={() => pick(null)}
+            />
+          ) : (
+            <span className="text-muted-foreground text-sm">Pick a category to set a monthly budget</span>
+          )}
+        </div>
+        {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       </CardContent>
     </Card>
   );

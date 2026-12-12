@@ -32,24 +32,28 @@ export function CategorySelect({
   className?: string;
 }) {
   return (
-    <Select value={value ?? NONE} onValueChange={(v) => onChange(v === NONE ? null : v)}>
+    // "" shows the placeholder.
+    <Select value={value ?? (allowNone ? NONE : "")} onValueChange={(v) => onChange(v === NONE ? null : v)}>
       <SelectTrigger size="sm" className={cn("w-48", value === null && "text-muted-foreground", className)}>
         <SelectValue placeholder="Category" />
       </SelectTrigger>
       <SelectContent>
         {allowNone && <SelectItem value={NONE}>Uncategorized</SelectItem>}
-        {GROUPS.map(([kind, label]) => (
-          <SelectGroup key={kind}>
-            <SelectLabel>{label}</SelectLabel>
-            {categories
-              .filter((c) => c.kind === kind)
-              .map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.name}
-                </SelectItem>
-              ))}
-          </SelectGroup>
-        ))}
+        {GROUPS.map(([kind, label]) => {
+          const items = categories.filter((c) => c.kind === kind);
+          return (
+            items.length > 0 && (
+              <SelectGroup key={kind}>
+                <SelectLabel>{label}</SelectLabel>
+                {items.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            )
+          );
+        })}
       </SelectContent>
     </Select>
   );

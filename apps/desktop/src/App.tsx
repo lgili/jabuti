@@ -58,8 +58,15 @@ export default function App() {
         </section>
       )}
 
-      {data && (
-        <Spending month={data.month} spending={data.spending} total={data.spending_total} categories={data.categories} />
+      {data && data.accounts.length > 0 && (
+        <Spending
+          month={data.month}
+          spending={data.spending}
+          total={data.spending_total}
+          budgetTotal={data.budget_total}
+          categories={data.categories}
+          onChanged={refresh}
+        />
       )}
 
       {data && <Connections connections={data.connections} onChanged={refresh} />}

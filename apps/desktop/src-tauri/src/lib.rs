@@ -6,9 +6,10 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{Datelike, Local, Months};
+use jabuti_core::budgets::{budget_lines, parse_amount};
 use jabuti_core::categories::spending_by_category;
 use jabuti_core::{
-    Account, BankConnection, Category, CategoryTotal, Rule, Transaction, demo, net_worth,
+    Account, BankConnection, Budget, BudgetLine, Category, Rule, Transaction, demo, net_worth,
 };
 use jabuti_storage::Store;
 use rust_decimal::Decimal;
@@ -31,9 +32,12 @@ struct Dashboard {
     rules: Vec<Rule>,
     /// First day of the month `spending` covers (the current one).
     month: chrono::NaiveDate,
-    spending: Vec<CategoryTotal>,
+    /// This month's spending per category, with budget limits where set.
+    spending: Vec<BudgetLine>,
     /// Currency -> total spent this month.
     spending_total: BTreeMap<String, Decimal>,
+    /// Currency -> sum of the monthly limits.
+    budget_total: BTreeMap<String, Decimal>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -75,12 +79,18 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
     let month = today.with_day(1).unwrap_or(today);
     let next = month.checked_add_months(Months::new(1)).unwrap_or(month);
     let this_month = store.transactions_between(month, next).map_err(err)?;
-    let spending = spending_by_category(&this_month, &categories);
-    let mut spending_total = BTreeMap::new();
+    let budgets = store.list_budgets().map_err(err)?;
+    let spending = budget_lines(&spending_by_category(&this_month, &categories), &budgets);
+    let (mut spending_total, mut budget_total) = (BTreeMap::new(), BTreeMap::new());
     for s in &spending {
         *spending_total
             .entry(s.currency.clone())
             .or_insert(Decimal::ZERO) += s.spent;
+    }
+    for b in &budgets {
+        *budget_total
+            .entry(b.currency.clone())
+            .or_insert(Decimal::ZERO) += b.amount;
     }
     Ok(Dashboard {
         net_worth: net_worth(&accounts),
@@ -89,6 +99,7 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
         connections: store.list_connections().map_err(err)?,
         spending,
         spending_total,
+        budget_total,
         categories,
         rules: store.list_rules().map_err(err)?,
         month,
@@ -132,6 +143,33 @@ fn add_rule(db: State<'_, Db>, pattern: String, category_id: Uuid) -> Result<usi
         .map_err(err)?
         .add_rule(&pattern, category_id)
         .map_err(err)
+}
+
+/// Sets a category's monthly limit. `amount` is what the person typed ("1.200,50" works).
+#[tauri::command]
+fn set_budget(
+    db: State<'_, Db>,
+    category_id: Uuid,
+    currency: String,
+    amount: String,
+) -> Result<(), String> {
+    let amount = parse_amount(&amount)
+        .filter(|a| *a > Decimal::ZERO)
+        .ok_or("type a positive amount, e.g. 800 or 1.200,50")?;
+    let currency = currency.trim().to_uppercase();
+    if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Err("currency must be a 3-letter code like BRL".into());
+    }
+    db.0.lock()
+        .map_err(err)?
+        .set_budget(&Budget::new(category_id, &currency, amount))
+        .map_err(err)
+}
+
+#[tauri::command]
+fn delete_budget(db: State<'_, Db>, category_id: Uuid, currency: String) -> Result<(), String> {
+    let id = Budget::new(category_id, &currency, Decimal::ZERO).id;
+    db.0.lock().map_err(err)?.delete_budget(id).map_err(err)
 }
 
 #[tauri::command]
@@ -264,7 +302,9 @@ pub fn run() {
             sync_all,
             set_category,
             add_rule,
-            delete_rule
+            delete_rule,
+            set_budget,
+            delete_budget
         ])
         .run(tauri::generate_context!())
         .expect("error while running Jabuti");

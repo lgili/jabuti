@@ -37,11 +37,15 @@ export interface Rule {
   category_id: string;
 }
 
-export interface CategoryTotal {
+/** One category's month: spent and, when budgeted, the limit and what is left. */
+export interface BudgetLine {
   category_id: string | null;
   currency: string;
   /** Positive decimal string. */
   spent: string;
+  limit: string | null;
+  /** Negative when over budget. */
+  remaining: string | null;
 }
 
 export interface BankConnection {
@@ -65,8 +69,9 @@ export interface Dashboard {
   rules: Rule[];
   /** "YYYY-MM-01" of the month `spending` covers. */
   month: string;
-  spending: CategoryTotal[];
+  spending: BudgetLine[];
   spending_total: Record<string, string>;
+  budget_total: Record<string, string>;
 }
 
 export interface SyncOutcome {
@@ -94,4 +99,7 @@ export const api = {
     invoke<void>("set_category", { transactionId, categoryId }),
   addRule: (pattern: string, categoryId: string) => invoke<number>("add_rule", { pattern, categoryId }),
   deleteRule: (id: string) => invoke<void>("delete_rule", { id }),
+  setBudget: (categoryId: string, currency: string, amount: string) =>
+    invoke<void>("set_budget", { categoryId, currency, amount }),
+  deleteBudget: (categoryId: string, currency: string) => invoke<void>("delete_budget", { categoryId, currency }),
 };

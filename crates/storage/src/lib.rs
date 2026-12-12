@@ -12,8 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use jabuti_core::categories::{categorize, defaults};
 use jabuti_core::{
-    Account, AccountKind, BankConnection, Category, CategoryKind, NaiveDate, Rule, Transaction,
-    new_id,
+    Account, AccountKind, BankConnection, Budget, Category, CategoryKind, NaiveDate, Rule,
+    Transaction, new_id,
 };
 use rusqlite::types::Type;
 use rusqlite::{Connection, Row, params};
@@ -84,6 +84,16 @@ CREATE TABLE rules (
 
 ALTER TABLE transactions ADD COLUMN category_id TEXT REFERENCES categories(id);
 CREATE INDEX transactions_by_date ON transactions(date);
+"#,
+    r#"
+CREATE TABLE budgets (
+    id          TEXT PRIMARY KEY,
+    category_id TEXT NOT NULL REFERENCES categories(id),
+    currency    TEXT NOT NULL,
+    amount      TEXT NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    deleted_at  INTEGER
+) STRICT;
 "#,
 ];
 
@@ -219,6 +229,47 @@ impl Store {
     pub fn delete_rule(&self, id: Uuid) -> Result<()> {
         self.conn.execute(
             "UPDATE rules SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![id.to_string(), now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_budgets(&self) -> Result<Vec<Budget>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, category_id, currency, amount FROM budgets WHERE deleted_at IS NULL",
+        )?;
+        stmt.query_map([], |row| {
+            Ok(Budget {
+                id: parse(row, 0, Uuid::parse_str)?,
+                category_id: parse(row, 1, Uuid::parse_str)?,
+                currency: row.get(2)?,
+                amount: parse(row, 3, Decimal::from_str)?,
+            })
+        })?
+        .collect()
+    }
+
+    /// Creates or replaces the monthly limit of a category (revives a deleted one).
+    pub fn set_budget(&self, b: &Budget) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO budgets (id, category_id, currency, amount, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                amount = excluded.amount, updated_at = excluded.updated_at, deleted_at = NULL",
+            params![
+                b.id.to_string(),
+                b.category_id.to_string(),
+                b.currency,
+                b.amount.to_string(),
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_budget(&self, id: Uuid) -> Result<()> {
+        self.conn.execute(
+            "UPDATE budgets SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
             params![id.to_string(), now_ms()],
         )?;
         Ok(())
@@ -682,5 +733,21 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[test]
+    fn budget_set_replace_delete_and_revive() {
+        let store = Store::open_in_memory().unwrap();
+        let cat = store.list_categories().unwrap()[0].id;
+        store
+            .set_budget(&Budget::new(cat, "BRL", "800".parse().unwrap()))
+            .unwrap();
+        let b = Budget::new(cat, "BRL", "950.50".parse().unwrap());
+        store.set_budget(&b).unwrap();
+        assert_eq!(store.list_budgets().unwrap(), vec![b.clone()]); // replaced, not duplicated
+        store.delete_budget(b.id).unwrap();
+        assert!(store.list_budgets().unwrap().is_empty());
+        store.set_budget(&b).unwrap();
+        assert_eq!(store.list_budgets().unwrap(), vec![b]);
     }
 }

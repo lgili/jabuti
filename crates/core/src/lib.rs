@@ -11,9 +11,11 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod budgets;
 pub mod categories;
 pub mod demo;
 
+pub use budgets::{Budget, BudgetLine};
 pub use categories::{Category, CategoryKind, CategoryTotal, Rule};
 
 /// Time-ordered id (UUIDv7): sortable, and safe to create on any device without a server.
