@@ -1,0 +1,25 @@
+# Rust
+/target/
+**/target/
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# Tauri
+src-tauri/gen/
+
+# Local data and secrets (never commit personal finance data)
+*.db
+*.sqlite
+*.sqlite3
+*.duckdb
+.env
+.env.*
+!.env.example
+
+# macOS / editors
+.DS_Store
+.idea/
+.vscode/
