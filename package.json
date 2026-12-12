@@ -1,0 +1,11 @@
+{
+  "name": "jabuti",
+  "private": true,
+  "packageManager": "pnpm@10.14.0",
+  "scripts": {
+    "dev": "pnpm --filter @jabuti/desktop tauri dev",
+    "build": "pnpm --filter @jabuti/desktop build",
+    "typecheck": "pnpm --filter @jabuti/desktop typecheck",
+    "check": "pnpm typecheck && cargo fmt --check && cargo clippy --workspace -- -D warnings && cargo test --workspace"
+  }
+}

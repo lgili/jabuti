@@ -8,7 +8,7 @@ dist/
 .vite/
 
 # Tauri
-src-tauri/gen/
+**/src-tauri/gen/
 
 # Local data and secrets (never commit personal finance data)
 *.db

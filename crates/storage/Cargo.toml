@@ -1,0 +1,12 @@
+[package]
+name = "jabuti-storage"
+description = "Jabuti local storage: SQLite with versioned migrations."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jabuti-core.workspace = true
+rusqlite.workspace = true
+rust_decimal.workspace = true
+uuid.workspace = true

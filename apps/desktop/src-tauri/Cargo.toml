@@ -1,0 +1,22 @@
+[package]
+name = "jabuti-desktop"
+description = "Jabuti desktop and mobile shell (Tauri)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# `_lib` suffix keeps the lib name distinct from the bin (cargo#8519 on Windows).
+name = "jabuti_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+jabuti-core.workspace = true
+jabuti-storage.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+tauri = { version = "2.13", features = [] }
+tauri-plugin-opener = "2"
