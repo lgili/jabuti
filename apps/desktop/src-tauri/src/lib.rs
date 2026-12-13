@@ -333,6 +333,9 @@ fn delete_rule(db: State<'_, Db>, id: Uuid) -> Result<(), String> {
 
 /// Links a Pluggy item to a person whose credentials are already saved. Adding an item that
 /// is already linked is a no-op (the widget returns the same id on re-authorization).
+// shortcut: deleting a bank in Meu Pluggy and connecting it again yields a new item and new
+// account ids, so its accounts would show twice; Re-authorize keeps the item. Match accounts by
+// bank + number if people hit this.
 #[tauri::command]
 fn add_connection(db: State<'_, Db>, owner: String, item_id: String) -> Result<(), String> {
     let (owner, item_id) = (owner.trim(), item_id.trim());
@@ -521,7 +524,9 @@ fn sync_one(db: &Db, c: &BankConnection) -> Result<(Option<String>, usize, usize
     let bills = jabuti_pluggy::bills_to_domain(&fetched);
     let institution = updated.institution.clone().unwrap_or_default();
     let (inv_accounts, holdings) = jabuti_pluggy::investments_to_domain(c, &fetched, &institution);
+    let own: Vec<String> = jabuti_pluggy::own_documents(&fetched).into_iter().collect();
     let mut store = db.0.lock().map_err(err)?;
+    store.add_own_documents(&c.owner, &own).map_err(err)?;
     store
         .apply_sync(&updated, &accounts, &txs, since)
         .map_err(err)?;

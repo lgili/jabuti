@@ -10,6 +10,7 @@
 //!   The `type` field (DEBIT/CREDIT) is not reliable for cards, so it is ignored;
 //! - bank account transaction `amount`: outflow negative -> kept as is.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use chrono::{DateTime, Days, NaiveDate};
@@ -618,10 +619,7 @@ fn map_transaction(pt: &PTransaction, pa: &PAccount, account: &Account) -> Optio
             p.receiver.as_ref()
         }
     });
-    let counterpart = other
-        .and_then(|o| o.document_number.as_ref()?.value.as_deref())
-        .map(|d| d.chars().filter(char::is_ascii_digit).collect::<String>())
-        .filter(|d| !d.is_empty());
+    let counterpart = other.and_then(party_document);
     let installment = pt.credit_card_metadata.as_ref().and_then(|m| {
         match (m.installment_number, m.total_installments) {
             (Some(n), Some(t)) if t > 1 => Some(format!("{n}/{t}")),
@@ -648,6 +646,46 @@ fn map_transaction(pt: &PTransaction, pa: &PAccount, account: &Account) -> Optio
         counterpart,
         installment,
     })
+}
+
+/// CPF/CNPJ digits of the account holder: the payer of money sent, the receiver of money got.
+/// Kept so a PIX between the couple's own accounts is recognized as a transfer.
+pub fn own_documents(fetched: &Fetched) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for (pa, txs) in &fetched.accounts {
+        if is_card(pa) {
+            continue;
+        }
+        for pt in txs {
+            let Some(p) = &pt.payment_data else { continue };
+            let sent = pt
+                .kind
+                .as_deref()
+                .map_or(pt.amount < 0.0, |k| k.eq_ignore_ascii_case("DEBIT"));
+            let me = if sent {
+                p.payer.as_ref()
+            } else {
+                p.receiver.as_ref()
+            };
+            if let Some(d) = me.and_then(party_document) {
+                out.insert(d);
+            }
+        }
+    }
+    out
+}
+
+fn party_document(p: &Party) -> Option<String> {
+    let d: String = p
+        .document_number
+        .as_ref()?
+        .value
+        .as_deref()?
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect();
+    // Full CPF (11) or CNPJ (14) only: masked or partial numbers would match the wrong person.
+    matches!(d.len(), 11 | 14).then_some(d)
 }
 
 /// Some banks describe a PIX only as "PIX ENVIADO"; add the person's name so lists and keyword
@@ -711,7 +749,7 @@ mod tests {
                 {"id":"b2","date":"2026-12-05T00:00:00.000Z","description":"Salário","amount":2482.26,"type":"CREDIT","status":"POSTED"},
                 {"id":"b3","date":"garbage","description":"?","amount":1},
                 {"id":"b4","date":"2026-12-08T00:00:00.000Z","description":"PIX ENVIADO","amount":-80,"type":"DEBIT","categoryId":"05090004",
-                 "paymentData":{"paymentMethod":"PIX","receiver":{"name":"Maria Souza","documentNumber":{"type":"CPF","value":"123.456.789-00"}}}}]"#,
+                 "paymentData":{"paymentMethod":"PIX","payer":{"documentNumber":{"value":"111.222.333-44"}},"receiver":{"name":"Maria Souza","documentNumber":{"type":"CPF","value":"123.456.789-00"}}}}]"#,
         )
         .unwrap();
         let card_txs: Vec<PTransaction> = serde_json::from_str(
@@ -759,6 +797,10 @@ mod tests {
         assert_eq!(pix.description, "PIX ENVIADO · para Maria Souza");
         assert_eq!(pix.counterpart.as_deref(), Some("12345678900"));
         assert_eq!(pix.provider_category.as_deref(), Some("05090004"));
+        assert_eq!(
+            own_documents(&fixture()),
+            BTreeSet::from(["11122233344".to_owned()])
+        );
         assert_eq!(
             with_counterpart_name("Pix enviado MARIA SOUZA", Some("Maria Souza"), false),
             "Pix enviado MARIA SOUZA"

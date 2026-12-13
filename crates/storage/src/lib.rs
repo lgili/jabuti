@@ -154,6 +154,14 @@ CREATE TABLE account_prefs (
     r#"
 ALTER TABLE transactions ADD COLUMN category_source TEXT;
 "#,
+    r#"
+CREATE TABLE own_documents (
+    document   TEXT PRIMARY KEY,
+    owner      TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+) STRICT;
+"#,
 ];
 
 /// Migration count once `category_source` exists (see `retire_generic_transfer_rules`).
@@ -234,6 +242,22 @@ impl Store {
              ORDER BY a.institution, 2",
         )?;
         stmt.query_map([hidden], account_from_row)?.collect()
+    }
+
+    /// Remembers CPF/CNPJs that belong to the household (local only: never leaves the device),
+    /// then re-links transfers, since a new person's documents explain older PIX.
+    pub fn add_own_documents(&mut self, owner: &str, documents: &[String]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for d in documents {
+            tx.execute(
+                "INSERT INTO own_documents (document, owner, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(document) DO UPDATE SET owner = excluded.owner,
+                    updated_at = excluded.updated_at, deleted_at = NULL",
+                params![d, owner, now_ms()],
+            )?;
+        }
+        categorize_uncategorized(&tx)?;
+        tx.commit()
     }
 
     /// `name: None` goes back to the bank's name.
@@ -692,8 +716,68 @@ fn retire_generic_transfer_rules(c: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Fills uncategorized rows: a keyword rule first, else the source's own category.
+/// Files money moving between the household's own accounts as a transfer, so it is neither
+/// spending nor income: a PIX to a household document, or (for imports without documents) an
+/// exact opposite amount on another account within 3 days with no other candidate.
+fn link_transfers(c: &Connection) -> Result<()> {
+    let transfers = jabuti_core::stable_id("default:category:transfers").to_string();
+    let live: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM categories WHERE id = ?1 AND deleted_at IS NULL)",
+        [&transfers],
+        |r| r.get(0),
+    )?;
+    if !live {
+        return Ok(());
+    }
+    let now = now_ms();
+    c.execute(
+        "UPDATE transactions SET category_id = ?1, category_source = 'transfer', updated_at = ?2
+         WHERE deleted_at IS NULL AND category_source IS NOT 'manual' AND category_id IS NOT ?1
+           AND counterpart IN (SELECT document FROM own_documents WHERE deleted_at IS NULL)",
+        params![transfers, now],
+    )?;
+
+    let rows: Vec<(String, String, NaiveDate, Decimal)> = c
+        .prepare(
+            "SELECT id, account_id, date, amount FROM transactions
+             WHERE category_id IS NULL AND deleted_at IS NULL AND category_source IS NOT 'manual'",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                parse(row, 2, NaiveDate::from_str)?,
+                parse(row, 3, Decimal::from_str)?,
+            ))
+        })?
+        .collect::<Result<_>>()?;
+    let matches = |a: &(String, String, NaiveDate, Decimal),
+                   b: &(String, String, NaiveDate, Decimal)| {
+        a.1 != b.1 && a.3 == -b.3 && (a.2 - b.2).num_days().abs() <= 3
+    };
+    for out in rows.iter().filter(|r| r.3 < Decimal::ZERO) {
+        let mut ins = rows.iter().filter(|r| matches(out, r));
+        let (Some(inc), None) = (ins.next(), ins.next()) else {
+            continue;
+        };
+        if rows.iter().filter(|r| matches(inc, r)).count() != 1 {
+            continue; // two outflows could explain this inflow: leave it for a person
+        }
+        for id in [&out.0, &inc.0] {
+            c.execute(
+                "UPDATE transactions SET category_id = ?2, category_source = 'transfer', updated_at = ?3
+                 WHERE id = ?1",
+                params![id, transfers, now],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Fills uncategorized rows: household transfers first, then a keyword rule, else the source's
+/// own category.
 fn categorize_uncategorized(c: &Connection) -> Result<usize> {
+    link_transfers(c)?;
     let rules = list_rules(c)?;
     let live: HashSet<String> = c
         .prepare("SELECT id FROM categories WHERE deleted_at IS NULL")?
@@ -1107,6 +1191,56 @@ mod tests {
             .unwrap();
         let got = store.recent_transactions(1).unwrap().remove(0);
         assert_eq!(got.category_id, Some(named("Leisure")));
+    }
+
+    #[test]
+    fn links_household_transfers_by_document_or_unique_opposite_amount() {
+        let mut store = Store::open_in_memory().unwrap();
+        let c = connection();
+        let mut accts = demo::accounts();
+        let (a, b, d) = (accts.remove(0), accts.remove(0), accts.remove(0));
+        let mut to_wife = tx(
+            &a,
+            "PIX ENVIADO · para Ana",
+            "2026-12-06",
+            "-2822.80",
+            false,
+        );
+        to_wife.counterpart = Some("11122233344".into());
+        let out = tx(&a, "TED enviada", "2026-12-01", "-500", false);
+        let inc = tx(&b, "TED recebida", "2026-12-02", "500", false);
+        let x1 = tx(&a, "saida 1", "2026-12-03", "-70", false); // two candidates: ambiguous
+        let x2 = tx(&b, "entrada", "2026-12-03", "70", false);
+        let x3 = tx(&d, "saida 2", "2026-12-04", "-70", false);
+        let all = [
+            to_wife.clone(),
+            out.clone(),
+            inc.clone(),
+            x1.clone(),
+            x2.clone(),
+            x3.clone(),
+        ];
+        store
+            .apply_sync(&c, &[a.clone(), b.clone(), d.clone()], &all, None)
+            .unwrap();
+        let transfers = Some(jabuti_core::stable_id("default:category:transfers"));
+        let cat_of = |store: &Store, id| {
+            store
+                .transactions_between("2026-12-01".parse().unwrap(), "2027-01-01".parse().unwrap())
+                .unwrap()
+                .into_iter()
+                .find(|t| t.id == id)
+                .unwrap()
+                .category_id
+        };
+        assert_eq!(cat_of(&store, out.id), transfers);
+        assert_eq!(cat_of(&store, inc.id), transfers);
+        assert_eq!(cat_of(&store, x2.id), None);
+        assert_eq!(cat_of(&store, to_wife.id), None); // her CPF is not known yet
+        store
+            .add_own_documents("Ana", &["11122233344".into()])
+            .unwrap();
+        assert_eq!(cat_of(&store, to_wife.id), transfers);
     }
 
     #[test]
