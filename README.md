@@ -76,8 +76,15 @@ between. On the Mac, Settings → Pair iPhone shows a QR code; scan it in the iP
   result (categories, notes, budgets).
 - Both devices need the same Jabuti version; an older one is asked to update.
 
-The iPhone app isn't on the App Store yet: build it with `pnpm tauri ios dev` (Xcode and an
-Apple developer account for a real device).
+The iPhone app isn't on the App Store yet. To put it on your own iPhone for free:
+
+1. Xcode → Settings → Accounts → add your Apple ID (a "Personal Team" appears).
+2. Connect the iPhone by cable, unlock it and tap Trust; turn on Settings → Privacy &
+   Security → Developer Mode (the iPhone restarts).
+3. `APPLE_DEVELOPMENT_TEAM=<your team id> pnpm iphone` builds and installs it.
+4. On the iPhone, Settings → General → VPN & Device Management → trust your Apple ID.
+
+With a free Apple ID the app stops opening after 7 days; run `pnpm iphone` again.
 
 ## B3 investments and income tax
 

@@ -4,6 +4,7 @@
   "packageManager": "pnpm@10.14.0",
   "scripts": {
     "dev": "pnpm --filter @jabuti/desktop tauri dev",
+    "iphone": "pnpm --filter @jabuti/desktop tauri ios run",
     "build": "pnpm --filter @jabuti/desktop build",
     "typecheck": "pnpm --filter @jabuti/desktop typecheck",
     "check": "pnpm typecheck && node apps/desktop/scripts/check-i18n.mjs && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace"
