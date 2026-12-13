@@ -411,6 +411,7 @@ export const api = {
   hasPluggyCredentials: (owner: string) => invoke<boolean>("has_pluggy_credentials", { owner }),
   savePluggyCredentials: (owner: string, clientId: string, clientSecret: string) =>
     invoke<void>("save_pluggy_credentials", { owner, clientId, clientSecret }),
+  pluggyItemStatus: (owner: string, itemId: string) => invoke<string | null>("pluggy_item_status", { owner, itemId }),
   pluggyConnectStart: (owner: string, itemId: string | null) =>
     invoke<ConnectStart>("pluggy_connect_start", { owner, itemId }),
   /** `staleOnly`: skip connections synced in the last few hours (the launch-time sync). */

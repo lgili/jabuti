@@ -803,6 +803,17 @@ async fn pluggy_connect_start(
     .map_err(err)?
 }
 
+/// Where an item stands. The phone asks this itself after an OAuth login in the browser: the
+/// widget stops following the item while the app is in the background.
+#[tauri::command]
+async fn pluggy_item_status(owner: String, item_id: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        login(owner.trim())?.item_status(&item_id).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
 /// Pluggy refreshes banks about once a day: a launch-time sync more often than this only costs.
 const SYNC_EVERY_MS: i64 = 6 * 3600 * 1000;
 
@@ -1239,6 +1250,7 @@ pub fn run() {
             has_pluggy_credentials,
             save_pluggy_credentials,
             pluggy_connect_start,
+            pluggy_item_status,
             sync_all,
             set_category,
             add_rule,

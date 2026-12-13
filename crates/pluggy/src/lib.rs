@@ -269,6 +269,12 @@ impl Client {
 
     /// Fetches the item, its accounts and their transactions dated on/after `since`
     /// (all available history when `None`).
+    /// The item's status alone (e.g. "WAITING_USER_INPUT", "UPDATING", "UPDATED").
+    pub fn item_status(&self, item_id: &str) -> Result<Option<String>> {
+        let item: Item = self.get(&format!("{BASE}/items/{item_id}"), &[])?;
+        Ok(item.status)
+    }
+
     pub fn fetch(&self, item_id: &str, since: Option<NaiveDate>) -> Result<Fetched> {
         let item: Item = self.get(&format!("{BASE}/items/{item_id}"), &[])?;
         let accounts: Page<PAccount> =
