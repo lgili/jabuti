@@ -15,7 +15,7 @@ use jabuti_core::{
     Account, BankConnection, Budget, BudgetLine, CardBill, Category, Change, ClassTotal, Holding,
     NetWorthPoint, Rule, Transaction, demo, net_worth,
 };
-use jabuti_storage::Store;
+use jabuti_storage::{Store, TransactionRow};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
@@ -39,7 +39,6 @@ struct Dashboard {
     history: Vec<NetWorthPoint>,
     /// Net worth change over 30/90/365 days and all time, per currency.
     changes: Vec<Change>,
-    transactions: Vec<Transaction>,
     connections: Vec<BankConnection>,
     categories: Vec<Category>,
     rules: Vec<Rule>,
@@ -126,7 +125,8 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
     let categories = store.list_categories().map_err(err)?;
     let month = today.with_day(1).unwrap_or(today);
     let next = month.checked_add_months(Months::new(1)).unwrap_or(month);
-    let this_month = store.transactions_between(month, next).map_err(err)?;
+    let mut this_month = store.transactions_between(month, next).map_err(err)?;
+    this_month.retain(|t| accounts.iter().any(|a| a.id == t.account_id)); // hidden accounts don't count
     let budgets = store.list_budgets().map_err(err)?;
     let spending = budget_lines(&spending_by_category(&this_month, &categories), &budgets);
     let (mut spending_total, mut budget_total) = (BTreeMap::new(), BTreeMap::new());
@@ -146,7 +146,6 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
         changes: changes(&history, today),
         history,
         accounts,
-        transactions: store.recent_transactions(100).map_err(err)?,
         connections: store.list_connections().map_err(err)?,
         spending,
         spending_total,
@@ -306,6 +305,90 @@ fn add_rule(
     db.0.lock()
         .map_err(err)?
         .add_rule(&pattern, category_id, apply_to_past.unwrap_or(false))
+        .map_err(err)
+}
+
+#[derive(Deserialize, Default)]
+struct TransactionFilter {
+    /// Words to find in the description or the note (accents and case ignored).
+    query: Option<String>,
+    account_id: Option<Uuid>,
+    /// A category id, or "none" for uncategorized.
+    category: Option<String>,
+    review: Option<bool>,
+}
+
+#[derive(Serialize)]
+struct TransactionPage {
+    rows: Vec<TransactionRow>,
+    /// Matches before the display limit.
+    total: usize,
+    /// Across all transactions, so the "To review" count stays put while filtering.
+    to_review: usize,
+}
+
+const PAGE_LIMIT: usize = 300;
+
+fn filter_transactions(all: Vec<TransactionRow>, f: &TransactionFilter) -> TransactionPage {
+    use jabuti_core::categories::normalize;
+    let to_review = all.iter().filter(|r| r.needs_review).count();
+    let words: Vec<String> = f
+        .query
+        .as_deref()
+        .map(normalize)
+        .unwrap_or_default()
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let matching: Vec<TransactionRow> = all
+        .into_iter()
+        .filter(|r| {
+            let t = &r.transaction;
+            let text = normalize(&format!(
+                "{} {}",
+                t.description,
+                r.note.as_deref().unwrap_or("")
+            ));
+            words.iter().all(|w| text.contains(w.as_str()))
+                && f.account_id.is_none_or(|a| a == t.account_id)
+                && f.category.as_deref().is_none_or(|c| match c {
+                    "none" => t.category_id.is_none(),
+                    id => t.category_id.is_some_and(|tc| tc.to_string() == id),
+                })
+                && (!f.review.unwrap_or(false) || r.needs_review)
+        })
+        .collect();
+    let total = matching.len();
+    TransactionPage {
+        rows: matching.into_iter().take(PAGE_LIMIT).collect(),
+        total,
+        to_review,
+    }
+}
+
+#[tauri::command]
+fn search_transactions(
+    db: State<'_, Db>,
+    filter: Option<TransactionFilter>,
+) -> Result<TransactionPage, String> {
+    let all = db.0.lock().map_err(err)?.transaction_rows().map_err(err)?;
+    Ok(filter_transactions(all, &filter.unwrap_or_default()))
+}
+
+#[tauri::command]
+fn confirm_category(db: State<'_, Db>, transaction_id: Uuid) -> Result<(), String> {
+    db.0.lock()
+        .map_err(err)?
+        .confirm_category(transaction_id)
+        .map_err(err)
+}
+
+#[tauri::command]
+fn set_note(db: State<'_, Db>, transaction_id: Uuid, note: Option<String>) -> Result<(), String> {
+    db.0.lock()
+        .map_err(err)?
+        .set_note(transaction_id, note.as_deref())
         .map_err(err)
 }
 
@@ -770,6 +853,9 @@ pub fn run() {
             add_connection,
             set_account_prefs,
             preview_rule,
+            search_transactions,
+            confirm_category,
+            set_note,
             backup_info,
             open_backups,
             export_data,
@@ -813,6 +899,48 @@ mod tests {
                 > 5
         ); // a real DB
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn search_matches_words_in_any_order_across_description_and_note() {
+        let a = demo::accounts().remove(0);
+        let row = |desc: &str, note: Option<&str>| TransactionRow {
+            transaction: Transaction {
+                id: jabuti_core::new_id(),
+                account_id: a.id,
+                date: "2026-12-01".parse().unwrap(),
+                description: desc.into(),
+                amount: "-1".parse().unwrap(),
+                currency: "BRL".into(),
+                pending: false,
+                category_id: None,
+                provider_category: None,
+                counterpart: None,
+                installment: None,
+            },
+            note: note.map(str::to_owned),
+            needs_review: note.is_none(),
+        };
+        let all = vec![
+            row("Padaria Pão Quente", None),
+            row("PIX enviado", Some("Presente #Família")),
+        ];
+        let find = |q: &str| {
+            let f = TransactionFilter {
+                query: Some(q.into()),
+                ..Default::default()
+            };
+            filter_transactions(all.clone(), &f).rows.len()
+        };
+        assert_eq!(find("pao padaria"), 1);
+        assert_eq!(find("#familia"), 1); // accents ignored, tags are just words
+        assert_eq!(find("padaria presente"), 0);
+        let f = TransactionFilter {
+            review: Some(true),
+            ..Default::default()
+        };
+        let page = filter_transactions(all.clone(), &f);
+        assert_eq!((page.total, page.to_review), (1, 1));
     }
 
     #[test]

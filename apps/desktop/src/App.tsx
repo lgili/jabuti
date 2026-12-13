@@ -94,7 +94,6 @@ export default function App() {
 
       {data && (
         <Transactions
-          transactions={data.transactions}
           accounts={data.accounts}
           categories={data.categories}
           onChanged={refresh}

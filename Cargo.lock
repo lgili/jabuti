@@ -1906,6 +1906,7 @@ dependencies = [
  "jabuti-core",
  "rusqlite",
  "rust_decimal",
+ "serde",
  "uuid",
 ]
 

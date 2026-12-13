@@ -21,6 +21,8 @@ export interface Transaction {
   currency: string;
   pending: boolean;
   category_id: string | null;
+  /** Card installment as "3/10". */
+  installment: string | null;
 }
 
 export type CategoryKind = "expense" | "income" | "transfer";
@@ -113,6 +115,25 @@ export interface ClassTotal {
   value: string;
 }
 
+export interface TransactionRow extends Transaction {
+  note: string | null;
+  needs_review: boolean;
+}
+
+export interface TransactionFilter {
+  query?: string;
+  account_id?: string;
+  /** A category id, or "none" for uncategorized. */
+  category?: string;
+  review?: boolean;
+}
+
+export interface TransactionPage {
+  rows: TransactionRow[];
+  total: number;
+  to_review: number;
+}
+
 export interface RuleOffer {
   pattern: string;
   /** Past transactions the rule would file or re-file. */
@@ -135,7 +156,6 @@ export interface Dashboard {
   net_worth: Record<string, string>;
   history: NetWorthPoint[];
   changes: Change[];
-  transactions: Transaction[];
   connections: BankConnection[];
   categories: Category[];
   rules: Rule[];
@@ -189,6 +209,9 @@ export const api = {
     invoke<void>("set_category", { transactionId, categoryId }),
   addRule: (pattern: string, categoryId: string, applyToPast = false) =>
     invoke<number>("add_rule", { pattern, categoryId, applyToPast }),
+  searchTransactions: (filter: TransactionFilter) => invoke<TransactionPage>("search_transactions", { filter }),
+  confirmCategory: (transactionId: string) => invoke<void>("confirm_category", { transactionId }),
+  setNote: (transactionId: string, note: string | null) => invoke<void>("set_note", { transactionId, note }),
   previewRule: (description: string, pattern: string | null, categoryId: string) =>
     invoke<RuleOffer | null>("preview_rule", { description, pattern, categoryId }),
   deleteRule: (id: string) => invoke<void>("delete_rule", { id }),

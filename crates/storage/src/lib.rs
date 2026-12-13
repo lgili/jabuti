@@ -162,7 +162,20 @@ CREATE TABLE own_documents (
     deleted_at INTEGER
 ) STRICT;
 "#,
+    r#"
+ALTER TABLE transactions ADD COLUMN note TEXT;
+"#,
 ];
+
+/// A transaction with what only the person adds or the app infers about it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TransactionRow {
+    #[serde(flatten)]
+    pub transaction: Transaction,
+    pub note: Option<String>,
+    /// Spending nobody filed, or filed only by the bank's guess: worth a look.
+    pub needs_review: bool,
+}
 
 /// Migration count once `category_source` exists (see `retire_generic_transfer_rules`).
 const CATEGORY_SOURCE_MIGRATION: usize = 10;
@@ -182,6 +195,50 @@ impl Store {
     pub fn backup_to(&self, path: &Path) -> Result<()> {
         self.conn
             .execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
+    }
+
+    /// Every live transaction with its note and review flag, newest first.
+    pub fn transaction_rows(&self) -> Result<Vec<TransactionRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, account_id, date, description, amount, currency, pending, category_id,
+                    provider_category, counterpart, installment, note, category_source
+             FROM transactions WHERE deleted_at IS NULL AND date <= date('now', 'localtime')
+               AND account_id NOT IN (SELECT account_id FROM account_prefs WHERE hidden = 1 AND deleted_at IS NULL)
+             ORDER BY date DESC, description",
+        )?;
+        stmt.query_map([], |row| {
+            let transaction = transaction_from_row(row)?;
+            let source: Option<String> = row.get(12)?;
+            let needs_review = match transaction.category_id {
+                None => transaction.amount.is_sign_negative(),
+                Some(_) => source.as_deref() == Some("provider"),
+            };
+            Ok(TransactionRow {
+                transaction,
+                note: row.get(11)?,
+                needs_review,
+            })
+        })?
+        .collect()
+    }
+
+    /// "Yes, this category is right": the choice becomes the person's own.
+    pub fn confirm_category(&self, transaction_id: Uuid) -> Result<()> {
+        self.conn.execute(
+            "UPDATE transactions SET category_source = 'manual', updated_at = ?2 WHERE id = ?1",
+            params![transaction_id.to_string(), now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Empty or blank removes the note. Syncs never overwrite it.
+    pub fn set_note(&self, transaction_id: Uuid, note: Option<&str>) -> Result<()> {
+        let note = note.map(str::trim).filter(|n| !n.is_empty());
+        self.conn.execute(
+            "UPDATE transactions SET note = ?2, updated_at = ?3 WHERE id = ?1",
+            params![transaction_id.to_string(), note, now_ms()],
+        )?;
         Ok(())
     }
 
@@ -1430,6 +1487,44 @@ mod tests {
         assert_eq!(cat(mine.id), Some(named("Leisure")));
         // A shorter rule loses to the longer one already there: nothing to re-file.
         assert_eq!(store.preview_rule("recanto", named("Shopping")).unwrap(), 0);
+    }
+
+    #[test]
+    fn review_flags_guesses_and_notes_survive_a_sync() {
+        let mut store = Store::open_in_memory().unwrap();
+        let (c, a) = (connection(), demo::accounts().remove(0));
+        let mut guessed = tx(&a, "Loja X", "2026-11-01", "-25", false);
+        guessed.provider_category = Some("08000000".into());
+        let unknown = tx(&a, "Fulano", "2026-11-02", "-30", false);
+        let salary = tx(&a, "Entrada", "2026-11-03", "900", false);
+        let all = [guessed.clone(), unknown.clone(), salary.clone()];
+        store
+            .apply_sync(&c, std::slice::from_ref(&a), &all, None)
+            .unwrap();
+        let review = |s: &Store| -> Vec<Uuid> {
+            s.transaction_rows()
+                .unwrap()
+                .into_iter()
+                .filter(|r| r.needs_review)
+                .map(|r| r.transaction.id)
+                .collect()
+        };
+        assert_eq!(review(&store), vec![unknown.id, guessed.id]); // newest first; income is not spending
+        store.confirm_category(guessed.id).unwrap();
+        store
+            .set_note(unknown.id, Some(" presente da Ana #familia "))
+            .unwrap();
+        store
+            .apply_sync(&c, std::slice::from_ref(&a), &all, None)
+            .unwrap();
+        assert_eq!(review(&store), vec![unknown.id]);
+        let row = store
+            .transaction_rows()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.transaction.id == unknown.id)
+            .unwrap();
+        assert_eq!(row.note.as_deref(), Some("presente da Ana #familia"));
     }
 
     #[test]

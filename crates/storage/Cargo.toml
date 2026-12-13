@@ -9,4 +9,5 @@ license.workspace = true
 jabuti-core.workspace = true
 rusqlite.workspace = true
 rust_decimal.workspace = true
+serde.workspace = true
 uuid.workspace = true

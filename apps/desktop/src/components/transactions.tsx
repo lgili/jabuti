@@ -1,79 +1,243 @@
-import { Fragment, useState } from "react";
+import { Check, NotebookPen, Search } from "lucide-react";
+import { type FormEvent, Fragment, useEffect, useState } from "react";
 
 import { Amount } from "@/components/amount";
-import { RuleOffer } from "@/components/rule-offer";
 import { CategorySelect } from "@/components/category-select";
+import { RuleOffer } from "@/components/rule-offer";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { type Account, api, type Category, type Transaction } from "@/lib/api";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  type Account,
+  api,
+  type Category,
+  type TransactionFilter,
+  type TransactionPage,
+  type TransactionRow,
+} from "@/lib/api";
 import { formatDate } from "@/lib/format";
 
+// Radix Select can't use "" as a value.
+const ANY = "any";
+
+function NoteEditor({ row, onSaved }: { row: TransactionRow; onSaved: () => void }) {
+  const save = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const note = String(new FormData(e.currentTarget).get("note") ?? "");
+    api.setNote(row.id, note || null).then(onSaved);
+  };
+  return (
+    <form onSubmit={save} className="bg-muted/50 flex items-center gap-2 px-6 py-3">
+      <Input
+        name="note"
+        defaultValue={row.note ?? ""}
+        placeholder="A note, e.g. gift for Ana #family"
+        className="h-8"
+        autoFocus
+      />
+      <Button type="submit" size="sm">
+        Save
+      </Button>
+    </form>
+  );
+}
+
 export function Transactions({
-  transactions,
   accounts,
   categories,
   onChanged,
   onError,
 }: {
-  transactions: Transaction[];
   accounts: Account[];
   categories: Category[];
   onChanged: () => void;
   onError: (e: string) => void;
 }) {
+  const [filter, setFilter] = useState<TransactionFilter>({});
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState<TransactionPage | null>(null);
   const [offer, setOffer] = useState<{ id: string; categoryId: string } | null>(null);
+  const [noteFor, setNoteFor] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  if (transactions.length === 0) return null;
-  const accountName = new Map(accounts.map((a) => [a.id, `${a.institution} · ${a.name}`]));
+  const [tick, setTick] = useState(0);
 
-  const setCategory = (t: Transaction, categoryId: string | null) =>
+  // Typing waits a moment; `categories` changes on every dashboard refresh, so this refetches too.
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(
+      () =>
+        api
+          .searchTransactions({ ...filter, query: query || undefined })
+          .then((p) => live && setPage(p))
+          .catch((e) => onError(String(e))),
+      query ? 200 : 0,
+    );
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [filter, query, categories, tick, onError]);
+
+  if (!page) return null;
+  const accountName = new Map(accounts.map((a) => [a.id, `${a.institution} · ${a.name}`]));
+  const changed = () => {
+    setTick((n) => n + 1);
+    onChanged();
+  };
+
+  const setCategory = (t: TransactionRow, categoryId: string | null) =>
     api
       .setCategory(t.id, categoryId)
       .then(() => {
         setNotice(null);
         setOffer(categoryId ? { id: t.id, categoryId } : null);
-        onChanged();
+        changed();
       })
       .catch((e) => onError(String(e)));
 
+  const filtering = Boolean(query || filter.account_id || filter.category || filter.review);
+
   return (
     <section className="space-y-3">
-      <h2 className="text-muted-foreground text-sm font-medium">Recent transactions</h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-muted-foreground mr-auto text-sm font-medium">Transactions</h2>
+        <div className="relative">
+          <Search className="text-muted-foreground absolute top-2 left-2.5 size-4" />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search description or note"
+            className="h-8 w-60 pl-8"
+            aria-label="Search transactions"
+          />
+        </div>
+        <Select
+          value={filter.account_id ?? ANY}
+          onValueChange={(v) => setFilter((f) => ({ ...f, account_id: v === ANY ? undefined : v }))}
+        >
+          <SelectTrigger size="sm" className="w-44" aria-label="Account">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ANY}>All accounts</SelectItem>
+            {accounts.map((a) => (
+              <SelectItem key={a.id} value={a.id}>
+                {a.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={filter.category ?? ANY}
+          onValueChange={(v) => setFilter((f) => ({ ...f, category: v === ANY ? undefined : v }))}
+        >
+          <SelectTrigger size="sm" className="w-44" aria-label="Category">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ANY}>All categories</SelectItem>
+            <SelectItem value="none">Uncategorized</SelectItem>
+            {categories.map((c) => (
+              <SelectItem key={c.id} value={c.id}>
+                {c.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button
+          size="sm"
+          variant={filter.review ? "default" : "outline"}
+          aria-pressed={Boolean(filter.review)}
+          onClick={() => setFilter((f) => ({ ...f, review: !f.review }))}
+        >
+          To review{page.to_review > 0 && ` (${page.to_review})`}
+        </Button>
+      </div>
+      {filter.review && (
+        <p className="text-muted-foreground text-sm">
+          Spending with no category, or filed only by the bank's guess. Fix the category, or press ✓ if it is right.
+        </p>
+      )}
       {notice && <p className="text-muted-foreground text-sm">{notice}</p>}
       <Card className="divide-y py-0">
-        {transactions.map((t) => {
+        {page.rows.length === 0 && (
+          <p className="text-muted-foreground px-6 py-6 text-sm">
+            {filter.review ? "Nothing to review. All caught up." : "No transactions match."}
+          </p>
+        )}
+        {page.rows.map((t) => {
           const offered = offer?.id === t.id ? categories.find((c) => c.id === offer.categoryId) : undefined;
           return (
-          <Fragment key={t.id}>
-          <div className="flex items-center gap-4 px-6 py-3">
-            <span className="text-muted-foreground w-14 shrink-0 text-sm tabular-nums">{formatDate(t.date)}</span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{t.description}</p>
-              <p className="text-muted-foreground truncate text-xs">{accountName.get(t.account_id)}</p>
-            </div>
-            {t.pending && <Badge variant="outline">Pending</Badge>}
-            <CategorySelect
-              categories={categories}
-              value={t.category_id}
-              onChange={(id) => setCategory(t, id)}
-              allowNone
-            />
-            <Amount value={t.amount} currency={t.currency} className="w-32 text-right text-sm font-medium" />
-          </div>
-          {offered && (
-            <RuleOffer
-              description={t.description}
-              category={offered}
-              onDone={(message) => {
-                setOffer(null);
-                setNotice(message);
-                if (message) onChanged();
-              }}
-            />
-          )}
-          </Fragment>
+            <Fragment key={t.id}>
+              <div className="group flex items-center gap-4 px-6 py-3">
+                <span className="text-muted-foreground w-14 shrink-0 text-sm tabular-nums">{formatDate(t.date)}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{t.description}</p>
+                  <p className="text-muted-foreground truncate text-xs">
+                    {accountName.get(t.account_id)}
+                    {t.note && <span className="text-foreground"> · {t.note}</span>}
+                  </p>
+                </div>
+                {t.installment && <Badge variant="outline">{t.installment}</Badge>}
+                {t.pending && <Badge variant="outline">Pending</Badge>}
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={t.note ? "Edit note" : "Add note"}
+                  className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                  onClick={() => setNoteFor(noteFor === t.id ? null : t.id)}
+                >
+                  <NotebookPen />
+                </Button>
+                {t.needs_review && t.category_id && (
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="This category is right"
+                    onClick={() => api.confirmCategory(t.id).then(changed)}
+                  >
+                    <Check />
+                  </Button>
+                )}
+                <CategorySelect
+                  categories={categories}
+                  value={t.category_id}
+                  onChange={(id) => setCategory(t, id)}
+                  allowNone
+                />
+                <Amount value={t.amount} currency={t.currency} className="w-32 text-right text-sm font-medium" />
+              </div>
+              {noteFor === t.id && (
+                <NoteEditor
+                  row={t}
+                  onSaved={() => {
+                    setNoteFor(null);
+                    changed();
+                  }}
+                />
+              )}
+              {offered && (
+                <RuleOffer
+                  description={t.description}
+                  category={offered}
+                  onDone={(message) => {
+                    setOffer(null);
+                    setNotice(message);
+                    if (message) changed();
+                  }}
+                />
+              )}
+            </Fragment>
           );
         })}
+        {page.total > page.rows.length && (
+          <p className="text-muted-foreground px-6 py-3 text-sm">
+            Showing the newest {page.rows.length} of {page.total}
+            {filtering ? "" : " · search or filter to find older ones"}.
+          </p>
+        )}
       </Card>
     </section>
   );
