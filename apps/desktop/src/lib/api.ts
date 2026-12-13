@@ -115,6 +115,7 @@ export interface ClassTotal {
 
 export interface Dashboard {
   accounts: Account[];
+  hidden_accounts: Account[];
   holdings: Holding[];
   allocation: ClassTotal[];
   investments_total: Record<string, string>;
@@ -164,6 +165,8 @@ export const api = {
   dashboard: () => invoke<Dashboard>("dashboard"),
   loadDemoData: () => invoke<void>("load_demo_data"),
   addConnection: (owner: string, itemId: string) => invoke<void>("add_connection", { owner, itemId }),
+  setAccountPrefs: (id: string, name: string | null, hidden: boolean) =>
+    invoke<void>("set_account_prefs", { id, name, hidden }),
   hasPluggyCredentials: (owner: string) => invoke<boolean>("has_pluggy_credentials", { owner }),
   savePluggyCredentials: (owner: string, clientId: string, clientSecret: string) =>
     invoke<void>("save_pluggy_credentials", { owner, clientId, clientSecret }),

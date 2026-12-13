@@ -27,6 +27,7 @@ const KEYCHAIN_SERVICE: &str = "com.lgili.jabuti";
 #[derive(Serialize)]
 struct Dashboard {
     accounts: Vec<Account>,
+    hidden_accounts: Vec<Account>,
     /// Currency -> total, as decimal strings (summed in Rust, never in JS).
     net_worth: BTreeMap<String, Decimal>,
     /// Daily net worth per currency, oldest first.
@@ -148,6 +149,7 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
         categories,
         rules: store.list_rules().map_err(err)?,
         bills: store.list_bills().map_err(err)?,
+        hidden_accounts: store.list_hidden_accounts().map_err(err)?,
         allocation: allocation(&holdings),
         investments_total: holdings.iter().fold(BTreeMap::new(), |mut m, h| {
             *m.entry(h.currency.clone()).or_insert(Decimal::ZERO) += h.value;
@@ -371,6 +373,21 @@ fn add_connection(db: State<'_, Db>, owner: String, item_id: String) -> Result<(
 static CREDENTIALS: LazyLock<Mutex<HashMap<String, PluggyCredentials>>> =
     LazyLock::new(Default::default);
 
+/// Renames (empty name = the bank's name again) and hides/shows an account.
+#[tauri::command]
+fn set_account_prefs(
+    db: State<'_, Db>,
+    id: Uuid,
+    name: Option<String>,
+    hidden: bool,
+) -> Result<(), String> {
+    let name = name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    db.0.lock()
+        .map_err(err)?
+        .set_account_prefs(id, name, hidden)
+        .map_err(err)
+}
+
 /// Real data replaces the demo: mixing both would make every total wrong.
 fn clear_demo(store: &mut Store) -> Result<(), String> {
     let ids: Vec<Uuid> = jabuti_core::demo::accounts().iter().map(|a| a.id).collect();
@@ -545,6 +562,7 @@ pub fn run() {
             dashboard,
             load_demo_data,
             add_connection,
+            set_account_prefs,
             has_pluggy_credentials,
             save_pluggy_credentials,
             pluggy_connect_start,

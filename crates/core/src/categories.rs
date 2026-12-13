@@ -154,7 +154,7 @@ pub fn defaults() -> (Vec<Category>, Vec<Rule>) {
         ("salary", "Salary", Income, &["salario"]),
         ("investment_income", "Investment income", Income, &["rendimento", "rendimentos", "dividendos", "proventos", "jcp", "juros sobre capital"]),
         ("other_income", "Other income", Income, &[]),
-        ("transfers", "Transfers", Transfer, &["pix", "ted", "transferencia"]),
+        ("transfers", "Transfers", Transfer, &[]),
         ("card_payment", "Card payment", Transfer, &["fatura", "pagamento recebido"]),
         ("investments", "Investments", Transfer, &["aplicacao", "resgate", "cdb", "tesouro direto", "recebido de investimentos", "consorcio"]),
     ];
@@ -175,6 +175,10 @@ pub fn defaults() -> (Vec<Category>, Vec<Rule>) {
     }
     (categories, rules)
 }
+
+/// Former default rules that filed every PIX/TED as a transfer, hiding real payments (a PIX
+/// to a mechanic is spending). The bank's own category decides those now.
+pub const RETIRED_RULES: &[&str] = &["pix", "ted", "transferencia"];
 
 /// Pluggy category code prefix -> default category slug, most specific first. Generic and
 /// third-party transfers stay unmapped on purpose: a PIX to a person may be real spending.

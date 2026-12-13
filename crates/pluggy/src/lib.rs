@@ -67,6 +67,21 @@ pub struct PAccount {
     pub marketing_name: Option<String>,
     pub balance: f64,
     pub currency_code: Option<String>,
+    pub bank_data: Option<BankData>,
+    pub credit_data: Option<CreditData>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BankData {
+    /// "260/0001/12345678-9": COMPE bank code / branch / account.
+    pub transfer_number: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreditData {
+    pub brand: Option<String>,
+    pub level: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -354,7 +369,7 @@ pub fn to_domain(
 
     let (mut accounts, mut txs, mut skipped) = (Vec::new(), Vec::new(), 0);
     for (pa, ptxs) in &fetched.accounts {
-        let account = map_account(pa, &institution);
+        let account = map_account(pa, &account_institution(pa, &institution));
         for pt in ptxs {
             match map_transaction(pt, pa, &account) {
                 Some(t) => txs.push(t),
@@ -464,6 +479,89 @@ fn is_card(pa: &PAccount) -> bool {
             .is_some_and(|s| s.eq_ignore_ascii_case("CREDIT_CARD"))
 }
 
+/// COMPE codes of the banks people in Brazil use most.
+#[rustfmt::skip]
+const BANKS: &[(&str, &str)] = &[
+    ("001", "Banco do Brasil"), ("033", "Santander"), ("041", "Banrisul"), ("070", "BRB"),
+    ("077", "Inter"), ("102", "XP"), ("104", "Caixa"), ("197", "Stone"), ("208", "BTG Pactual"),
+    ("212", "Banco Original"), ("237", "Bradesco"), ("260", "Nubank"), ("290", "PagBank"),
+    ("323", "Mercado Pago"), ("336", "C6 Bank"), ("341", "Itaú"), ("380", "PicPay"),
+    ("403", "Cora"), ("422", "Safra"), ("655", "Neon"), ("748", "Sicredi"), ("756", "Sicoob"),
+];
+
+/// Card product names that give away the issuer when the aggregator does not.
+const CARD_PRODUCTS: &[(&str, &str)] = &[("ultraviolet", "Nubank"), ("nubank", "Nubank")];
+
+/// Meu Pluggy reports every bank as "MeuPluggy": find the real one from the account itself.
+fn account_institution(pa: &PAccount, connector: &str) -> String {
+    if !is_meu_pluggy(connector) {
+        return connector.to_owned();
+    }
+    let code = pa
+        .bank_data
+        .as_ref()
+        .and_then(|b| b.transfer_number.as_deref())
+        .and_then(|t| t.split('/').next())
+        .map(|c| format!("{:0>3}", c.trim()));
+    let by_code = code.and_then(|c| BANKS.iter().find(|(k, _)| *k == c).map(|(_, n)| *n));
+    let name = pa.name.to_lowercase();
+    let by_product = || {
+        CARD_PRODUCTS
+            .iter()
+            .find(|(k, _)| name.contains(k))
+            .map(|(_, n)| *n)
+    };
+    by_code.or_else(by_product).unwrap_or(connector).to_owned()
+}
+
+/// A readable account name: "Ultraviolet Black Mastercard" instead of "ultraviolet-black",
+/// "Prepaid account" instead of the institution's legal name.
+fn account_name(pa: &PAccount, kind: AccountKind) -> String {
+    let raw = pa.marketing_name.as_deref().unwrap_or(&pa.name);
+    let title = |s: &str| {
+        s.split(['-', '_', ' '])
+            .filter(|w| !w.is_empty())
+            .map(|w| {
+                let mut c = w.chars();
+                c.next().map_or_else(String::new, |f| {
+                    f.to_uppercase()
+                        .chain(c.flat_map(char::to_lowercase))
+                        .collect()
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    if kind == AccountKind::CreditCard {
+        let slug = !raw.contains(' ') && raw.chars().all(|c| !c.is_uppercase());
+        let base = if slug { title(raw) } else { raw.to_owned() };
+        return match pa.credit_data.as_ref().and_then(|c| c.brand.as_deref()) {
+            Some(brand) if !base.to_lowercase().contains(&brand.to_lowercase()) => {
+                format!("{base} {}", title(brand))
+            }
+            _ => base,
+        };
+    }
+    let lower = raw.to_lowercase();
+    let legal = [
+        "s.a.",
+        "s/a",
+        "ltda",
+        "instituição de pagamento",
+        "instituicao de pagamento",
+    ];
+    if !legal.iter().any(|l| lower.contains(l)) {
+        return raw.to_owned();
+    }
+    if lower.contains("pré-paga") || lower.contains("pre-paga") || lower.contains("pre paga") {
+        "Prepaid account".into()
+    } else if kind == AccountKind::Savings {
+        "Savings account".into()
+    } else {
+        "Checking account".into()
+    }
+}
+
 fn map_account(pa: &PAccount, institution: &str) -> Account {
     let kind = if is_card(pa) {
         AccountKind::CreditCard
@@ -479,7 +577,7 @@ fn map_account(pa: &PAccount, institution: &str) -> Account {
     let balance = decimal(pa.balance);
     Account {
         id: stable_id(&format!("{PROVIDER}:account:{}", pa.id)),
-        name: pa.marketing_name.clone().unwrap_or_else(|| pa.name.clone()),
+        name: account_name(pa, kind),
         institution: institution.to_owned(),
         kind,
         currency: pa.currency_code.clone().unwrap_or_else(|| "BRL".to_owned()),
@@ -664,6 +762,33 @@ mod tests {
         assert_eq!(
             with_counterpart_name("Pix enviado MARIA SOUZA", Some("Maria Souza"), false),
             "Pix enviado MARIA SOUZA"
+        );
+    }
+
+    #[test]
+    fn meu_pluggy_accounts_get_real_bank_and_readable_names() {
+        let checking: PAccount = serde_json::from_str(
+            r#"{"id":"a","type":"BANK","subtype":"CHECKING_ACCOUNT","balance":1,
+                "name":"Nu Pagamentos S.A. - Instituição de Pagamento",
+                "marketingName":"Nu Pagamentos S.A. - Instituição de Pagamento (Conta Pré-paga)",
+                "bankData":{"transferNumber":"260/0001/12345678-1"}}"#,
+        )
+        .unwrap();
+        let card: PAccount = serde_json::from_str(
+            r#"{"id":"b","type":"CREDIT","subtype":"CREDIT_CARD","balance":1,"name":"ultraviolet-black",
+                "creditData":{"brand":"MASTERCARD","level":"BLACK"}}"#,
+        )
+        .unwrap();
+        assert_eq!(account_institution(&checking, "MeuPluggy"), "Nubank");
+        assert_eq!(account_institution(&card, "MeuPluggy"), "Nubank");
+        assert_eq!(account_institution(&card, "Itaú"), "Itaú"); // direct connectors keep theirs
+        assert_eq!(
+            account_name(&checking, AccountKind::Checking),
+            "Prepaid account"
+        );
+        assert_eq!(
+            account_name(&card, AccountKind::CreditCard),
+            "Ultraviolet Black Mastercard"
         );
     }
 

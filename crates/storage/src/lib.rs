@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use std::collections::HashSet;
 
-use jabuti_core::categories::{categorize, defaults, from_pluggy};
+use jabuti_core::categories::{RETIRED_RULES, categorize, defaults, from_pluggy};
 use jabuti_core::{
     Account, AccountKind, AssetClass, BankConnection, Budget, CardBill, Category, CategoryKind,
     Holding, NaiveDate, Rule, Snapshot, Transaction, new_id,
@@ -142,7 +142,22 @@ ALTER TABLE transactions ADD COLUMN installment TEXT;
 -- The new fields only arrive on a full fetch: make the next sync of every connection one.
 UPDATE bank_connections SET last_synced_at = NULL;
 "#,
+    r#"
+CREATE TABLE account_prefs (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id),
+    name       TEXT,
+    hidden     INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+) STRICT;
+"#,
+    r#"
+ALTER TABLE transactions ADD COLUMN category_source TEXT;
+"#,
 ];
+
+/// Migration count once `category_source` exists (see `retire_generic_transfer_rules`).
+const CATEGORY_SOURCE_MIGRATION: usize = 10;
 
 pub struct Store {
     conn: Connection,
@@ -174,6 +189,9 @@ impl Store {
         for sql in MIGRATIONS.iter().skip(applied as usize) {
             tx.execute_batch(sql)?;
         }
+        if (applied as usize) < CATEGORY_SOURCE_MIGRATION {
+            retire_generic_transfer_rules(&tx)?;
+        }
         // Defaults have stable ids and deletes are tombstones, so re-seeding on every open adds
         // new defaults from app updates without resurrecting ones the person removed.
         let (categories, rules) = defaults();
@@ -198,12 +216,35 @@ impl Store {
         upsert_account(&self.conn, a)
     }
 
+    /// Visible accounts, under the name the person gave them (a sync never overwrites it).
     pub fn list_accounts(&self) -> Result<Vec<Account>> {
+        self.accounts_where(false)
+    }
+
+    /// Accounts the person hid: out of lists, totals and history until shown again.
+    pub fn list_hidden_accounts(&self) -> Result<Vec<Account>> {
+        self.accounts_where(true)
+    }
+
+    fn accounts_where(&self, hidden: bool) -> Result<Vec<Account>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, institution, kind, currency, balance FROM accounts
-             WHERE deleted_at IS NULL ORDER BY institution, name",
+            "SELECT a.id, COALESCE(p.name, a.name), a.institution, a.kind, a.currency, a.balance
+             FROM accounts a LEFT JOIN account_prefs p ON p.account_id = a.id AND p.deleted_at IS NULL
+             WHERE a.deleted_at IS NULL AND COALESCE(p.hidden, 0) = ?1
+             ORDER BY a.institution, 2",
         )?;
-        stmt.query_map([], account_from_row)?.collect()
+        stmt.query_map([hidden], account_from_row)?.collect()
+    }
+
+    /// `name: None` goes back to the bank's name.
+    pub fn set_account_prefs(&self, id: Uuid, name: Option<&str>, hidden: bool) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO account_prefs (account_id, name, hidden, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(account_id) DO UPDATE SET name = excluded.name, hidden = excluded.hidden,
+                updated_at = excluded.updated_at, deleted_at = NULL",
+            params![id.to_string(), name, hidden, now_ms()],
+        )?;
+        Ok(())
     }
 
     pub fn recent_transactions(&self, limit: u32) -> Result<Vec<Transaction>> {
@@ -350,7 +391,8 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT s.account_id, s.date, s.currency, s.balance
              FROM balance_snapshots s JOIN accounts a ON a.id = s.account_id
-             WHERE s.deleted_at IS NULL AND a.deleted_at IS NULL
+             LEFT JOIN account_prefs p ON p.account_id = a.id AND p.deleted_at IS NULL
+             WHERE s.deleted_at IS NULL AND a.deleted_at IS NULL AND COALESCE(p.hidden, 0) = 0
              ORDER BY s.date",
         )?;
         stmt.query_map([], |row| {
@@ -523,7 +565,8 @@ impl Store {
     /// Manual categorization; `None` clears it.
     pub fn set_category(&self, transaction_id: Uuid, category_id: Option<Uuid>) -> Result<()> {
         self.conn.execute(
-            "UPDATE transactions SET category_id = ?2, updated_at = ?3 WHERE id = ?1",
+            "UPDATE transactions SET category_id = ?2, category_source = 'manual', updated_at = ?3
+             WHERE id = ?1",
             params![
                 transaction_id.to_string(),
                 category_id.map(|c| c.to_string()),
@@ -614,6 +657,41 @@ fn insert_rule(c: &Connection, r: &Rule) -> Result<()> {
 }
 
 /// Runs the rules over uncategorized transactions; returns how many got a category.
+/// One-time cleanup: tombstones the retired PIX/TED rules and un-files the transfers they made,
+/// so the next pass can use the bank's category. Rows set by hand never reach here (the
+/// source column did not exist before, and the rules only ever filed into Transfers).
+fn retire_generic_transfer_rules(c: &Connection) -> Result<()> {
+    let now = now_ms();
+    for p in RETIRED_RULES {
+        c.execute(
+            "UPDATE rules SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            params![jabuti_core::stable_id(&format!("default:rule:{p}")).to_string(), now],
+        )?;
+    }
+    let transfers = jabuti_core::stable_id("default:category:transfers").to_string();
+    let retired: Vec<Rule> = RETIRED_RULES
+        .iter()
+        .map(|p| Rule {
+            id: Uuid::nil(),
+            pattern: (*p).into(),
+            category_id: Uuid::nil(),
+        })
+        .collect();
+    let rows: Vec<(String, String)> = c
+        .prepare("SELECT id, description FROM transactions WHERE category_id = ?1 AND deleted_at IS NULL")?
+        .query_map([&transfers], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_>>()?;
+    for (id, description) in rows {
+        if categorize(&description, &retired).is_some() {
+            c.execute(
+                "UPDATE transactions SET category_id = NULL, updated_at = ?2 WHERE id = ?1",
+                params![id, now],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Fills uncategorized rows: a keyword rule first, else the source's own category.
 fn categorize_uncategorized(c: &Connection) -> Result<usize> {
     let rules = list_rules(c)?;
@@ -623,7 +701,7 @@ fn categorize_uncategorized(c: &Connection) -> Result<usize> {
         .collect::<Result<_>>()?;
     let mut stmt = c.prepare(
         "SELECT id, description, provider_category FROM transactions
-         WHERE category_id IS NULL AND deleted_at IS NULL",
+         WHERE category_id IS NULL AND deleted_at IS NULL AND category_source IS NOT 'manual'",
     )?;
     let pending: Vec<(String, String, Option<String>)> = stmt
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
@@ -638,10 +716,13 @@ fn categorize_uncategorized(c: &Connection) -> Result<usize> {
                 .map(|slug| jabuti_core::stable_id(&format!("default:category:{slug}")))
                 .filter(|id| live.contains(&id.to_string()))
         };
-        if let Some(category) = categorize(&description, &rules).or_else(from_provider) {
+        let found = categorize(&description, &rules)
+            .map(|c| (c, "rule"))
+            .or_else(|| from_provider().map(|c| (c, "provider")));
+        if let Some((category, source)) = found {
             c.execute(
-                "UPDATE transactions SET category_id = ?2, updated_at = ?3 WHERE id = ?1",
-                params![id, category.to_string(), now],
+                "UPDATE transactions SET category_id = ?2, category_source = ?3, updated_at = ?4 WHERE id = ?1",
+                params![id, category.to_string(), source, now],
             )?;
             n += 1;
         }
@@ -832,6 +913,24 @@ mod tests {
     }
 
     #[test]
+    fn renamed_and_hidden_accounts_survive_a_sync() {
+        let store = Store::open_in_memory().unwrap();
+        let mut a = demo::accounts().remove(0);
+        store.upsert_account(&a).unwrap();
+        store
+            .set_account_prefs(a.id, Some("Our savings"), false)
+            .unwrap();
+        a.balance = "1.00".parse().unwrap();
+        store.upsert_account(&a).unwrap(); // a sync with the bank's name
+        assert_eq!(store.list_accounts().unwrap()[0].name, "Our savings");
+        store
+            .set_account_prefs(a.id, Some("Our savings"), true)
+            .unwrap();
+        assert!(store.list_accounts().unwrap().is_empty());
+        assert_eq!(store.list_hidden_accounts().unwrap().len(), 1);
+    }
+
+    #[test]
     fn keeps_the_latest_bill_per_card() {
         let store = Store::open_in_memory().unwrap();
         let a = demo::accounts().remove(0);
@@ -1008,6 +1107,49 @@ mod tests {
             .unwrap();
         let got = store.recent_transactions(1).unwrap().remove(0);
         assert_eq!(got.category_id, Some(named("Leisure")));
+    }
+
+    #[test]
+    fn rule_beats_bank_category_and_manual_none_stays_none() {
+        let mut store = Store::open_in_memory().unwrap();
+        let (c, a) = (connection(), demo::accounts().remove(0));
+        let cats = store.list_categories().unwrap();
+        let named = |n: &str| cats.iter().find(|c| c.name == n).map(|c| c.id);
+        let mut mechanic = tx(
+            &a,
+            "Transferencia enviada pelo Pix OFICINA",
+            "2026-12-03",
+            "-900",
+            false,
+        );
+        mechanic.provider_category = Some("19050005".into()); // Pluggy: vehicle maintenance
+        let mut ifood = tx(&a, "IFD*IFOOD", "2026-12-04", "-50", false);
+        ifood.provider_category = Some("08000000".into()); // Pluggy says shopping; the rule knows better
+        store
+            .apply_sync(
+                &c,
+                std::slice::from_ref(&a),
+                &[mechanic.clone(), ifood.clone()],
+                None,
+            )
+            .unwrap();
+        let cat_of = |store: &Store, id| {
+            store
+                .recent_transactions(10)
+                .unwrap()
+                .into_iter()
+                .find(|t| t.id == id)
+                .unwrap()
+                .category_id
+        };
+        assert_eq!(cat_of(&store, mechanic.id), named("Transport")); // not hidden as a transfer
+        assert_eq!(cat_of(&store, ifood.id), named("Restaurants & delivery"));
+
+        store.set_category(ifood.id, None).unwrap(); // "leave it uncategorized"
+        store
+            .apply_sync(&c, std::slice::from_ref(&a), &[ifood.clone()], None)
+            .unwrap();
+        assert_eq!(cat_of(&store, ifood.id), None);
     }
 
     #[test]

@@ -12,6 +12,13 @@ import { daysUntil, timeAgo } from "@/lib/format";
 import { openPluggyConnect } from "@/lib/pluggy-connect";
 
 const RENEW_WARNING_DAYS = 30;
+// Pluggy item states where the bank stopped sending data until the person acts.
+const STUCK = new Set(["LOGIN_ERROR", "OUTDATED", "WAITING_USER_INPUT", "WAITING_USER_ACTION"]);
+
+/** True when this connection's data may be stale: totals that include it are incomplete. */
+export function needsAttention(c: BankConnection): boolean {
+  return Boolean(c.last_error) || (c.status !== null && STUCK.has(c.status));
+}
 // IDs and secrets are case-sensitive: stop macOS from capitalizing or "correcting" them.
 const RAW = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false } as const;
 
@@ -47,13 +54,18 @@ function ConnectionRow({ c, onReauthorized }: { c: BankConnection; onReauthorize
         {(error ?? c.last_error) && (
           <p className="text-sm text-red-600 dark:text-red-400">{error ?? c.last_error}</p>
         )}
+        {!c.last_error && needsAttention(c) && (
+          <p className="text-sm text-amber-700 dark:text-amber-400">
+            The bank stopped sending data. Totals use what it sent last; re-authorize to resume.
+          </p>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {renewSoon && (
           <Badge variant="destructive">{renewIn < 0 ? "Consent expired" : `Consent ends in ${renewIn}d`}</Badge>
         )}
         {c.status && <Badge variant="secondary">{c.status}</Badge>}
-        {(renewSoon || c.last_error) && (
+        {(renewSoon || needsAttention(c)) && (
           <Button size="sm" variant="outline" onClick={reauthorize}>
             Re-authorize
           </Button>

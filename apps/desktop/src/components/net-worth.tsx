@@ -52,10 +52,13 @@ export function NetWorth({
   netWorth,
   history,
   changes,
+  stale = [],
 }: {
   netWorth: Record<string, string>;
   history: NetWorthPoint[];
   changes: Change[];
+  /** Banks whose last sync failed or stalled: the total may be out of date. */
+  stale?: string[];
 }) {
   const currencies = Object.keys(netWorth);
   const [currency, setCurrency] = useState(currencies.includes("BRL") ? "BRL" : currencies[0]);
@@ -80,6 +83,11 @@ export function NetWorth({
         <div className="space-y-1">
           <CardDescription>Net worth</CardDescription>
           <p className="text-5xl font-semibold tracking-tight tabular-nums">{formatMoney(netWorth[currency], currency)}</p>
+          {stale.length > 0 && (
+            <p className="text-sm text-amber-700 dark:text-amber-400">
+              May be out of date: {stale.join(", ")} stopped updating.
+            </p>
+          )}
           {change && (
             <p
               className={cn(
