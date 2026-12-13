@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::{Datelike, Local, Months, NaiveDate};
 use jabuti_core::budgets::{budget_lines, parse_amount};
 use jabuti_core::categories::spending_by_category;
+use jabuti_core::flows::{MonthFlows, month_flows};
 use jabuti_core::history::{changes, net_worth_history};
 use jabuti_core::investments::allocation;
 use jabuti_core::{
@@ -50,6 +51,12 @@ struct Dashboard {
     spending_total: BTreeMap<String, Decimal>,
     /// Currency -> sum of the monthly limits.
     budget_total: BTreeMap<String, Decimal>,
+    /// Last full month: where the money came from and went (main currency only).
+    flows: Option<MonthFlows>,
+    /// The first day of the month `flows` covers.
+    flows_month: NaiveDate,
+    /// One headline worth reading first, if any.
+    fact: Option<Fact>,
     /// Account id -> who it belongs to (shared accounts are absent).
     owners: BTreeMap<Uuid, String>,
     /// Everyone in the household: who connected a bank or owns an account.
@@ -180,11 +187,39 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         })
         .collect();
     let recurring = jabuti_core::recurring::detect(&spending_only, today);
+    let flows_month = month.checked_sub_months(Months::new(1)).unwrap_or(month);
+    let mut last_month = store
+        .transactions_between(flows_month, month)
+        .map_err(err)?;
+    last_month.retain(|t| accounts.iter().any(|a| a.id == t.account_id));
+    // The main currency: the one most of the accounts use.
+    let mut by_currency: BTreeMap<&str, usize> = BTreeMap::new();
+    for a in &accounts {
+        *by_currency.entry(a.currency.as_str()).or_default() += 1;
+    }
+    let currency = by_currency
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .map_or("BRL", |(c, _)| c)
+        .to_owned();
+    let flows = Some(month_flows(&last_month, &categories, &currency))
+        .filter(|f| !f.income.is_empty() || !f.spending.is_empty());
+    let fact = pick_fact(
+        &recurring,
+        &this_month,
+        &last_month,
+        &categories,
+        &currency,
+        today,
+    );
     let recurring_total = recurring.iter().fold(BTreeMap::new(), |mut m, r| {
         *m.entry(r.currency.clone()).or_insert(Decimal::ZERO) += r.monthly;
         m
     });
     Ok(Dashboard {
+        flows,
+        flows_month,
+        fact,
         owners: owners.into_iter().collect(),
         people,
         cards: card_outlooks(&store, &accounts, today)?,
@@ -356,7 +391,74 @@ fn add_rule(
         .map_err(err)
 }
 
-/// The "Shared" choice of the household view (accounts nobody owns alone).
+/// A headline for the top of the dashboard. Text is built by the UI (so it can be translated).
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Fact {
+    /// A subscription or bill got more expensive on its latest charge.
+    PriceRise {
+        name: String,
+        from: Decimal,
+        to: Decimal,
+        currency: String,
+    },
+    /// Spending so far this month against the same days of last month.
+    Pace {
+        spent: Decimal,
+        last: Decimal,
+        currency: String,
+    },
+}
+
+fn spent(txs: &[Transaction], categories: &[Category], currency: &str) -> Decimal {
+    spending_by_category(txs, categories)
+        .iter()
+        .filter(|c| c.currency == currency)
+        .map(|c| c.spent)
+        .sum()
+}
+
+/// The newest price rise (last 45 days) beats the spending pace, which needs a month behind it.
+fn pick_fact(
+    recurring: &[Recurring],
+    this_month: &[Transaction],
+    last_month: &[Transaction],
+    categories: &[Category],
+    currency: &str,
+    today: NaiveDate,
+) -> Option<Fact> {
+    let rise = recurring
+        .iter()
+        .filter(|r| r.previous_amount.is_some() && (today - r.last_date).num_days() <= 45)
+        .max_by_key(|r| r.last_date);
+    if let Some(r) = rise {
+        return Some(Fact::PriceRise {
+            name: r.name.clone(),
+            from: r.previous_amount.unwrap_or_default(),
+            to: r.amount,
+            currency: r.currency.clone(),
+        });
+    }
+    let so_far: Vec<Transaction> = this_month
+        .iter()
+        .filter(|t| t.date <= today)
+        .cloned()
+        .collect();
+    let cutoff = today.day();
+    let same_days: Vec<Transaction> = last_month
+        .iter()
+        .filter(|t| t.date.day() <= cutoff)
+        .cloned()
+        .collect();
+    let last = spent(&same_days, categories, currency);
+    (last > Decimal::ZERO).then(|| Fact::Pace {
+        spent: spent(&so_far, categories, currency),
+        last,
+        currency: currency.to_owned(),
+    })
+}
+
+/// The household view's "Shared" choice (accounts nobody owns alone).
 const SHARED_VIEW: &str = "shared";
 
 /// Whether an account shows in the household view `view` (`None`: everyone).

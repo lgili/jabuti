@@ -149,7 +149,8 @@ fn analyze(
         .rev()
         .nth(1)
         .copied()
-        .filter(|p| amount > *p * Decimal::new(101, 2));
+        // Under 5% is usually the exchange rate moving, not a new price.
+        .filter(|p| amount > *p * Decimal::new(105, 2));
     Some(Recurring {
         name: last.description.clone(),
         account_id,

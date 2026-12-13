@@ -14,12 +14,14 @@ use uuid::Uuid;
 pub mod budgets;
 pub mod categories;
 pub mod demo;
+pub mod flows;
 pub mod history;
 pub mod investments;
 pub mod recurring;
 
 pub use budgets::{Budget, BudgetLine};
 pub use categories::{Category, CategoryKind, CategoryTotal, Rule};
+pub use flows::{Flow, MonthFlows};
 pub use history::{Change, NetWorthPoint, Snapshot};
 pub use investments::{AssetClass, ClassTotal, Holding};
 pub use recurring::{Period, Recurring};

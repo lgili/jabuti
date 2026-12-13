@@ -2,7 +2,9 @@ import { Eye, EyeOff } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { Accounts } from "@/components/accounts";
+import { Fact } from "@/components/fact";
 import { HouseholdSwitch } from "@/components/household-switch";
+import { MoneyFlow } from "@/components/money-flow";
 import { Subscriptions } from "@/components/subscriptions";
 import { YourData } from "@/components/your-data";
 import { Connections, needsAttention } from "@/components/connections";
@@ -63,6 +65,8 @@ export default function App() {
         </Card>
       )}
 
+      {data?.fact && <Fact fact={data.fact} />}
+
       {data && data.accounts.length > 0 && (
         <NetWorth
           netWorth={data.net_worth}
@@ -86,6 +90,8 @@ export default function App() {
           onChanged={refresh}
         />
       )}
+
+      {data?.flows && <MoneyFlow flows={data.flows} month={data.flows_month} categories={data.categories} />}
 
       {data && data.recurring.length > 0 && (
         <Subscriptions recurring={data.recurring} totals={data.recurring_total} accounts={data.accounts} />

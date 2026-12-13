@@ -148,6 +148,23 @@ export interface BackupInfo {
   kept: number;
 }
 
+export interface Flow {
+  category_id: string | null;
+  amount: string;
+}
+
+export interface MonthFlows {
+  currency: string;
+  income: Flow[];
+  spending: Flow[];
+  saved: string;
+  from_savings: string;
+}
+
+export type Fact =
+  | { kind: "price_rise"; name: string; from: string; to: string; currency: string }
+  | { kind: "pace"; spent: string; last: string; currency: string };
+
 export interface CardOutlook {
   account_id: string;
   /** The last 12 bills, oldest first. */
@@ -170,6 +187,9 @@ export interface Recurring {
 }
 
 export interface Dashboard {
+  flows: MonthFlows | null;
+  flows_month: string;
+  fact: Fact | null;
   /** Account id -> owner; shared accounts are absent. */
   owners: Record<string, string>;
   people: string[];
