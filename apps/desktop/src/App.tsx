@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type AccountKind, api, type Dashboard } from "@/lib/api";
+import { formatDate, formatMoney } from "@/lib/format";
 
 const KIND_LABEL: Record<AccountKind, string> = {
   checking: "Checking",
@@ -87,18 +88,34 @@ export default function App() {
             <ImportStatement accounts={data.accounts} onImported={refresh} />
           </div>
           <Card className="divide-y py-0">
-            {data.accounts.map((a) => (
-              <div key={a.id} className="flex items-center justify-between gap-4 px-6 py-4">
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{a.name}</p>
-                  <p className="text-muted-foreground text-sm">{a.institution}</p>
+            {data.accounts.map((a) => {
+              const bill = data.bills.find((b) => b.account_id === a.id);
+              return (
+                <div key={a.id} className="flex items-center justify-between gap-4 px-6 py-4">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{a.name}</p>
+                    <p className="text-muted-foreground text-sm">{a.institution}</p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <Badge variant="secondary">{KIND_LABEL[a.kind]}</Badge>
+                    {bill ? (
+                      <div className="text-right">
+                        <p className="font-medium tabular-nums">
+                          Bill {formatMoney(bill.total, a.currency)}{" "}
+                          <span className="text-muted-foreground font-normal">· due {formatDate(bill.due_date)}</span>
+                        </p>
+                        <p className="text-muted-foreground text-xs tabular-nums">
+                          {formatMoney(a.balance.replace("-", ""), a.currency)} limit used, incl. open cycle and
+                          future installments
+                        </p>
+                      </div>
+                    ) : (
+                      <Amount value={a.balance} currency={a.currency} className="w-36 text-right font-medium" />
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <Badge variant="secondary">{KIND_LABEL[a.kind]}</Badge>
-                  <Amount value={a.balance} currency={a.currency} className="w-36 text-right font-medium" />
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </Card>
         </section>
       )}

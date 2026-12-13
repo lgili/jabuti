@@ -83,6 +83,16 @@ pub struct Account {
     pub balance: Decimal,
 }
 
+/// A credit card's latest bill (fatura). The card's balance is the whole used limit, which
+/// also counts purchases in the open cycle and future installments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardBill {
+    pub account_id: Uuid,
+    pub due_date: NaiveDate,
+    pub total: Decimal,
+    pub minimum: Option<Decimal>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transaction {
     pub id: Uuid,

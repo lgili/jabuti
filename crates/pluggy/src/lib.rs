@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Days, NaiveDate};
-use jabuti_core::{Account, AccountKind, BankConnection, Transaction, stable_id};
+use jabuti_core::{Account, AccountKind, BankConnection, CardBill, Transaction, stable_id};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -113,11 +113,21 @@ pub fn is_meu_pluggy(name: &str) -> bool {
         .eq_ignore_ascii_case("meupluggy")
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PBill {
+    pub due_date: String,
+    pub total_amount: f64,
+    pub minimum_payment_amount: Option<f64>,
+}
+
 /// Everything fetched for one item in one sync.
 #[derive(Debug, Clone)]
 pub struct Fetched {
     pub item: Item,
     pub accounts: Vec<(PAccount, Vec<PTransaction>)>,
+    /// Latest bill per card, keyed by Pluggy account id.
+    pub bills: Vec<(String, PBill)>,
 }
 
 // ---- HTTP ----
@@ -187,14 +197,27 @@ impl Client {
         let item: Item = self.get(&format!("{BASE}/items/{item_id}"), &[])?;
         let accounts: Page<PAccount> =
             self.get(&format!("{BASE}/accounts"), &[("itemId", item_id)])?;
-        let mut out = Vec::with_capacity(accounts.results.len());
+        let (mut out, mut bills) = (Vec::with_capacity(accounts.results.len()), Vec::new());
         for account in accounts.results {
+            if is_card(&account) {
+                // Bills are an extra: a connector without them must not fail the whole sync.
+                let page: Option<Page<PBill>> = self
+                    .get(&format!("{BASE}/bills"), &[("accountId", &account.id)])
+                    .ok();
+                let latest = page.and_then(|p| {
+                    p.results
+                        .into_iter()
+                        .max_by(|a, b| a.due_date.cmp(&b.due_date))
+                });
+                bills.extend(latest.map(|b| (account.id.clone(), b)));
+            }
             let txs = self.transactions(&account.id, since)?;
             out.push((account, txs));
         }
         Ok(Fetched {
             item,
             accounts: out,
+            bills,
         })
     }
 
@@ -262,6 +285,22 @@ pub fn to_domain(
         accounts.push(account);
     }
     (updated, accounts, txs, skipped)
+}
+
+/// Latest bill of each card, attached to the Jabuti account ids `to_domain` produces.
+pub fn bills_to_domain(fetched: &Fetched) -> Vec<CardBill> {
+    fetched
+        .bills
+        .iter()
+        .filter_map(|(account, b)| {
+            Some(CardBill {
+                account_id: stable_id(&format!("{PROVIDER}:account:{account}")),
+                due_date: NaiveDate::parse_from_str(b.due_date.get(..10)?, "%Y-%m-%d").ok()?,
+                total: decimal(b.total_amount),
+                minimum: b.minimum_payment_amount.map(decimal),
+            })
+        })
+        .collect()
 }
 
 fn is_card(pa: &PAccount) -> bool {
@@ -386,10 +425,30 @@ mod tests {
                 {"id":"c3","date":"2026-12-07T00:00:00.000Z","description":"AMAZON US","amount":58,"amountInAccountCurrency":298.19,"currencyCode":"USD","status":"POSTED"}]"#,
         )
         .unwrap();
+        let bill: PBill = serde_json::from_str(
+            r#"{"id":"bill-1","dueDate":"2026-12-14T00:00:00.000Z","totalAmount":10786.2915,"minimumPaymentAmount":2344.831}"#,
+        )
+        .unwrap();
         Fetched {
             item,
             accounts: vec![(bank, bank_txs), (card, card_txs)],
+            bills: vec![("acc-card".into(), bill)],
         }
+    }
+
+    #[test]
+    fn card_bill_lands_on_the_mapped_card_account() {
+        let fetched = fixture();
+        let (_, accounts, _, _) = to_domain(&conn(None), &fetched, 42);
+        let bills = bills_to_domain(&fetched);
+        let card = accounts
+            .iter()
+            .find(|a| a.kind == AccountKind::CreditCard)
+            .unwrap();
+        assert_eq!(bills.len(), 1);
+        assert_eq!(bills[0].account_id, card.id);
+        assert_eq!(bills[0].due_date.to_string(), "2026-12-14");
+        assert_eq!(bills[0].total.to_string(), "10786.2915");
     }
 
     fn amount_of(txs: &[Transaction], description: &str) -> String {

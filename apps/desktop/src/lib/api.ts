@@ -74,8 +74,16 @@ export interface Change {
   delta: string;
 }
 
+export interface CardBill {
+  account_id: string;
+  due_date: string;
+  total: string;
+  minimum: string | null;
+}
+
 export interface Dashboard {
   accounts: Account[];
+  bills: CardBill[];
   net_worth: Record<string, string>;
   history: NetWorthPoint[];
   changes: Change[];

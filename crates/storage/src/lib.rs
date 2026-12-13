@@ -12,8 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use jabuti_core::categories::{categorize, defaults};
 use jabuti_core::{
-    Account, AccountKind, BankConnection, Budget, Category, CategoryKind, NaiveDate, Rule,
-    Snapshot, Transaction, new_id,
+    Account, AccountKind, BankConnection, Budget, CardBill, Category, CategoryKind, NaiveDate,
+    Rule, Snapshot, Transaction, new_id,
 };
 use rusqlite::types::Type;
 use rusqlite::{Connection, Row, params};
@@ -107,9 +107,18 @@ CREATE TABLE balance_snapshots (
     UNIQUE (account_id, date)
 ) STRICT;
 "#,
+    r#"
+CREATE TABLE card_bills (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id),
+    due_date   TEXT NOT NULL,
+    total      TEXT NOT NULL,
+    minimum    TEXT,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+) STRICT;
+"#,
 ];
 
-/// Migration count after which the default categories and rules exist.
 pub struct Store {
     conn: Connection,
 }
@@ -323,6 +332,47 @@ impl Store {
                 date: parse(row, 1, NaiveDate::from_str)?,
                 currency: row.get(2)?,
                 balance: parse(row, 3, Decimal::from_str)?,
+            })
+        })?
+        .collect()
+    }
+
+    /// Keeps the latest bill per card.
+    pub fn upsert_bills(&self, bills: &[CardBill]) -> Result<()> {
+        for b in bills {
+            self.conn.execute(
+                "INSERT INTO card_bills (account_id, due_date, total, minimum, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(account_id) DO UPDATE SET due_date = excluded.due_date,
+                    total = excluded.total, minimum = excluded.minimum,
+                    updated_at = excluded.updated_at, deleted_at = NULL",
+                params![
+                    b.account_id.to_string(),
+                    b.due_date.to_string(),
+                    b.total.to_string(),
+                    b.minimum.map(|m| m.to_string()),
+                    now_ms()
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn list_bills(&self) -> Result<Vec<CardBill>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT b.account_id, b.due_date, b.total, b.minimum
+             FROM card_bills b JOIN accounts a ON a.id = b.account_id
+             WHERE b.deleted_at IS NULL AND a.deleted_at IS NULL",
+        )?;
+        stmt.query_map([], |row| {
+            Ok(CardBill {
+                account_id: parse(row, 0, Uuid::parse_str)?,
+                due_date: parse(row, 1, NaiveDate::from_str)?,
+                total: parse(row, 2, Decimal::from_str)?,
+                minimum: match row.get::<_, Option<String>>(3)? {
+                    Some(_) => Some(parse(row, 3, Decimal::from_str)?),
+                    None => None,
+                },
             })
         })?
         .collect()
@@ -625,6 +675,29 @@ fn now_ms() -> i64 {
 mod tests {
     use super::*;
     use jabuti_core::demo;
+
+    #[test]
+    fn keeps_the_latest_bill_per_card() {
+        let store = Store::open_in_memory().unwrap();
+        let a = demo::accounts().remove(0);
+        store.upsert_account(&a).unwrap();
+        let bill = |due: &str, total: &str| CardBill {
+            account_id: a.id,
+            due_date: due.parse().unwrap(),
+            total: total.parse().unwrap(),
+            minimum: None,
+        };
+        store
+            .upsert_bills(&[bill("2026-11-12", "11459.99")])
+            .unwrap();
+        store
+            .upsert_bills(&[bill("2026-12-14", "10786.29")])
+            .unwrap();
+        assert_eq!(
+            store.list_bills().unwrap(),
+            vec![bill("2026-12-14", "10786.29")]
+        );
+    }
 
     #[test]
     fn accounts_roundtrip_with_exact_decimals() {

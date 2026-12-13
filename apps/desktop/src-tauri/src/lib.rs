@@ -10,7 +10,7 @@ use jabuti_core::budgets::{budget_lines, parse_amount};
 use jabuti_core::categories::spending_by_category;
 use jabuti_core::history::{changes, net_worth_history};
 use jabuti_core::{
-    Account, BankConnection, Budget, BudgetLine, Category, Change, NetWorthPoint, Rule,
+    Account, BankConnection, Budget, BudgetLine, CardBill, Category, Change, NetWorthPoint, Rule,
     Transaction, demo, net_worth,
 };
 use jabuti_storage::Store;
@@ -44,6 +44,8 @@ struct Dashboard {
     spending_total: BTreeMap<String, Decimal>,
     /// Currency -> sum of the monthly limits.
     budget_total: BTreeMap<String, Decimal>,
+    /// Latest bill per credit card.
+    bills: Vec<CardBill>,
 }
 
 /// Where a CSV goes (OFX files name their own accounts).
@@ -130,6 +132,7 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
         budget_total,
         categories,
         rules: store.list_rules().map_err(err)?,
+        bills: store.list_bills().map_err(err)?,
         month,
     })
 }
@@ -463,10 +466,12 @@ fn sync_one(db: &Db, c: &BankConnection) -> Result<(Option<String>, usize, usize
     let since = jabuti_pluggy::since_for(c);
     let fetched = client.fetch(&c.item_id, since).map_err(err)?;
     let (updated, accounts, txs, skipped) = jabuti_pluggy::to_domain(c, &fetched, now_ms());
-    db.0.lock()
-        .map_err(err)?
+    let bills = jabuti_pluggy::bills_to_domain(&fetched);
+    let mut store = db.0.lock().map_err(err)?;
+    store
         .apply_sync(&updated, &accounts, &txs, since)
         .map_err(err)?;
+    store.upsert_bills(&bills).map_err(err)?;
     Ok((updated.institution, accounts.len(), txs.len(), skipped))
 }
 
