@@ -23,7 +23,7 @@ serde_json = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 ureq = { version = "3.6", features = ["json"] }
 thiserror = "2"
-keyring = { version = "3.6", features = ["apple-native", "windows-native", "linux-native"] }
+keyring = { version = "3.6", features = ["apple-native", "windows-native", "linux-native-sync-persistent", "crypto-rust"] }
 
 [profile.release]
 codegen-units = 1

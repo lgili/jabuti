@@ -1,6 +1,6 @@
 # Jabuti 🐢
 
-**Local-first money & investments app with your own AI — Mac and iPhone, self-hosted next.**
+**Local-first money & investments app with your own AI — Mac, Windows, Linux and iPhone.**
 First-class Brazil: Open Finance bank sync, B3 investments and income tax (IR).
 
 > Like the jabuti (a Brazilian tortoise): slow and steady wins, it carries its home on its
@@ -37,9 +37,13 @@ Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu co
 
 ## Install
 
-Download the latest `.dmg` from [Releases](https://github.com/lgili/jabuti/releases)
-(macOS, Apple Silicon and Intel). While the app is unsigned, macOS asks you to confirm the
-first launch: right-click Jabuti in Applications → **Open**.
+Download the latest build from [Releases](https://github.com/lgili/jabuti/releases):
+
+| System | File | First launch |
+|---|---|---|
+| macOS (Apple Silicon and Intel) | `.dmg` | While unsigned: right-click Jabuti in Applications → **Open** |
+| Windows 10/11 | `-setup.exe` (or `.msi`) | While unsigned: SmartScreen → **More info** → **Run anyway** |
+| Linux | `.AppImage`, `.deb` or `.rpm` | Saves secrets through the Secret Service (GNOME Keyring, KWallet) |
 
 On first launch choose **Load demo data** to look around, then connect a bank or import a
 statement. Real data replaces the demo.
@@ -47,9 +51,11 @@ statement. Real data replaces the demo.
 ## Your data stays yours
 
 - Everything lives in one SQLite file on your computer
-  (`~/Library/Application Support/com.lgili.jabuti/jabuti.db` on macOS). No Jabuti
+  (`~/Library/Application Support/com.lgili.jabuti/jabuti.db` on macOS,
+  `%APPDATA%\com.lgili.jabuti` on Windows, `~/.local/share/com.lgili.jabuti` on Linux). No Jabuti
   account, no Jabuti server, no analytics.
-- Bank credentials are stored in the macOS Keychain, never in the database.
+- Bank credentials are stored in the system's keychain (macOS Keychain, Windows Credential
+  Manager, Linux Secret Service), never in the database.
 - The app only goes online for:
 
 | What | Where | When |
@@ -134,7 +140,8 @@ It opens the database read-only and checks the level on every call, so switching
 
 ## Development
 
-Needs Rust (stable), Node 24 and pnpm 10. On macOS, Xcode command line tools.
+Needs Rust (stable), Node 24 and pnpm 10. On macOS, Xcode command line tools; on Linux, the
+[Tauri system packages](https://v2.tauri.app/start/prerequisites/#linux) plus `libdbus-1-dev`.
 
 ```sh
 pnpm install
@@ -149,7 +156,7 @@ crates/import    statements: OFX, CSV, B3 spreadsheets, B3 daily prices
 crates/pluggy    Open Finance client (Pluggy)
 crates/mcp       read-only MCP server (stdio)
 crates/sync      Mac ↔ iPhone sync over the local network (Noise)
-apps/desktop     Tauri shell (macOS and iOS) + React UI
+apps/desktop     Tauri shell (macOS, Windows, Linux, iOS) + React UI
 docs/adr         architecture decisions
 ```
 
@@ -158,7 +165,9 @@ is written in English and translated to Portuguese (`apps/desktop/src/lib/pt.ts`
 `pnpm check` fails on a missing translation.
 
 Releases: bump the version in `apps/desktop/src-tauri/tauri.conf.json`, push a tag like
-`v0.1.0`, and the Release workflow attaches a universal macOS build to a draft release.
+`v0.1.0`, and the Release workflow runs the tests on macOS, Windows and Linux, builds the
+installers, installs and starts each one, and attaches them to a draft release. Run it by
+hand from the Actions tab to get the installers without a release.
 
 ## License
 

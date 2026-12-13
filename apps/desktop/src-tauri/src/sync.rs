@@ -121,7 +121,14 @@ fn mac_names() -> (String, Option<String>) {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        ("Jabuti".into(), None)
+        // Windows sets COMPUTERNAME; Linux exposes the host name under /proc.
+        let name = std::env::var("COMPUTERNAME")
+            .ok()
+            .or_else(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Jabuti".into());
+        (name, None)
     }
 }
 
