@@ -217,6 +217,9 @@ jobs:
     needs: [test, release]
     runs-on: ubuntu-latest
     steps:
+      # Three Rust targets plus the emulator's 7 GB disk don't fit on a stock runner.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
