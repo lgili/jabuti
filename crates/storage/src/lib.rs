@@ -1455,8 +1455,14 @@ mod tests {
             price: Some("35.5".parse().unwrap()),
             value: None,
         };
-        assert_eq!(store.import_trades(&[trade.clone()]).unwrap(), 1);
-        assert_eq!(store.import_trades(&[trade.clone()]).unwrap(), 0);
+        assert_eq!(
+            store.import_trades(std::slice::from_ref(&trade)).unwrap(),
+            1
+        );
+        assert_eq!(
+            store.import_trades(std::slice::from_ref(&trade)).unwrap(),
+            0
+        );
         assert_eq!(store.list_trades().unwrap(), [trade]);
 
         let q = |day, close: &str| Quote {

@@ -34,6 +34,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Builds the frontend too: Tauri needs `dist/` to compile the shell.
       - run: pnpm build
+      - run: node apps/desktop/scripts/check-i18n.mjs
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
