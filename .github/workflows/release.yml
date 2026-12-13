@@ -144,11 +144,13 @@ jobs:
         run: |
           sudo apt-get install -y ./target/release/bundle/deb/*.deb
           test -x /usr/bin/jabuti-desktop
-          xvfb-run -a /usr/bin/jabuti-desktop & sleep 20
+          # No accessibility bus on the runner: GTK can stall ~25 s asking D-Bus for it.
+          NO_AT_BRIDGE=1 xvfb-run -a /usr/bin/jabuti-desktop &
+          db=~/.local/share/com.lgili.jabuti/jabuti.db
+          for _ in $(seq 60); do [ -f "$db" ] && break; sleep 1; done
+          test -f "$db"
+          sleep 10
           pgrep -x jabuti-desktop
-          echo "XDG_DATA_HOME=${XDG_DATA_HOME:-unset} HOME=$HOME"
-          find / -name jabuti.db -not -path '/proc/*' 2>/dev/null || true
-          test -f "${XDG_DATA_HOME:-$HOME/.local/share}/com.lgili.jabuti/jabuti.db"
           pkill -x jabuti-desktop || true
           appimage=$(ls target/release/bundle/appimage/*.AppImage)
           chmod +x "$appimage"
