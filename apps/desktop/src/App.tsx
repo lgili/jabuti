@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AssistantPage } from "@/components/assistant";
 import { type Page, Sidebar, TabBar } from "@/components/shell";
 import { Card, CardContent } from "@/components/ui/card";
+import { notifyNew } from "@/lib/alerts";
 import { api, type Dashboard } from "@/lib/api";
 import { privacy } from "@/lib/format";
 import { UpdateBanner } from "@/components/update";
@@ -50,6 +51,10 @@ export default function App() {
   }, [owner]);
 
   useEffect(refresh, [refresh]);
+  // New alerts become notifications, once each (see lib/alerts).
+  useEffect(() => {
+    if (data) notifyNew(data).catch(() => {});
+  }, [data]);
   // Prices for B3 positions: at most every few hours, and quietly (offline is fine). The
   // phone gets them from the Mac.
   useEffect(() => {

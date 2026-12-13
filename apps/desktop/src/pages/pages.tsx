@@ -21,6 +21,7 @@ import { Devices } from "@/components/devices";
 import { YourData } from "@/components/your-data";
 import type { Dashboard } from "@/lib/api";
 import { lang, setLang, t } from "@/lib/i18n";
+import { alertsOn, notifyNew, setAlertsOn } from "@/lib/alerts";
 import { isPhone } from "@/lib/platform";
 import { getTheme, setTheme, type ThemePref } from "@/lib/theme";
 
@@ -172,6 +173,8 @@ function Setting({ title, description, children }: { title: string; description:
 
 export function SettingsPage({ data, onChanged }: Props) {
   const [theme, setThemeState] = useState<ThemePref>(getTheme());
+  const [alerts, setAlerts] = useState(alertsOn());
+  const [alertsBlocked, setAlertsBlocked] = useState(false);
   return (
     <div className="space-y-8">
       <PageHeader title={t("Settings")} />
@@ -206,6 +209,38 @@ export function SettingsPage({ data, onChanged }: Props) {
               ]}
             />
           </Setting>
+        </Card>
+      </section>
+      <section className="space-y-3">
+        <h2 className="text-muted-foreground text-sm font-medium">{t("Alerts")}</h2>
+        <Card className="gap-0 py-0">
+          <Setting
+            title={t("Notifications")}
+            description={t(
+              "A card bill due in 3 days, a budget at 80% or used up, a subscription that got pricier, a charge far above usual. Checked on this device when it syncs.",
+            )}
+          >
+            <Choice
+              label={t("Notifications")}
+              value={alerts ? "on" : "off"}
+              onChange={(v) =>
+                setAlertsOn(v === "on").then((on) => {
+                  setAlerts(on);
+                  setAlertsBlocked(v === "on" && !on);
+                  if (on) notifyNew(data).catch(() => {});
+                })
+              }
+              options={[
+                ["off", t("Off")],
+                ["on", t("On")],
+              ]}
+            />
+          </Setting>
+          {alertsBlocked && (
+            <p className="px-6 pb-5 text-sm text-amber-700 dark:text-amber-400">
+              {t("The system blocked Jabuti's notifications: allow them in its settings, then turn this on again.")}
+            </p>
+          )}
         </Card>
       </section>
       <section className="space-y-3">

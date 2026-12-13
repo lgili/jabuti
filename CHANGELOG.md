@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+**Alerts**
+- Optional notifications (Settings → Alerts): a card bill due in 3 days, a budget at 80% or
+  used up, a subscription that got pricier, a charge far above what its category usually
+  costs. Worked out on the device after each sync, each one shown once.
+
 ## [0.3.0]
 
 **Phone without a computer**

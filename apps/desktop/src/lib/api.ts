@@ -310,7 +310,15 @@ export interface Recurring {
   monthly: string;
 }
 
+/** Something to tell the person about today; `key` stays the same while the situation does. */
+export type Alert =
+  | { kind: "bill"; key: string; account_id: string; due_date: string; total: string }
+  | { kind: "budget"; key: string; category_id: string | null; currency: string; spent: string; limit: string; level: number }
+  | { kind: "price_rise"; key: string; name: string; currency: string; from: string; to: string }
+  | { kind: "unusual"; key: string; description: string; currency: string; date: string; amount: string; typical: string };
+
 export interface Dashboard {
+  alerts: Alert[];
   flows: MonthFlows | null;
   flows_month: string;
   fact: Fact | null;

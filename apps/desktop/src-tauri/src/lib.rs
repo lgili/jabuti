@@ -38,6 +38,8 @@ const KEYCHAIN_SERVICE: &str = "com.lgili.jabuti";
 
 #[derive(Serialize)]
 struct Dashboard {
+    /// What to tell the person about today (notifications); see `jabuti_core::alerts`.
+    alerts: Vec<jabuti_core::alerts::Alert>,
     accounts: Vec<Account>,
     hidden_accounts: Vec<Account>,
     /// Currency -> total, as decimal strings (summed in Rust, never in JS).
@@ -221,11 +223,15 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         &currency,
         today,
     );
+    let mut bills = store.list_bills().map_err(err)?;
+    bills.retain(|b| accounts.iter().any(|a| a.id == b.account_id));
+    let alerts = jabuti_core::alerts::alerts(&bills, &spending, &recurring, &spending_only, today);
     let recurring_total = recurring.iter().fold(BTreeMap::new(), |mut m, r| {
         *m.entry(r.currency.clone()).or_insert(Decimal::ZERO) += r.monthly;
         m
     });
     Ok(Dashboard {
+        alerts,
         flows,
         flows_month,
         fact,
@@ -1182,7 +1188,9 @@ fn export_data(app: AppHandle, db: State<'_, Db>, format: String) -> Result<Stri
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init());
     // The phone scans the Mac's pairing code.
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
