@@ -133,6 +133,9 @@ fn statement(stmt: &Doc, kind: Option<AccountKind>, org: &str) -> Result<Stateme
             currency: currency.clone(),
             pending: false,
             category_id: None,
+            provider_category: None,
+            counterpart: None,
+            installment: None,
         });
     }
     Ok(Statement {

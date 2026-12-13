@@ -108,6 +108,15 @@ pub struct Transaction {
     pub pending: bool,
     /// Set by a rule or by hand. A re-sync never overwrites it.
     pub category_id: Option<Uuid>,
+    /// The source's own category code (Pluggy's 8-digit id), used when no rule matches.
+    #[serde(default)]
+    pub provider_category: Option<String>,
+    /// Document (CPF/CNPJ digits) of the other side of a PIX/TED, when the bank reports it.
+    #[serde(default)]
+    pub counterpart: Option<String>,
+    /// Card installment as "3/10".
+    #[serde(default)]
+    pub installment: Option<String>,
 }
 
 /// A link to a bank aggregator item (one bank login of one person).

@@ -81,6 +81,38 @@ pub struct PTransaction {
     pub amount_in_account_currency: Option<f64>,
     pub currency_code: Option<String>,
     pub status: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    pub category_id: Option<String>,
+    pub payment_data: Option<PaymentData>,
+    pub credit_card_metadata: Option<CardMetadata>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentData {
+    pub payment_method: Option<String>,
+    pub payer: Option<Party>,
+    pub receiver: Option<Party>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Party {
+    pub name: Option<String>,
+    pub document_number: Option<Document>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Document {
+    pub value: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardMetadata {
+    pub installment_number: Option<u32>,
+    pub total_installments: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -479,11 +511,34 @@ fn map_transaction(pt: &PTransaction, pa: &PAccount, account: &Account) -> Optio
         decimal(raw)
     };
     let source_id = pt.provider_id.as_deref().unwrap_or(&pt.id);
+    // The other side of a PIX/TED: who received money we sent, or who sent money we got.
+    let incoming = amount > Decimal::ZERO;
+    let other = pt.payment_data.as_ref().and_then(|p| {
+        if incoming {
+            p.payer.as_ref()
+        } else {
+            p.receiver.as_ref()
+        }
+    });
+    let counterpart = other
+        .and_then(|o| o.document_number.as_ref()?.value.as_deref())
+        .map(|d| d.chars().filter(char::is_ascii_digit).collect::<String>())
+        .filter(|d| !d.is_empty());
+    let installment = pt.credit_card_metadata.as_ref().and_then(|m| {
+        match (m.installment_number, m.total_installments) {
+            (Some(n), Some(t)) if t > 1 => Some(format!("{n}/{t}")),
+            _ => None,
+        }
+    });
     Some(Transaction {
         id: stable_id(&format!("{PROVIDER}:tx:{}:{source_id}", pa.id)),
         account_id: account.id,
         date,
-        description: pt.description.clone(),
+        description: with_counterpart_name(
+            &pt.description,
+            other.and_then(|o| o.name.as_deref()),
+            incoming,
+        ),
         amount,
         currency,
         pending: pt
@@ -491,7 +546,26 @@ fn map_transaction(pt: &PTransaction, pa: &PAccount, account: &Account) -> Optio
             .as_deref()
             .is_some_and(|s| s.eq_ignore_ascii_case("PENDING")),
         category_id: None, // rules run when the sync is stored
+        provider_category: pt.category_id.clone(),
+        counterpart,
+        installment,
     })
+}
+
+/// Some banks describe a PIX only as "PIX ENVIADO"; add the person's name so lists and keyword
+/// rules can tell payments apart. Descriptions that already name them are kept as they are.
+fn with_counterpart_name(description: &str, name: Option<&str>, incoming: bool) -> String {
+    let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else {
+        return description.to_owned();
+    };
+    let norm = |s: &str| jabuti_core::categories::normalize(s);
+    if norm(description).contains(&norm(name)) {
+        return description.to_owned();
+    }
+    format!(
+        "{description} · {} {name}",
+        if incoming { "de" } else { "para" }
+    )
 }
 
 /// JSON numbers arrive as f64. Rust prints an f64 as the shortest text that round-trips, so
@@ -537,7 +611,9 @@ mod tests {
         let bank_txs: Vec<PTransaction> = serde_json::from_str(
             r#"[{"id":"b1","date":"2026-12-03T00:00:00.000Z","description":"Mercado","amount":-212.45,"type":"DEBIT","status":"POSTED"},
                 {"id":"b2","date":"2026-12-05T00:00:00.000Z","description":"Salário","amount":2482.26,"type":"CREDIT","status":"POSTED"},
-                {"id":"b3","date":"garbage","description":"?","amount":1}]"#,
+                {"id":"b3","date":"garbage","description":"?","amount":1},
+                {"id":"b4","date":"2026-12-08T00:00:00.000Z","description":"PIX ENVIADO","amount":-80,"type":"DEBIT","categoryId":"05090004",
+                 "paymentData":{"paymentMethod":"PIX","receiver":{"name":"Maria Souza","documentNumber":{"type":"CPF","value":"123.456.789-00"}}}}]"#,
         )
         .unwrap();
         let card_txs: Vec<PTransaction> = serde_json::from_str(
@@ -573,6 +649,22 @@ mod tests {
         assert_eq!(classes, [AssetClass::Reit, AssetClass::FixedIncome]);
         assert_eq!(holdings[0].gain().unwrap().to_string(), "50.5");
         assert_eq!(holdings[1].due_date.unwrap().to_string(), "2028-01-03");
+    }
+
+    #[test]
+    fn keeps_pluggy_category_and_pix_counterpart() {
+        let (_, _, txs, _) = to_domain(&conn(None), &fixture(), 42);
+        let pix = txs
+            .iter()
+            .find(|t| t.description.starts_with("PIX ENVIADO"))
+            .unwrap();
+        assert_eq!(pix.description, "PIX ENVIADO · para Maria Souza");
+        assert_eq!(pix.counterpart.as_deref(), Some("12345678900"));
+        assert_eq!(pix.provider_category.as_deref(), Some("05090004"));
+        assert_eq!(
+            with_counterpart_name("Pix enviado MARIA SOUZA", Some("Maria Souza"), false),
+            "Pix enviado MARIA SOUZA"
+        );
     }
 
     #[test]

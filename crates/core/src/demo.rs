@@ -42,6 +42,9 @@ pub fn transactions(accounts: &[Account], today: NaiveDate) -> Vec<Transaction> 
                 currency: account.currency.clone(),
                 pending,
                 category_id: None,
+                provider_category: None,
+                counterpart: None,
+                installment: None,
             },
         )
         .collect()

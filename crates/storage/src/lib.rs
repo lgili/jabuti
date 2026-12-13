@@ -10,7 +10,9 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use jabuti_core::categories::{categorize, defaults};
+use std::collections::HashSet;
+
+use jabuti_core::categories::{categorize, defaults, from_pluggy};
 use jabuti_core::{
     Account, AccountKind, AssetClass, BankConnection, Budget, CardBill, Category, CategoryKind,
     Holding, NaiveDate, Rule, Snapshot, Transaction, new_id,
@@ -133,6 +135,13 @@ CREATE TABLE holdings (
     deleted_at INTEGER
 ) STRICT;
 "#,
+    r#"
+ALTER TABLE transactions ADD COLUMN provider_category TEXT;
+ALTER TABLE transactions ADD COLUMN counterpart TEXT;
+ALTER TABLE transactions ADD COLUMN installment TEXT;
+-- The new fields only arrive on a full fetch: make the next sync of every connection one.
+UPDATE bank_connections SET last_synced_at = NULL;
+"#,
 ];
 
 pub struct Store {
@@ -199,7 +208,8 @@ impl Store {
 
     pub fn recent_transactions(&self, limit: u32) -> Result<Vec<Transaction>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, account_id, date, description, amount, currency, pending, category_id
+            "SELECT id, account_id, date, description, amount, currency, pending, category_id,
+                    provider_category, counterpart, installment
              FROM transactions WHERE deleted_at IS NULL AND date <= date('now', 'localtime')
              ORDER BY date DESC, id DESC LIMIT ?1",
         )?;
@@ -209,7 +219,8 @@ impl Store {
     /// Transactions dated in `[from, to)`.
     pub fn transactions_between(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<Transaction>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, account_id, date, description, amount, currency, pending, category_id
+            "SELECT id, account_id, date, description, amount, currency, pending, category_id,
+                    provider_category, counterpart, installment
              FROM transactions WHERE deleted_at IS NULL AND date >= ?1 AND date < ?2",
         )?;
         stmt.query_map(
@@ -603,18 +614,31 @@ fn insert_rule(c: &Connection, r: &Rule) -> Result<()> {
 }
 
 /// Runs the rules over uncategorized transactions; returns how many got a category.
+/// Fills uncategorized rows: a keyword rule first, else the source's own category.
 fn categorize_uncategorized(c: &Connection) -> Result<usize> {
     let rules = list_rules(c)?;
+    let live: HashSet<String> = c
+        .prepare("SELECT id FROM categories WHERE deleted_at IS NULL")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_>>()?;
     let mut stmt = c.prepare(
-        "SELECT id, description FROM transactions WHERE category_id IS NULL AND deleted_at IS NULL",
+        "SELECT id, description, provider_category FROM transactions
+         WHERE category_id IS NULL AND deleted_at IS NULL",
     )?;
-    let pending: Vec<(String, String)> = stmt
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+    let pending: Vec<(String, String, Option<String>)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<Result<_>>()?;
     let now = now_ms();
     let mut n = 0;
-    for (id, description) in pending {
-        if let Some(category) = categorize(&description, &rules) {
+    for (id, description, provider) in pending {
+        let from_provider = || {
+            provider
+                .as_deref()
+                .and_then(from_pluggy)
+                .map(|slug| jabuti_core::stable_id(&format!("default:category:{slug}")))
+                .filter(|id| live.contains(&id.to_string()))
+        };
+        if let Some(category) = categorize(&description, &rules).or_else(from_provider) {
             c.execute(
                 "UPDATE transactions SET category_id = ?2, updated_at = ?3 WHERE id = ?1",
                 params![id, category.to_string(), now],
@@ -649,13 +673,16 @@ fn upsert_account(c: &Connection, a: &Account) -> Result<()> {
 fn upsert_transaction(c: &Connection, t: &Transaction) -> Result<()> {
     c.execute(
         "INSERT INTO transactions
-            (id, account_id, date, description, amount, currency, pending, category_id, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            (id, account_id, date, description, amount, currency, pending, category_id,
+             provider_category, counterpart, installment, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(id) DO UPDATE SET
             account_id = excluded.account_id, date = excluded.date,
             description = excluded.description, amount = excluded.amount,
             currency = excluded.currency, pending = excluded.pending,
             category_id = COALESCE(transactions.category_id, excluded.category_id),
+            provider_category = excluded.provider_category, counterpart = excluded.counterpart,
+            installment = excluded.installment,
             updated_at = excluded.updated_at, deleted_at = NULL",
         params![
             t.id.to_string(),
@@ -666,6 +693,9 @@ fn upsert_transaction(c: &Connection, t: &Transaction) -> Result<()> {
             t.currency,
             t.pending,
             t.category_id.map(|c| c.to_string()),
+            t.provider_category,
+            t.counterpart,
+            t.installment,
             now_ms(),
         ],
     )?;
@@ -725,6 +755,9 @@ fn transaction_from_row(row: &Row) -> Result<Transaction> {
             .map(|s| Uuid::parse_str(&s))
             .transpose()
             .map_err(|e| Error::FromSqlConversionFailure(7, Type::Text, e.into()))?,
+        provider_category: row.get(8)?,
+        counterpart: row.get(9)?,
+        installment: row.get(10)?,
     })
 }
 
@@ -896,6 +929,9 @@ mod tests {
             currency: "BRL".into(),
             pending,
             category_id: None,
+            provider_category: None,
+            counterpart: None,
+            installment: None,
         }
     }
 

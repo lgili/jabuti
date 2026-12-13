@@ -176,12 +176,55 @@ pub fn defaults() -> (Vec<Category>, Vec<Rule>) {
     (categories, rules)
 }
 
+/// Pluggy category code prefix -> default category slug, most specific first. Generic and
+/// third-party transfers stay unmapped on purpose: a PIX to a person may be real spending.
+#[rustfmt::skip]
+const PLUGGY: &[(&str, &str)] = &[
+    ("0101", "salary"), ("0306", "investment_income"), ("0505", "transfers"), ("0506", "transfers"),
+    ("0510", "card_payment"), ("0701", "utilities"), ("0702", "education"), ("0703", "health"),
+    ("0704", "leisure"), ("0901", "leisure"), ("1701", "housing"), ("1702", "utilities"),
+    ("1704", "fees"), ("2003", "health"),
+    ("01", "other_income"), ("02", "fees"), ("03", "investments"), ("04", "transfers"),
+    ("06", "other_expense"), ("07", "other_expense"), ("08", "shopping"), ("09", "subscriptions"),
+    ("10", "groceries"), ("11", "restaurants"), ("12", "travel"), ("13", "other_expense"),
+    ("14", "leisure"), ("15", "fees"), ("16", "fees"), ("17", "housing"), ("18", "health"),
+    ("19", "transport"), ("20", "other_expense"), ("21", "leisure"),
+];
+
+/// Default category slug for a Pluggy category code, if it maps to one.
+pub fn from_pluggy(code: &str) -> Option<&'static str> {
+    PLUGGY
+        .iter()
+        .find(|(prefix, _)| code.starts_with(prefix))
+        .map(|&(_, slug)| slug)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn named(categories: &[Category], name: &str) -> Uuid {
         categories.iter().find(|c| c.name == name).unwrap().id
+    }
+
+    #[test]
+    fn pluggy_codes_map_most_specific_first() {
+        assert_eq!(from_pluggy("01010000"), Some("salary"));
+        assert_eq!(from_pluggy("01050000"), Some("other_income"));
+        assert_eq!(from_pluggy("05100000"), Some("card_payment"));
+        assert_eq!(from_pluggy("04020000"), Some("transfers")); // same-person PIX
+        assert_eq!(from_pluggy("05090004"), None); // PIX to someone else: maybe spending
+        assert_eq!(from_pluggy("200300000"), Some("health"));
+        assert_eq!(from_pluggy("99999999"), None);
+        let slugs: Vec<_> = defaults().0.iter().map(|c| c.name.clone()).collect();
+        assert!(!slugs.is_empty());
+        for (_, slug) in PLUGGY {
+            let id = stable_id(&format!("default:category:{slug}"));
+            assert!(
+                defaults().0.iter().any(|c| c.id == id),
+                "unknown slug {slug}"
+            );
+        }
     }
 
     #[test]
@@ -233,6 +276,9 @@ mod tests {
             currency: "BRL".into(),
             pending: false,
             category_id: cat.map(|n| named(&cats, n)),
+            provider_category: None,
+            counterpart: None,
+            installment: None,
         };
         let txs = [
             tx(Some("Shopping"), "-200.00"),

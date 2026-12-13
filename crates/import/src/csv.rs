@@ -105,6 +105,9 @@ pub fn parse(
             currency: account.currency.clone(),
             pending: false,
             category_id: None,
+            provider_category: None,
+            counterpart: None,
+            installment: None,
         });
     }
     if transactions.is_empty() {
