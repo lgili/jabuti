@@ -113,6 +113,12 @@ export interface ClassTotal {
   value: string;
 }
 
+export interface BackupInfo {
+  /** Date of the newest copy (YYYY-MM-DD). */
+  last: string | null;
+  kept: number;
+}
+
 export interface Dashboard {
   accounts: Account[];
   hidden_accounts: Account[];
@@ -177,6 +183,9 @@ export const api = {
     invoke<void>("set_category", { transactionId, categoryId }),
   addRule: (pattern: string, categoryId: string) => invoke<number>("add_rule", { pattern, categoryId }),
   deleteRule: (id: string) => invoke<void>("delete_rule", { id }),
+  backupInfo: () => invoke<BackupInfo>("backup_info"),
+  openBackups: () => invoke<void>("open_backups"),
+  exportData: (format: "csv" | "json") => invoke<string>("export_data", { format }),
   importFile: (fileName: string, bytes: number[], csv: CsvTarget | null) =>
     invoke<ImportOutcome>("import_file", { fileName, bytes, csv }),
   setBudget: (categoryId: string, currency: string, amount: string) =>

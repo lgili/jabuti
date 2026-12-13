@@ -2,10 +2,11 @@
 //! them, owns the database handle and keeps aggregator credentials in the OS keychain.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{Datelike, Local, Months};
+use chrono::{Datelike, Local, Months, NaiveDate};
 use jabuti_core::budgets::{budget_lines, parse_amount};
 use jabuti_core::categories::spending_by_category;
 use jabuti_core::history::{changes, net_worth_history};
@@ -21,6 +22,10 @@ use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
 struct Db(Mutex<Store>);
+/// Where the daily database copies go.
+struct BackupDir(PathBuf);
+
+const BACKUPS_KEPT: usize = 30;
 
 const KEYCHAIN_SERVICE: &str = "com.lgili.jabuti";
 
@@ -541,6 +546,161 @@ fn sync_one(db: &Db, c: &BankConnection) -> Result<(Option<String>, usize, usize
     Ok((updated.institution, accounts.len(), txs.len(), skipped))
 }
 
+/// One copy of the database per day in `dir`, keeping the newest 30. Returns the copies on disk,
+/// newest first. File names sort by date, so no clock is trusted besides `today`.
+fn daily_backup(store: &Store, dir: &Path, today: NaiveDate) -> Result<Vec<PathBuf>, String> {
+    std::fs::create_dir_all(dir).map_err(err)?;
+    let target = dir.join(format!("jabuti-{today}.db"));
+    if !target.exists() {
+        store.backup_to(&target).map_err(err)?;
+    }
+    let mut copies = list_backups(dir)?;
+    for old in copies.split_off(BACKUPS_KEPT.min(copies.len())) {
+        std::fs::remove_file(old).map_err(err)?;
+    }
+    Ok(copies)
+}
+
+fn list_backups(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut copies: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(err)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("jabuti-") && n.ends_with(".db"))
+        })
+        .collect();
+    copies.sort_by(|a, b| b.cmp(a));
+    Ok(copies)
+}
+
+#[derive(Serialize)]
+struct BackupInfo {
+    last: Option<String>,
+    kept: usize,
+}
+
+#[tauri::command]
+fn backup_info(dir: State<'_, BackupDir>) -> Result<BackupInfo, String> {
+    let copies = list_backups(&dir.0).unwrap_or_default();
+    let last = copies.first().and_then(|p| {
+        p.file_stem()?
+            .to_str()?
+            .strip_prefix("jabuti-")
+            .map(str::to_owned)
+    });
+    Ok(BackupInfo {
+        last,
+        kept: copies.len(),
+    })
+}
+
+#[tauri::command]
+fn open_backups(dir: State<'_, BackupDir>) -> Result<(), String> {
+    let newest = list_backups(&dir.0)?
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| dir.0.clone());
+    tauri_plugin_opener::reveal_item_in_dir(newest).map_err(err)
+}
+
+fn csv_field(s: &str) -> String {
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_owned()
+    }
+}
+
+/// Transactions as a plain CSV any spreadsheet opens (and Jabuti can import back).
+fn transactions_csv(store: &Store) -> Result<String, String> {
+    let accounts: HashMap<Uuid, Account> = store
+        .list_accounts()
+        .map_err(err)?
+        .into_iter()
+        .chain(store.list_hidden_accounts().map_err(err)?)
+        .map(|a| (a.id, a))
+        .collect();
+    let categories: HashMap<Uuid, String> = store
+        .list_categories()
+        .map_err(err)?
+        .into_iter()
+        .map(|c| (c.id, c.name))
+        .collect();
+    let mut out = String::from(
+        "date,account,institution,description,amount,currency,category,installment,pending\n",
+    );
+    for t in store.all_transactions().map_err(err)? {
+        let a = accounts.get(&t.account_id);
+        let row = [
+            t.date.to_string(),
+            a.map(|a| a.name.clone()).unwrap_or_default(),
+            a.map(|a| a.institution.clone()).unwrap_or_default(),
+            t.description.clone(),
+            t.amount.to_string(),
+            t.currency.clone(),
+            t.category_id
+                .and_then(|c| categories.get(&c).cloned())
+                .unwrap_or_default(),
+            t.installment.clone().unwrap_or_default(),
+            t.pending.to_string(),
+        ];
+        out.push_str(
+            &row.iter()
+                .map(|f| csv_field(f))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+#[derive(Serialize)]
+struct FullExport {
+    exported_at: String,
+    accounts: Vec<Account>,
+    hidden_accounts: Vec<Account>,
+    transactions: Vec<Transaction>,
+    categories: Vec<Category>,
+    rules: Vec<Rule>,
+    budgets: Vec<Budget>,
+    holdings: Vec<Holding>,
+    connections: Vec<BankConnection>,
+}
+
+/// Writes everything to Downloads as CSV (transactions) or JSON (all data) and shows the file.
+#[tauri::command]
+fn export_data(app: AppHandle, db: State<'_, Db>, format: String) -> Result<String, String> {
+    let store = db.0.lock().map_err(err)?;
+    let today = Local::now().date_naive();
+    let body = match format.as_str() {
+        "csv" => transactions_csv(&store)?,
+        "json" => serde_json::to_string_pretty(&FullExport {
+            exported_at: Local::now().to_rfc3339(),
+            accounts: store.list_accounts().map_err(err)?,
+            hidden_accounts: store.list_hidden_accounts().map_err(err)?,
+            transactions: store.all_transactions().map_err(err)?,
+            categories: store.list_categories().map_err(err)?,
+            rules: store.list_rules().map_err(err)?,
+            budgets: store.list_budgets().map_err(err)?,
+            holdings: store.list_holdings().map_err(err)?,
+            connections: store.list_connections().map_err(err)?,
+        })
+        .map_err(err)?,
+        _ => return Err("Unknown export format".into()),
+    };
+    let path = app
+        .path()
+        .download_dir()
+        .map_err(err)?
+        .join(format!("jabuti-{today}.{format}"));
+    std::fs::write(&path, body).map_err(err)?;
+    let _ = tauri_plugin_opener::reveal_item_in_dir(&path);
+    Ok(path.display().to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -549,7 +709,13 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let store = Store::open(dir.join("jabuti.db"))?;
+            let backups = dir.join("backups");
+            // A failed backup must not keep the app from opening; the next start tries again.
+            if let Err(e) = daily_backup(&store, &backups, Local::now().date_naive()) {
+                eprintln!("daily backup failed: {e}");
+            }
             app.manage(Db(Mutex::new(store)));
+            app.manage(BackupDir(backups));
             // Built here, not from config, to route window.open: bank/Google logins opened by the
             // Pluggy widget go to the real browser, where passkeys work and Google trusts the page.
             let config = app.config().app.windows[0].clone();
@@ -568,6 +734,9 @@ pub fn run() {
             load_demo_data,
             add_connection,
             set_account_prefs,
+            backup_info,
+            open_backups,
+            export_data,
             has_pluggy_credentials,
             save_pluggy_credentials,
             pluggy_connect_start,
@@ -586,6 +755,36 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn daily_backup_once_a_day_keeps_the_newest_30() {
+        let dir =
+            std::env::temp_dir().join(format!("jabuti-backup-test-{}", jabuti_core::new_id()));
+        let store = Store::open_in_memory().unwrap();
+        let day0 = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        for i in 0..35 {
+            daily_backup(&store, &dir, day0 + chrono::Days::new(i)).unwrap();
+        }
+        let copies = daily_backup(&store, &dir, day0 + chrono::Days::new(34)).unwrap(); // same day: no-op
+        assert_eq!(copies.len(), BACKUPS_KEPT);
+        assert!(copies[0].ends_with("jabuti-2026-02-04.db"));
+        assert!(
+            Store::open(&copies[0])
+                .unwrap()
+                .list_categories()
+                .unwrap()
+                .len()
+                > 5
+        ); // a real DB
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn csv_quotes_only_what_needs_it() {
+        assert_eq!(csv_field("Uber"), "Uber");
+        assert_eq!(csv_field("Pao, leite"), "\"Pao, leite\"");
+        assert_eq!(csv_field("o \"bom\""), "\"o \"\"bom\"\"\"");
+    }
 
     const OFX: &[u8] = b"OFXHEADER:100\r\nCHARSET:1252\r\n\r\n<OFX><SIGNONMSGSRSV1><SONRS><FI><ORG>Banco Teste</FI></SONRS></SIGNONMSGSRSV1>\
 <BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>BRL<BANKACCTFROM><BANKID>0341<ACCTID>98765-4<ACCTTYPE>CHECKING</BANKACCTFROM><BANKTRANLIST>\

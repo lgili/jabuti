@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { Accounts } from "@/components/accounts";
+import { YourData } from "@/components/your-data";
 import { Connections, needsAttention } from "@/components/connections";
 import { ImportStatement } from "@/components/import-statement";
 import { Investments } from "@/components/investments";
@@ -102,6 +103,8 @@ export default function App() {
       )}
 
       {data && <Rules rules={data.rules} categories={data.categories} onChanged={refresh} />}
+
+      {data && (data.accounts.length > 0 || data.hidden_accounts.length > 0) && <YourData />}
     </main>
   );
 }

@@ -178,6 +178,23 @@ impl Store {
         Self::init(conn)
     }
 
+    /// A consistent copy of the whole database at `path` (which must not exist yet).
+    pub fn backup_to(&self, path: &Path) -> Result<()> {
+        self.conn
+            .execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
+    }
+
+    /// Every live transaction, oldest first (for exports).
+    pub fn all_transactions(&self) -> Result<Vec<Transaction>> {
+        let mut out = self.transactions_between(
+            NaiveDate::from_ymd_opt(1, 1, 1).unwrap_or_default(),
+            NaiveDate::from_ymd_opt(9999, 12, 31).unwrap_or_default(),
+        )?;
+        out.sort_by_key(|t| t.date);
+        Ok(out)
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
