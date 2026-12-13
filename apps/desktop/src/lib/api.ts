@@ -146,7 +146,22 @@ export interface BackupInfo {
   kept: number;
 }
 
+export interface Recurring {
+  name: string;
+  account_id: string;
+  currency: string;
+  period: "monthly" | "yearly";
+  amount: string;
+  /** The charge before the latest, when the price went up. */
+  previous_amount: string | null;
+  last_date: string;
+  next_date: string;
+  monthly: string;
+}
+
 export interface Dashboard {
+  recurring: Recurring[];
+  recurring_total: Record<string, string>;
   accounts: Account[];
   hidden_accounts: Account[];
   holdings: Holding[];

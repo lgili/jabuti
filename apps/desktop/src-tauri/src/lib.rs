@@ -12,8 +12,8 @@ use jabuti_core::categories::spending_by_category;
 use jabuti_core::history::{changes, net_worth_history};
 use jabuti_core::investments::allocation;
 use jabuti_core::{
-    Account, BankConnection, Budget, BudgetLine, CardBill, Category, Change, ClassTotal, Holding,
-    NetWorthPoint, Rule, Transaction, demo, net_worth,
+    Account, BankConnection, Budget, BudgetLine, CardBill, Category, CategoryKind, Change,
+    ClassTotal, Holding, NetWorthPoint, Recurring, Rule, Transaction, demo, net_worth,
 };
 use jabuti_storage::{Store, TransactionRow};
 use rust_decimal::Decimal;
@@ -50,6 +50,10 @@ struct Dashboard {
     spending_total: BTreeMap<String, Decimal>,
     /// Currency -> sum of the monthly limits.
     budget_total: BTreeMap<String, Decimal>,
+    /// Subscriptions and bills still running, priciest first.
+    recurring: Vec<Recurring>,
+    /// Currency -> what they cost per month.
+    recurring_total: BTreeMap<String, Decimal>,
     /// Latest bill per credit card.
     bills: Vec<CardBill>,
     /// Current investment positions, largest first.
@@ -141,7 +145,27 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
             .or_insert(Decimal::ZERO) += b.amount;
     }
     let holdings = store.list_holdings().map_err(err)?;
+    let spending_only: Vec<Transaction> = store
+        .transaction_rows()
+        .map_err(err)?
+        .into_iter()
+        .map(|r| r.transaction)
+        .filter(|t| {
+            t.category_id.is_none_or(|c| {
+                categories
+                    .iter()
+                    .any(|k| k.id == c && k.kind == CategoryKind::Expense)
+            })
+        })
+        .collect();
+    let recurring = jabuti_core::recurring::detect(&spending_only, today);
+    let recurring_total = recurring.iter().fold(BTreeMap::new(), |mut m, r| {
+        *m.entry(r.currency.clone()).or_insert(Decimal::ZERO) += r.monthly;
+        m
+    });
     Ok(Dashboard {
+        recurring,
+        recurring_total,
         net_worth: net_worth(&accounts),
         changes: changes(&history, today),
         history,

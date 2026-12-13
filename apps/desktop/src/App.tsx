@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { Accounts } from "@/components/accounts";
+import { Subscriptions } from "@/components/subscriptions";
 import { YourData } from "@/components/your-data";
 import { Connections, needsAttention } from "@/components/connections";
 import { ImportStatement } from "@/components/import-statement";
@@ -60,6 +61,10 @@ export default function App() {
           categories={data.categories}
           onChanged={refresh}
         />
+      )}
+
+      {data && data.recurring.length > 0 && (
+        <Subscriptions recurring={data.recurring} totals={data.recurring_total} accounts={data.accounts} />
       )}
 
       {data && <Connections connections={data.connections} onChanged={refresh} />}
