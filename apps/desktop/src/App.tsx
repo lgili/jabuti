@@ -1,3 +1,4 @@
+import { Eye, EyeOff } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { Accounts } from "@/components/accounts";
@@ -14,11 +15,14 @@ import { Transactions } from "@/components/transactions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, type Dashboard } from "@/lib/api";
+import { privacy } from "@/lib/format";
 
 export default function App() {
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [owner, setOwner] = useState<string | null>(null);
+  // Re-renders everything when toggled; formatMoney reads the flag.
+  const [hidden, setHidden] = useState(privacy.get());
 
   const refresh = useCallback(() => {
     api.dashboard(owner).then(setData).catch((e) => setError(String(e)));
@@ -33,7 +37,24 @@ export default function App() {
       <header className="flex items-baseline gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">🐢 Jabuti</h1>
         <p className="text-muted-foreground text-sm">Your money, on your device.</p>
-        {data && data.people.length >= 2 && <HouseholdSwitch people={data.people} value={owner} onChange={setOwner} />}
+        <div className="ml-auto flex items-center gap-2">
+          {data && data.people.length >= 2 && (
+            <HouseholdSwitch people={data.people} value={owner} onChange={setOwner} />
+          )}
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-pressed={hidden}
+            aria-label={hidden ? "Show amounts" : "Hide amounts"}
+            title={hidden ? "Show amounts" : "Hide amounts (privacy mode)"}
+            onClick={() => {
+              privacy.set(!hidden);
+              setHidden(!hidden);
+            }}
+          >
+            {hidden ? <EyeOff /> : <Eye />}
+          </Button>
+        </div>
       </header>
 
       {error && (

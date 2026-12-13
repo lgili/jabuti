@@ -12,7 +12,7 @@ export function HouseholdSwitch({
 }) {
   const options: [string | null, string][] = [[null, "Everyone"], ...people.map((p): [string, string] => [p, p]), ["shared", "Shared"]];
   return (
-    <div className="ml-auto flex gap-1" role="group" aria-label="Whose money">
+    <div className="flex gap-1" role="group" aria-label="Whose money">
       {options.map(([v, label]) => (
         <Button
           key={label}

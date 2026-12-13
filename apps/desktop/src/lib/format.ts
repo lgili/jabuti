@@ -1,8 +1,34 @@
+const PRIVACY_KEY = "jabuti.privacy";
+let hideAmounts = localStorage.getItem(PRIVACY_KEY) === "1";
+
+/** Privacy mode: every amount shows as "R$ •••••" (safe for screenshots and screen sharing). */
+export const privacy = {
+  get: () => hideAmounts,
+  set(on: boolean) {
+    hideAmounts = on;
+    localStorage.setItem(PRIVACY_KEY, on ? "1" : "0");
+  },
+};
+
+function masked(currency: string): string {
+  const symbol = new Intl.NumberFormat(undefined, { style: "currency", currency })
+    .formatToParts(0)
+    .find((p) => p.type === "currency")?.value;
+  return `${symbol ?? currency} •••••`;
+}
+
 // Intl formats a numeric string exactly, so a balance never round-trips through a float.
 export function formatMoney(amount: string, currency: string): string {
+  if (hideAmounts) return masked(currency);
   return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(
     amount as `${number}`,
   );
+}
+
+/** Short axis labels ("R$ 90 mil"); masked in privacy mode. */
+export function formatCompactMoney(value: number, currency: string): string {
+  if (hideAmounts) return "•••";
+  return new Intl.NumberFormat(undefined, { style: "currency", currency, notation: "compact" }).format(value);
 }
 
 export const isNegative = (amount: string) => amount.trimStart().startsWith("-");

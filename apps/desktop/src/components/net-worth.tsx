@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import type { Change, NetWorthPoint } from "@/lib/api";
-import { formatMoney, isNegative } from "@/lib/format";
+import { formatCompactMoney, formatMoney, isNegative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const RANGES: [number, string, string][] = [
@@ -74,7 +74,6 @@ export function NetWorth({
   const down = change ? isNegative(change.delta) : false;
   // Percent is display-only; the amounts themselves come exact from Rust.
   const pct = change && Number(change.start) !== 0 ? (Number(change.delta) / Math.abs(Number(change.start))) * 100 : null;
-  const compact = new Intl.NumberFormat(undefined, { style: "currency", currency, notation: "compact" });
   const rangeLabel = RANGES.find(([d]) => d === range)?.[2];
 
   return (
@@ -156,7 +155,7 @@ export function NetWorth({
                 tickLine={false}
                 axisLine={false}
                 width={64}
-                tickFormatter={(v: number) => compact.format(v)}
+                tickFormatter={(v: number) => formatCompactMoney(v, currency)}
               />
               <ChartTooltip cursor={{ strokeWidth: 1 }} content={<PointTooltip currency={currency} />} />
               <Line
