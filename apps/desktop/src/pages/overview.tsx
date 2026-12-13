@@ -90,10 +90,10 @@ function Welcome({ data, onNavigate, onDemo, onImported }: { data: Dashboard; on
   const phone: [typeof Landmark, string, string, ReactNode][] = [
     [
       Laptop,
-      t("Pair with your Mac"),
-      t("Everything Jabuti on your Mac knows, on this iPhone, synced over your Wi-Fi."),
+      t("Pair with your computer"),
+      t("Everything Jabuti on your computer knows, on this iPhone, synced over your Wi-Fi."),
       <Button size="sm" onClick={() => onNavigate("settings")}>
-        {t("Pair with Mac")}
+        {t("Pair with the computer")}
       </Button>,
     ],
     demo,

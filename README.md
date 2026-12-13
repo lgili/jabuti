@@ -169,6 +169,11 @@ Releases: bump the version in `apps/desktop/src-tauri/tauri.conf.json`, push a t
 installers, installs and starts each one, and attaches them to a draft release. Run it by
 hand from the Actions tab to get the installers without a release.
 
+The app updates itself: at launch it reads `latest.json` from the latest release and offers
+the new version, which it installs only if it is signed with the project's updater key
+(public half in `tauri.conf.json`; private half in the `TAURI_SIGNING_PRIVATE_KEY` secret).
+Lose that key and installed apps can no longer update, so keep a backup of it.
+
 ## License
 
 [MIT](LICENSE)

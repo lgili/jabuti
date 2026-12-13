@@ -5,6 +5,7 @@ import { type Page, Sidebar, TabBar } from "@/components/shell";
 import { Card, CardContent } from "@/components/ui/card";
 import { api, type Dashboard } from "@/lib/api";
 import { privacy } from "@/lib/format";
+import { UpdateBanner } from "@/components/update";
 import { isPhone } from "@/lib/platform";
 import { Overview } from "@/pages/overview";
 import {
@@ -132,6 +133,7 @@ export default function App() {
               <CardContent className="text-sm text-red-600 dark:text-red-400">{error}</CardContent>
             </Card>
           )}
+          <UpdateBanner />
           {props && page === "overview" && <Overview {...props} onDemo={loadDemo} />}
           {props && page === "transactions" && <TransactionsPage {...props} />}
           {props && page === "budget" && <BudgetPage {...props} />}

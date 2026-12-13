@@ -29,7 +29,7 @@ function DeviceRow({ peer, onRemoved }: { peer: SyncPeer; onRemoved: () => void 
         onClick={() => (confirm ? api.unpairDevice(peer.device_id).then(onRemoved) : setConfirm(true))}
         onBlur={() => setConfirm(false)}
       >
-        {confirm ? t("Confirm: stop syncing") : isPhone ? t("Forget this Mac") : t("Unpair")}
+        {confirm ? t("Confirm: stop syncing") : isPhone ? t("Forget this computer") : t("Unpair")}
       </Button>
     </li>
   );
@@ -64,7 +64,7 @@ function MacDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => vo
           {/* Our own SVG, made by the Rust side from the code. */}
           <div className="rounded-lg bg-white p-2" dangerouslySetInnerHTML={{ __html: invite.svg }} />
           <div className="max-w-sm space-y-3 text-sm">
-            <p className="font-medium">{t("On the iPhone, open Jabuti → Settings → Your Mac, then scan this code or paste it.")}</p>
+            <p className="font-medium">{t("On the iPhone, open Jabuti → Settings → Your computer, then scan this code or paste it.")}</p>
             <p className="text-muted-foreground">
               {t("Both need the same Wi-Fi. The code is a key: show it only to your own phone.")}
             </p>
@@ -85,7 +85,7 @@ function MacDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => vo
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-4">
           <p className="text-muted-foreground max-w-md text-sm">
-            {t("Jabuti on your iPhone syncs straight with this Mac over your Wi-Fi: no account, no server in between.")}
+            {t("Jabuti on your iPhone syncs straight with this computer over your Wi-Fi: no account, no server in between.")}
           </p>
           <Button
             size="sm"
@@ -132,7 +132,7 @@ function Scanner({ onCode, onClose }: { onCode: (code: string) => void; onClose:
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-8 bg-black/40 p-8 text-white">
-      <p className="text-center text-sm font-medium">{t("Point at the code on the Mac's screen")}</p>
+      <p className="text-center text-sm font-medium">{t("Point at the code on the computer's screen")}</p>
       <div className="aspect-square w-64 rounded-3xl border-4 border-white/90" aria-hidden />
       <Button variant="secondary" onClick={() => onClose()}>
         {t("Cancel")}
@@ -172,13 +172,13 @@ function PhoneDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => 
           />
         )}
         <p className="text-muted-foreground text-sm">
-          {t("On the Mac, open Jabuti → Settings → Pair iPhone, then scan the code it shows.")}
+          {t("On the computer, open Jabuti → Settings → Pair iPhone, then scan the code it shows.")}
         </p>
         <Button size="sm" disabled={busy} onClick={() => setScanning(true)}>
-          <QrCode /> {busy ? t("Pairing…") : t("Scan the Mac's code")}
+          <QrCode /> {busy ? t("Pairing…") : t("Scan the computer's code")}
         </Button>
         <p className="text-muted-foreground pt-2 text-xs">
-          {t("Or paste it: copied on the Mac, it reaches this iPhone's clipboard when both use the same Apple ID.")}
+          {t("Or paste it: copied on a Mac, it reaches this iPhone's clipboard when both use the same Apple ID.")}
         </p>
         <textarea
           value={code}
@@ -189,7 +189,7 @@ function PhoneDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => 
           className="border-input bg-background w-full rounded-md border p-2 font-mono text-xs"
         />
         <Button size="sm" disabled={busy || !code.trim()} onClick={() => run(api.pairWithMac(code))}>
-          {busy ? t("Pairing…") : t("Pair with Mac")}
+          {busy ? t("Pairing…") : t("Pair with the computer")}
         </Button>
         {message && <p className="text-sm text-red-600 dark:text-red-400">{message}</p>}
       </CardContent>
@@ -224,7 +224,7 @@ export function Devices() {
 
   return (
     <section className="space-y-3">
-      <h2 className="text-muted-foreground text-sm font-medium">{isPhone ? t("Your Mac") : t("iPhone")}</h2>
+      <h2 className="text-muted-foreground text-sm font-medium">{isPhone ? t("Your computer") : t("iPhone")}</h2>
       <Card>{isPhone ? <PhoneDevices devices={devices} reload={reload} /> : <MacDevices devices={devices} reload={reload} />}</Card>
     </section>
   );

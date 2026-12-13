@@ -1147,6 +1147,10 @@ pub fn run() {
     // The phone scans the Mac's pairing code.
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
     builder
         .setup(|app| {
             let dir = app.path().app_data_dir()?;

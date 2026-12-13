@@ -2,7 +2,8 @@ name: Release
 
 # Push a tag like v0.1.0 (matching apps/desktop/src-tauri/tauri.conf.json) to test on every
 # OS, build the macOS, Windows and Linux installers, smoke-test each one, and attach them to
-# a draft GitHub release you review before publishing.
+# a draft GitHub release you review before publishing. The release also carries the signed
+# update files and latest.json, which installed apps check at launch.
 # Run it by hand (Actions → Release → Run workflow) to get the same installers as build
 # artifacts, with no release.
 on:
@@ -127,13 +128,32 @@ jobs:
             echo "No signing secrets: building an unsigned app."
           fi
 
+      # Installed apps only accept updates signed with this key (its public half is in
+      # tauri.conf.json). A release needs it; a manual run without it skips the update files.
+      - name: Updater signing
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "Signing the update files."
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error::Set the TAURI_SIGNING_PRIVATE_KEY secret: without it installed apps can't update."
+            exit 1
+          else
+            echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/no-updater.json"
+            echo "UPDATER_ARGS=--config $RUNNER_TEMP/no-updater.json" >> "$GITHUB_ENV"
+          fi
+
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           projectPath: apps/desktop
           tauriScript: pnpm tauri
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ env.UPDATER_ARGS }}
           # Empty on manual runs: build only, upload nothing to a release.
           releaseId: ${{ needs.release.outputs.id }}
 
