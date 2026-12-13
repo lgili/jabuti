@@ -1,0 +1,257 @@
+/** Português (Brasil). Keys are the English text; keep `{placeholders}` as they are. */
+export const PT: Record<string, string> = {
+  // Header and empty state
+  "Your money, on your device.": "Seu dinheiro, no seu computador.",
+  "Show amounts": "Mostrar valores",
+  "Hide amounts": "Esconder valores",
+  "Hide amounts (privacy mode)": "Esconder valores (modo privacidade)",
+  Everyone: "Todos",
+  Shared: "Compartilhado",
+  "Whose money": "De quem é o dinheiro",
+  "a bank": "um banco",
+  "No accounts yet": "Nenhuma conta ainda",
+  "Connect a bank above, import a statement exported from your bank (OFX or CSV), or explore Jabuti with fake demo data.":
+    "Conecte um banco acima, importe um extrato exportado do seu banco (OFX ou CSV) ou explore o Jabuti com dados fictícios.",
+  "Load demo data": "Carregar dados de demonstração",
+  Accounts: "Contas",
+
+  // Fact
+  "{name} got more expensive: {from} → {to} (+{pct}%).": "{name} ficou mais caro: {from} → {to} (+{pct}%).",
+  "You've spent {spent} so far this month, about the same as by this day last month.":
+    "Você gastou {spent} até agora neste mês, quase o mesmo que até este dia no mês passado.",
+  "You've spent {spent} so far this month, {pct}% more than by this day last month.":
+    "Você gastou {spent} até agora neste mês, {pct}% a mais que até este dia no mês passado.",
+  "You've spent {spent} so far this month, {pct}% less than by this day last month.":
+    "Você gastou {spent} até agora neste mês, {pct}% a menos que até este dia no mês passado.",
+
+  // Net worth
+  "Net worth": "Patrimônio",
+  "1M": "1M",
+  "3M": "3M",
+  "1Y": "1A",
+  All: "Tudo",
+  "past month": "último mês",
+  "past 3 months": "últimos 3 meses",
+  "past year": "último ano",
+  "all time": "desde o início",
+  "May be out of date: {banks} stopped updating.": "Pode estar desatualizado: {banks} parou de atualizar.",
+  Currency: "Moeda",
+  "Time range": "Período",
+  "History builds up from today: Jabuti saves a snapshot of your balances every day it runs.":
+    "O histórico começa hoje: o Jabuti guarda uma foto dos seus saldos a cada dia em que é aberto.",
+
+  // Investments
+  Investments: "Investimentos",
+  Stocks: "Ações",
+  "Real estate funds (FII)": "Fundos imobiliários (FII)",
+  ETFs: "ETFs",
+  "Fixed income": "Renda fixa",
+  Funds: "Fundos",
+  "Pension (PGBL/VGBL)": "Previdência (PGBL/VGBL)",
+  Crypto: "Cripto",
+  Other: "Outros",
+  "{n} positions · values net of withholding tax, as your institutions report them":
+    "{n} posições · valores líquidos de IR, como suas instituições informam",
+  "{n} units": "{n} cotas",
+  "matures {date}": "vence {date}",
+  "Show fewer": "Mostrar menos",
+  "Show all {n} positions": "Mostrar as {n} posições",
+
+  // Spending and budgets
+  "Spending · {month} · day {day} of {days}": "Gastos · {month} · dia {day} de {days}",
+  "of {amount}": "de {amount}",
+  "of {amount} budgeted": "de {amount} orçados",
+  "{amount} over": "{amount} acima",
+  "{amount} left": "faltam {amount}",
+  "Edit budget for {name}": "Editar orçamento de {name}",
+  "Set budget for {name}": "Definir orçamento de {name}",
+  "How much of the month has passed": "Quanto do mês já passou",
+  "Monthly limit": "Limite mensal",
+  Save: "Salvar",
+  Remove: "Remover",
+  "No spending yet this month.": "Nenhum gasto neste mês ainda.",
+  Uncategorized: "Sem categoria",
+  "Pick a category to set a monthly budget": "Escolha uma categoria para definir um orçamento mensal",
+
+  // Money flow
+  "Where the money went": "Para onde foi o dinheiro",
+  "Money in on the left, where it went on the right. Transfers between your accounts and card bill payments are left out, so nothing counts twice.":
+    "O que entrou à esquerda, para onde foi à direita. Transferências entre suas contas e pagamentos de fatura ficam de fora, para nada contar duas vezes.",
+  "From savings or credit": "Da reserva ou do crédito",
+  "{n} more categories": "mais {n} categorias",
+  Saved: "Sobrou",
+  "Money in {amount} split by category": "Entradas de {amount} divididas por categoria",
+
+  // Subscriptions
+  "Subscriptions & bills": "Assinaturas e contas",
+  "{amount}/month": "{amount}/mês",
+  "in {n} charges that repeat": "em {n} cobranças que se repetem",
+  "{n} got more expensive": "{n} ficaram mais caras",
+  "next around {date}": "próxima por volta de {date}",
+  "was {amount}": "era {amount}",
+  Monthly: "Mensal",
+  Yearly: "Anual",
+  "Show all {n}": "Mostrar todas ({n})",
+
+  // Connections
+  "Bank connections": "Conexões bancárias",
+  "Open Finance via Pluggy. Banks refresh about once a day.":
+    "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
+  "Connect bank": "Conectar banco",
+  Close: "Fechar",
+  "Sync now": "Sincronizar agora",
+  "Syncing…": "Sincronizando…",
+  "Not synced yet": "Ainda não sincronizado",
+  "Synced {when}": "Sincronizado {when}",
+  "Never synced": "Nunca sincronizado",
+  "The bank stopped sending data. Totals use what it sent last; re-authorize to resume.":
+    "O banco parou de enviar dados. Os totais usam o último envio; reautorize para retomar.",
+  "Consent expired": "Consentimento expirado",
+  "Consent ends in {days}d": "Consentimento acaba em {days}d",
+  "Re-authorize": "Reautorizar",
+  "{accounts} accounts, {transactions} transactions": "{accounts} contas, {transactions} transações",
+  "Accounts of {owner}": "Contas de {owner}",
+  "Whose accounts are these?": "De quem são estas contas?",
+  "e.g. Ana": "ex.: Ana",
+  Continue: "Continuar",
+  "Pluggy access saved": "Acesso à Pluggy salvo",
+  "Set up free Pluggy access (once)": "Configure o acesso gratuito à Pluggy (uma vez)",
+  "Create a free account at": "Crie uma conta gratuita em",
+  "and connect your banks there.": "e conecte seus bancos lá.",
+  "With the same login, open": "Com o mesmo login, abra",
+  "create an application and copy its Client ID and Client Secret (the secret is shown only once).":
+    "crie uma aplicação e copie o Client ID e o Client Secret (o secret aparece uma vez só).",
+  "Checking…": "Verificando…",
+  "Check and save": "Verificar e salvar",
+  "Stored in the macOS Keychain, never in Jabuti's database.":
+    "Guardado no Keychain do macOS, nunca no banco de dados do Jabuti.",
+  "I already have an item ID": "Já tenho um item ID",
+  Add: "Adicionar",
+  "Connect your banks": "Conecte seus bancos",
+  "Pluggy's login opens here. Sign in with your Meu Pluggy account and Jabuti imports everything you connected there.":
+    "O login da Pluggy abre aqui. Entre com sua conta Meu Pluggy e o Jabuti importa tudo o que você conectou lá.",
+  "Connecting…": "Conectando…",
+
+  // Accounts
+  Checking: "Conta corrente",
+  Savings: "Poupança",
+  "Credit card": "Cartão de crédito",
+  Cash: "Dinheiro",
+  Bill: "Fatura",
+  "due {date}": "vence {date}",
+  "{amount} limit used, incl. open cycle and future installments":
+    "{amount} do limite usado, incluindo a fatura aberta e parcelas futuras",
+  Cancel: "Cancelar",
+  "Rename {name}": "Renomear {name}",
+  "Hide {name}": "Esconder {name}",
+  "Whose is {name}": "De quem é {name}",
+  "Show {n} hidden (not counted in totals)": "Mostrar {n} ocultas (fora dos totais)",
+  "Hide {n} hidden (not counted in totals)": "Esconder {n} ocultas (fora dos totais)",
+  "Show again": "Mostrar de novo",
+  "Prepaid account": "Conta pré-paga",
+  "Checking account": "Conta corrente",
+  "Savings account": "Poupança",
+  "Last {n} bills": "Últimas {n} faturas",
+  "Bills by due date": "Faturas por vencimento",
+  "Installments already booked": "Parcelas já lançadas",
+  "and {n} more months": "e mais {n} meses",
+
+  // Import
+  "Import statement": "Importar extrato",
+  "which account is this statement from?": "de qual conta é este extrato?",
+  "New account “{name}”": "Nova conta “{name}”",
+  "Purchases are positive numbers (credit card export)": "Compras vêm como números positivos (extrato de cartão)",
+  Import: "Importar",
+  "Imported {n} transactions into {accounts}": "{n} transações importadas em {accounts}",
+  "{n} categorized": "{n} categorizadas",
+  "{n} unreadable rows skipped": "{n} linhas ilegíveis ignoradas",
+
+  // Transactions
+  Transactions: "Transações",
+  "Search description or note": "Buscar na descrição ou nota",
+  "Search transactions": "Buscar transações",
+  Account: "Conta",
+  "All accounts": "Todas as contas",
+  Category: "Categoria",
+  "All categories": "Todas as categorias",
+  "To review": "Para revisar",
+  "Spending with no category, or filed only by the bank's guess. Fix the category, or press ✓ if it is right.":
+    "Gastos sem categoria ou categorizados só pelo palpite do banco. Corrija a categoria ou aperte ✓ se estiver certa.",
+  "Nothing to review. All caught up.": "Nada para revisar. Tudo em dia.",
+  "No transactions match.": "Nenhuma transação encontrada.",
+  Pending: "Pendente",
+  "Edit note": "Editar nota",
+  "Add note": "Adicionar nota",
+  "This category is right": "Esta categoria está certa",
+  "A note, e.g. gift for Ana #family": "Uma nota, ex.: presente da Ana #familia",
+  "Showing the newest {shown} of {total}": "Mostrando as {shown} mais recentes de {total}",
+  "search or filter to find older ones": "busque ou filtre para achar as mais antigas",
+  "Always file transactions with": "Sempre colocar transações com",
+  "Words to match": "Palavras para encontrar",
+  as: "em",
+  "Also fixes {n} past transaction.": "Também corrige {n} transação passada.",
+  "Also fixes {n} past transactions.": "Também corrige {n} transações passadas.",
+  "Create rule": "Criar regra",
+  "Not now": "Agora não",
+  "Rule added · {n} transaction filed as {category}": "Regra criada · {n} transação colocada em {category}",
+  "Rule added · {n} transactions filed as {category}": "Regra criada · {n} transações colocadas em {category}",
+
+  // Rules
+  "Categorization rules": "Regras de categorização",
+  "New transactions whose description contains these words get the category automatically.":
+    "Transações novas cuja descrição contém estas palavras recebem a categoria automaticamente.",
+  "Show {n}": "Mostrar {n}",
+  'Description contains… e.g. "padaria"': 'A descrição contém… ex.: "padaria"',
+  "Add rule": "Adicionar regra",
+  "Pick a category": "Escolha uma categoria",
+  "Rule added · {n} transaction categorized": "Regra criada · {n} transação categorizada",
+  "Rule added · {n} transactions categorized": "Regra criada · {n} transações categorizadas",
+  "Delete rule {pattern}": "Apagar regra {pattern}",
+  Expenses: "Despesas",
+  Income: "Receitas",
+  Transfers: "Transferências",
+
+  // Default categories (renamed ones show as typed)
+  Groceries: "Mercado",
+  "Restaurants & delivery": "Restaurantes e delivery",
+  Transport: "Transporte",
+  Housing: "Moradia",
+  "Bills & utilities": "Contas da casa",
+  Health: "Saúde",
+  Education: "Educação",
+  Shopping: "Compras",
+  Leisure: "Lazer",
+  Subscriptions: "Assinaturas",
+  Travel: "Viagens",
+  "Taxes & fees": "Impostos e tarifas",
+  Salary: "Salário",
+  "Investment income": "Rendimentos",
+  "Other income": "Outras receitas",
+  "Card payment": "Pagamento de fatura",
+
+  // Your data and AI access
+  "Your data": "Seus dados",
+  "Backed up automatically · last copy {date}": "Cópia automática · última em {date}",
+  "No backup yet": "Nenhuma cópia ainda",
+  "One copy of everything per day, the last {n} kept on this computer. Nothing leaves it.":
+    "Uma cópia de tudo por dia; as últimas {n} ficam neste computador. Nada sai dele.",
+  "Saved to {path}": "Salvo em {path}",
+  "Show backups": "Ver cópias",
+  "Export CSV": "Exportar CSV",
+  "Export JSON": "Exportar JSON",
+  "AI assistants (MCP)": "Assistentes de IA (MCP)",
+  "Let an assistant on this computer answer questions about your money. Read-only: it can never change anything.":
+    "Deixe um assistente neste computador responder perguntas sobre seu dinheiro. Só leitura: ele nunca muda nada.",
+  "What assistants may read": "O que os assistentes podem ler",
+  Off: "Desligado",
+  Summaries: "Resumos",
+  Everything: "Tudo",
+  "Assistants can't read anything.": "Os assistentes não leem nada.",
+  "Balances, totals per category and money flow. No transaction text.":
+    "Saldos, totais por categoria e fluxo do dinheiro. Sem o texto das transações.",
+  "Also transactions and subscriptions. CPF/CNPJ numbers are always hidden.":
+    "Também transações e assinaturas. CPF/CNPJ ficam sempre escondidos.",
+  "Add this to your assistant's MCP settings (in Claude Desktop: Settings → Developer → Edit config):":
+    "Adicione isto às configurações MCP do seu assistente (no Claude Desktop: Settings → Developer → Edit config):",
+  "Copy configuration": "Copiar configuração",
+};

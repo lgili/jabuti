@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Account, Recurring } from "@/lib/api";
 import { formatDate, formatMoney } from "@/lib/format";
+import { t, tName } from "@/lib/i18n";
 
 const SHOWN = 8;
 
@@ -19,20 +20,20 @@ export function Subscriptions({
   accounts: Account[];
 }) {
   const [all, setAll] = useState(false);
-  const account = new Map(accounts.map((a) => [a.id, a.name]));
+  const account = new Map(accounts.map((a) => [a.id, tName(a.name)]));
   const rises = recurring.filter((r) => r.previous_amount);
   const shown = all ? recurring : recurring.slice(0, SHOWN);
 
   return (
     <Card className="gap-0 py-0">
       <CardHeader className="py-5">
-        <CardTitle>Subscriptions & bills</CardTitle>
+        <CardTitle>{t("Subscriptions & bills")}</CardTitle>
         <CardDescription>
           {Object.entries(totals)
-            .map(([currency, total]) => `${formatMoney(total, currency)}/month`)
+            .map(([currency, total]) => t("{amount}/month", { amount: formatMoney(total, currency) }))
             .join(" + ")}{" "}
-          in {recurring.length} charges that repeat
-          {rises.length > 0 && ` · ${rises.length} got more expensive`}
+          {t("in {n} charges that repeat", { n: recurring.length })}
+          {rises.length > 0 && ` · ${t("{n} got more expensive", { n: rises.length })}`}
         </CardDescription>
       </CardHeader>
       <CardContent className="divide-y border-t px-0">
@@ -44,15 +45,15 @@ export function Subscriptions({
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{r.name}</p>
                 <p className="text-muted-foreground truncate text-xs">
-                  {account.get(r.account_id)} · next around {formatDate(r.next_date)}
+                  {account.get(r.account_id)} · {t("next around {date}", { date: formatDate(r.next_date) })}
                 </p>
               </div>
               {r.previous_amount && (
                 <Badge variant="outline" className="text-amber-700 dark:text-amber-400">
-                  <TrendingUp /> +{rise}% (was {formatMoney(r.previous_amount, r.currency)})
+                  <TrendingUp /> +{rise}% ({t("was {amount}", { amount: formatMoney(r.previous_amount, r.currency) })})
                 </Badge>
               )}
-              <Badge variant="secondary">{r.period === "monthly" ? "Monthly" : "Yearly"}</Badge>
+              <Badge variant="secondary">{r.period === "monthly" ? t("Monthly") : t("Yearly")}</Badge>
               <span className="w-28 text-right text-sm font-medium tabular-nums">
                 {formatMoney(r.amount, r.currency)}
               </span>
@@ -65,7 +66,7 @@ export function Subscriptions({
             className="text-muted-foreground w-full px-6 py-3 text-left text-sm hover:underline"
             onClick={() => setAll((v) => !v)}
           >
-            {all ? "Show fewer" : `Show all ${recurring.length}`}
+            {all ? t("Show fewer") : t("Show all {n}", { n: recurring.length })}
           </button>
         )}
       </CardContent>

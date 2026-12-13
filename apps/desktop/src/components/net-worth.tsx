@@ -7,19 +7,20 @@ import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/
 import { type ChartConfig, ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import type { Change, NetWorthPoint } from "@/lib/api";
 import { formatCompactMoney, formatMoney, isNegative } from "@/lib/format";
+import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 const RANGES: [number, string, string][] = [
-  [30, "1M", "past month"],
-  [90, "3M", "past 3 months"],
-  [365, "1Y", "past year"],
-  [0, "All", "all time"],
+  [30, t("1M"), t("past month")],
+  [90, t("3M"), t("past 3 months")],
+  [365, t("1Y"), t("past year")],
+  [0, t("All"), t("all time")],
 ];
 
-const config = { value: { label: "Net worth", color: "var(--chart-1)" } } satisfies ChartConfig;
+const config = { value: { label: t("Net worth"), color: "var(--chart-1)" } } satisfies ChartConfig;
 
 const fullDate = (iso: string) =>
-  new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(
+  new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(
     new Date(iso),
   );
 
@@ -80,11 +81,11 @@ export function NetWorth({
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <CardDescription>Net worth</CardDescription>
+          <CardDescription>{t("Net worth")}</CardDescription>
           <p className="text-5xl font-semibold tracking-tight tabular-nums">{formatMoney(netWorth[currency], currency)}</p>
           {stale.length > 0 && (
             <p className="text-sm text-amber-700 dark:text-amber-400">
-              May be out of date: {stale.join(", ")} stopped updating.
+              {t("May be out of date: {banks} stopped updating.", { banks: stale.join(", ") })}
             </p>
           )}
           {change && (
@@ -104,7 +105,7 @@ export function NetWorth({
         </div>
         <div className="flex flex-col items-end gap-2">
           {currencies.length > 1 && (
-            <div className="flex gap-1" role="group" aria-label="Currency">
+            <div className="flex gap-1" role="group" aria-label={t("Currency")}>
               {currencies.map((c) => (
                 <Button key={c} size="sm" variant={c === currency ? "secondary" : "ghost"} onClick={() => setCurrency(c)}>
                   {c}
@@ -112,7 +113,7 @@ export function NetWorth({
               ))}
             </div>
           )}
-          <div className="flex gap-1" role="group" aria-label="Time range">
+          <div className="flex gap-1" role="group" aria-label={t("Time range")}>
             {RANGES.map(([days, label]) => (
               <Button
                 key={label}
@@ -130,7 +131,7 @@ export function NetWorth({
       <CardContent>
         {data.length < 2 ? (
           <p className="text-muted-foreground py-8 text-center text-sm">
-            History builds up from today: Jabuti saves a snapshot of your balances every day it runs.
+            {t("History builds up from today: Jabuti saves a snapshot of your balances every day it runs.")}
           </p>
         ) : (
           <ChartContainer config={config} className="aspect-auto h-56 w-full">
@@ -143,7 +144,7 @@ export function NetWorth({
                 minTickGap={48}
                 tickMargin={8}
                 tickFormatter={(d: string) =>
-                  new Intl.DateTimeFormat(undefined, {
+                  new Intl.DateTimeFormat(locale, {
                     day: range && range <= 90 ? "numeric" : undefined,
                     month: "short",
                     timeZone: "UTC",

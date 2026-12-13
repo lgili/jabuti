@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, type Dashboard } from "@/lib/api";
 import { privacy } from "@/lib/format";
+import { lang, setLang, t } from "@/lib/i18n";
 
 export default function App() {
   const [data, setData] = useState<Dashboard | null>(null);
@@ -44,7 +45,7 @@ export default function App() {
     <main className="mx-auto max-w-5xl space-y-8 p-8">
       <header className="flex items-baseline gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">🐢 Jabuti</h1>
-        <p className="text-muted-foreground text-sm">Your money, on your device.</p>
+        <p className="text-muted-foreground text-sm">{t("Your money, on your device.")}</p>
         <div className="ml-auto flex items-center gap-2">
           {data && data.people.length >= 2 && (
             <HouseholdSwitch people={data.people} value={owner} onChange={setOwner} />
@@ -53,14 +54,23 @@ export default function App() {
             size="icon"
             variant="ghost"
             aria-pressed={hidden}
-            aria-label={hidden ? "Show amounts" : "Hide amounts"}
-            title={hidden ? "Show amounts" : "Hide amounts (privacy mode)"}
+            aria-label={hidden ? t("Show amounts") : t("Hide amounts")}
+            title={hidden ? t("Show amounts") : t("Hide amounts (privacy mode)")}
             onClick={() => {
               privacy.set(!hidden);
               setHidden(!hidden);
             }}
           >
             {hidden ? <EyeOff /> : <Eye />}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-10"
+            title={lang === "pt" ? "Switch to English" : "Mudar para português"}
+            onClick={() => setLang(lang === "pt" ? "en" : "pt")}
+          >
+            {lang === "pt" ? "EN" : "PT"}
           </Button>
         </div>
       </header>
@@ -78,7 +88,7 @@ export default function App() {
           netWorth={data.net_worth}
           history={data.history}
           changes={data.changes}
-          stale={data.connections.filter(needsAttention).map((c) => `${c.institution ?? "a bank"} (${c.owner})`)}
+          stale={data.connections.filter(needsAttention).map((c) => `${c.institution ?? t("a bank")} (${c.owner})`)}
         />
       )}
 
@@ -108,16 +118,17 @@ export default function App() {
       {data && owner === null && data.accounts.length === 0 && data.hidden_accounts.length === 0 && (
         <Card>
           <CardHeader>
-            <CardTitle>No accounts yet</CardTitle>
+            <CardTitle>{t("No accounts yet")}</CardTitle>
             <CardDescription>
-              Connect a bank above, import a statement exported from your bank (OFX or CSV), or explore Jabuti
-              with fake demo data.
+              {t(
+                "Connect a bank above, import a statement exported from your bank (OFX or CSV), or explore Jabuti with fake demo data.",
+              )}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap items-start gap-3">
             <ImportStatement accounts={data.accounts} onImported={refresh} />
             <Button variant="outline" size="sm" onClick={loadDemo}>
-              Load demo data
+              {t("Load demo data")}
             </Button>
           </CardContent>
         </Card>
@@ -126,7 +137,7 @@ export default function App() {
       {data && (data.accounts.length > 0 || data.hidden_accounts.length > 0) && (
         <section className="space-y-3">
           <div className="flex items-start justify-between gap-4">
-            <h2 className="text-muted-foreground pt-2 text-sm font-medium">Accounts</h2>
+            <h2 className="text-muted-foreground pt-2 text-sm font-medium">{t("Accounts")}</h2>
             <ImportStatement accounts={data.accounts} onImported={refresh} />
           </div>
           <Accounts

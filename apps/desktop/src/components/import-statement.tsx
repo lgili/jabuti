@@ -5,14 +5,19 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { type Account, api, type ImportOutcome } from "@/lib/api";
+import { t, tName } from "@/lib/i18n";
 
 const NEW = "new";
 
 function summary(o: ImportOutcome): string {
-  const extra = [o.categorized && `${o.categorized} categorized`, o.skipped && `${o.skipped} unreadable rows skipped`]
+  const extra = [
+    o.categorized && t("{n} categorized", { n: o.categorized }),
+    o.skipped && t("{n} unreadable rows skipped", { n: o.skipped }),
+  ]
     .filter(Boolean)
     .join(", ");
-  return `Imported ${o.transactions} transactions into ${o.accounts.join(", ")}${extra ? ` (${extra})` : ""}.`;
+  const base = t("Imported {n} transactions into {accounts}", { n: o.transactions, accounts: o.accounts.join(", ") });
+  return `${base}${extra ? ` (${extra})` : ""}.`;
 }
 
 /** "Import statement" button: OFX imports straight away, CSV asks where it goes. */
@@ -55,12 +60,12 @@ export function ImportStatement({ accounts, onImported }: { accounts: Account[];
         onChange={(e) => picked(e.target.files?.[0])}
       />
       <Button variant="outline" size="sm" onClick={() => input.current?.click()}>
-        <Upload /> Import statement
+        <Upload /> {t("Import statement")}
       </Button>
       {csv && (
         <div className="bg-muted/40 space-y-3 rounded-lg border p-4 text-sm">
           <p>
-            <span className="font-medium">{csv.name}</span> — which account is this statement from?
+            <span className="font-medium">{csv.name}</span> — {t("which account is this statement from?")}
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <Select value={target} onValueChange={setTarget}>
@@ -68,10 +73,10 @@ export function ImportStatement({ accounts, onImported }: { accounts: Account[];
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={NEW}>New account “{csv.name.replace(/\.[^.]+$/, "")}”</SelectItem>
+                <SelectItem value={NEW}>{t("New account “{name}”", { name: csv.name.replace(/\.[^.]+$/, "") })}</SelectItem>
                 {accounts.map((a) => (
                   <SelectItem key={a.id} value={a.id}>
-                    {a.institution} · {a.name}
+                    {a.institution} · {tName(a.name)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -83,7 +88,7 @@ export function ImportStatement({ accounts, onImported }: { accounts: Account[];
                 onChange={(e) => setPositiveIsSpending(e.target.checked)}
                 className="accent-primary size-4"
               />
-              Purchases are positive numbers (credit card export)
+              {t("Purchases are positive numbers (credit card export)")}
             </Label>
           </div>
           <div className="flex gap-2">
@@ -96,10 +101,10 @@ export function ImportStatement({ accounts, onImported }: { accounts: Account[];
                 })
               }
             >
-              Import
+              {t("Import")}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setCsv(null)}>
-              Cancel
+              {t("Cancel")}
             </Button>
           </div>
         </div>

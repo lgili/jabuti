@@ -10,16 +10,17 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { type Account, type AccountKind, api, type CardBill, type CardOutlook as Outlook } from "@/lib/api";
 import { formatDate, formatMoney } from "@/lib/format";
+import { t, tName } from "@/lib/i18n";
 
 // Radix Select can't use "" as a value.
 const SHARED = "__shared";
 
 const KIND_LABEL: Record<AccountKind, string> = {
-  checking: "Checking",
-  savings: "Savings",
-  credit_card: "Credit card",
-  investment: "Investments",
-  cash: "Cash",
+  checking: t("Checking"),
+  savings: t("Savings"),
+  credit_card: t("Credit card"),
+  investment: t("Investments"),
+  cash: t("Cash"),
 };
 
 function Balance({ a, bill }: { a: Account; bill?: CardBill }) {
@@ -27,11 +28,15 @@ function Balance({ a, bill }: { a: Account; bill?: CardBill }) {
   return (
     <div className="text-right">
       <p className="font-medium tabular-nums">
-        Bill {formatMoney(bill.total, a.currency)}{" "}
-        <span className="text-muted-foreground font-normal">· due {formatDate(bill.due_date)}</span>
+        {t("Bill")} {formatMoney(bill.total, a.currency)}{" "}
+        <span className="text-muted-foreground font-normal">
+          · {t("due {date}", { date: formatDate(bill.due_date) })}
+        </span>
       </p>
       <p className="text-muted-foreground text-xs tabular-nums">
-        {formatMoney(a.balance.replace("-", ""), a.currency)} limit used, incl. open cycle and future installments
+        {t("{amount} limit used, incl. open cycle and future installments", {
+          amount: formatMoney(a.balance.replace("-", ""), a.currency),
+        })}
       </p>
     </div>
   );
@@ -76,24 +81,24 @@ function Row({
           <form onSubmit={rename} className="flex items-center gap-2">
             <Input name="name" defaultValue={a.name} className="h-8 w-72" autoFocus />
             <Button type="submit" size="sm">
-              Save
+              {t("Save")}
             </Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>
-              Cancel
+              {t("Cancel")}
             </Button>
           </form>
         ) : (
-          <p className="truncate font-medium">{a.name}</p>
+          <p className="truncate font-medium">{tName(a.name)}</p>
         )}
         <p className="text-muted-foreground text-sm">{a.institution}</p>
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       </div>
       <div className="flex items-center gap-3">
         <div className="flex opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-          <Button size="icon" variant="ghost" aria-label={`Rename ${a.name}`} onClick={() => setEditing(true)}>
+          <Button size="icon" variant="ghost" aria-label={t("Rename {name}", { name: a.name })} onClick={() => setEditing(true)}>
             <Pencil />
           </Button>
-          <Button size="icon" variant="ghost" aria-label={`Hide ${a.name}`} onClick={() => save(a.name, true)}>
+          <Button size="icon" variant="ghost" aria-label={t("Hide {name}", { name: a.name })} onClick={() => save(a.name, true)}>
             <EyeOff />
           </Button>
         </div>
@@ -107,7 +112,7 @@ function Row({
                 .catch((e) => setError(String(e)))
             }
           >
-            <SelectTrigger size="sm" className="w-28" aria-label={`Whose is ${a.name}`}>
+            <SelectTrigger size="sm" className="w-28" aria-label={t("Whose is {name}", { name: a.name })}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -116,7 +121,7 @@ function Row({
                   {p}
                 </SelectItem>
               ))}
-              <SelectItem value={SHARED}>Shared</SelectItem>
+              <SelectItem value={SHARED}>{t("Shared")}</SelectItem>
             </SelectContent>
           </Select>
         )}
@@ -163,21 +168,22 @@ export function Accounts({
       {hidden.length > 0 && (
         <div className="px-6 py-3 text-sm">
           <button type="button" className="text-muted-foreground hover:underline" onClick={() => setShowHidden((v) => !v)}>
-            {showHidden ? "Hide" : "Show"} {hidden.length} hidden account{hidden.length > 1 ? "s" : ""} (not counted in
-            totals)
+            {t(showHidden ? "Hide {n} hidden (not counted in totals)" : "Show {n} hidden (not counted in totals)", {
+              n: hidden.length,
+            })}
           </button>
           {showHidden &&
             hidden.map((a) => (
               <div key={a.id} className="text-muted-foreground mt-2 flex items-center justify-between gap-4">
                 <span>
-                  {a.name} · {a.institution}
+                  {tName(a.name)} · {a.institution}
                 </span>
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => api.setAccountPrefs(a.id, a.name, false).then(onChanged)}
                 >
-                  Show again
+                  {t("Show again")}
                 </Button>
               </div>
             ))}

@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { api, type BankConnection, type SyncOutcome } from "@/lib/api";
 import { daysUntil, timeAgo } from "@/lib/format";
 import { openPluggyConnect } from "@/lib/pluggy-connect";
+import { t } from "@/lib/i18n";
 
 const RENEW_WARNING_DAYS = 30;
 // Pluggy item states where the bank stopped sending data until the person acts.
@@ -46,28 +47,28 @@ function ConnectionRow({ c, onReauthorized }: { c: BankConnection; onReauthorize
     <div className="flex items-start justify-between gap-4 px-6 py-4">
       <div className="min-w-0">
         <p className="font-medium">
-          {c.institution ?? "Not synced yet"} <span className="text-muted-foreground font-normal">· {c.owner}</span>
+          {c.institution ?? t("Not synced yet")} <span className="text-muted-foreground font-normal">· {c.owner}</span>
         </p>
         <p className="text-muted-foreground text-sm">
-          {c.last_synced_at ? `Synced ${timeAgo(c.last_synced_at)}` : "Never synced"}
+          {c.last_synced_at ? t("Synced {when}", { when: timeAgo(c.last_synced_at) }) : t("Never synced")}
         </p>
         {(error ?? c.last_error) && (
           <p className="text-sm text-red-600 dark:text-red-400">{error ?? c.last_error}</p>
         )}
         {!c.last_error && needsAttention(c) && (
           <p className="text-sm text-amber-700 dark:text-amber-400">
-            The bank stopped sending data. Totals use what it sent last; re-authorize to resume.
+            {t("The bank stopped sending data. Totals use what it sent last; re-authorize to resume.")}
           </p>
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {renewSoon && (
-          <Badge variant="destructive">{renewIn < 0 ? "Consent expired" : `Consent ends in ${renewIn}d`}</Badge>
+          <Badge variant="destructive">{renewIn < 0 ? t("Consent expired") : t("Consent ends in {days}d", { days: renewIn })}</Badge>
         )}
         {c.status && <Badge variant="secondary">{c.status}</Badge>}
         {(renewSoon || needsAttention(c)) && (
           <Button size="sm" variant="outline" onClick={reauthorize}>
-            Re-authorize
+            {t("Re-authorize")}
           </Button>
         )}
       </div>
@@ -114,12 +115,12 @@ function CredentialsForm({ owner, onSaved }: { owner: string; onSaved: () => voi
     <form onSubmit={submit} className="space-y-3">
       <ol className="text-muted-foreground list-[lower-alpha] space-y-1 pl-5 text-sm">
         <li>
-          Create a free account at <Link href="https://meu.pluggy.ai">meu.pluggy.ai</Link> and connect your banks
-          there.
+          {t("Create a free account at")} <Link href="https://meu.pluggy.ai">meu.pluggy.ai</Link>{" "}
+          {t("and connect your banks there.")}
         </li>
         <li>
-          With the same login, open <Link href="https://dashboard.pluggy.ai">dashboard.pluggy.ai</Link>, create an
-          application and copy its Client ID and Client Secret (the secret is shown only once).
+          {t("With the same login, open")} <Link href="https://dashboard.pluggy.ai">dashboard.pluggy.ai</Link>,{" "}
+          {t("create an application and copy its Client ID and Client Secret (the secret is shown only once).")}
         </li>
       </ol>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -134,9 +135,9 @@ function CredentialsForm({ owner, onSaved }: { owner: string; onSaved: () => voi
       </div>
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       <Button type="submit" size="sm" disabled={busy}>
-        {busy ? "Checking…" : "Check and save"}
+        {busy ? t("Checking…") : t("Check and save")}
       </Button>
-      <p className="text-muted-foreground text-xs">Stored in the macOS Keychain, never in Jabuti's database.</p>
+      <p className="text-muted-foreground text-xs">{t("Stored in the macOS Keychain, never in Jabuti's database.")}</p>
     </form>
   );
 }
@@ -154,11 +155,11 @@ function ManualItem({ owner, onAdded }: { owner: string; onAdded: () => void }) 
   };
   return (
     <details className="text-sm">
-      <summary className="text-muted-foreground cursor-pointer">I already have an item ID</summary>
+      <summary className="text-muted-foreground cursor-pointer">{t("I already have an item ID")}</summary>
       <form onSubmit={submit} className="mt-3 flex flex-wrap items-start gap-2">
         <Input name="itemId" placeholder="00000000-0000-…" required className="w-80" {...RAW} />
         <Button type="submit" size="sm" variant="outline">
-          Add
+          {t("Add")}
         </Button>
         {error && <p className="w-full text-red-600 dark:text-red-400">{error}</p>}
       </form>
@@ -202,13 +203,13 @@ function ConnectWizard({ owners, onConnected }: { owners: string[]; onConnected:
 
   return (
     <ol className="space-y-5">
-      <Step n={1} done={owner !== null} title={owner ? `Accounts of ${owner}` : "Whose accounts are these?"}>
+      <Step n={1} done={owner !== null} title={owner ? t("Accounts of {owner}", { owner }) : t("Whose accounts are these?")}>
         {owner === null && (
           <form onSubmit={choose} className="flex gap-2">
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Ana"
+              placeholder={t("e.g. Ana")}
               list="jabuti-owners"
               className="w-60"
               autoFocus
@@ -219,24 +220,25 @@ function ConnectWizard({ owners, onConnected }: { owners: string[]; onConnected:
               ))}
             </datalist>
             <Button type="submit" size="sm">
-              Continue
+              {t("Continue")}
             </Button>
           </form>
         )}
       </Step>
       {owner !== null && (
-        <Step n={2} done={hasCreds} title={hasCreds ? "Pluggy access saved" : "Set up free Pluggy access (once)"}>
+        <Step n={2} done={hasCreds} title={hasCreds ? t("Pluggy access saved") : t("Set up free Pluggy access (once)")}>
           {!hasCreds && <CredentialsForm owner={owner} onSaved={() => setHasCreds(true)} />}
         </Step>
       )}
       {owner !== null && hasCreds && (
-        <Step n={3} title="Connect your banks">
+        <Step n={3} title={t("Connect your banks")}>
           <p className="text-muted-foreground text-sm">
-            Pluggy&apos;s login opens here. Sign in with your Meu Pluggy account and Jabuti imports everything you
-            connected there.
+            {t(
+              "Pluggy's login opens here. Sign in with your Meu Pluggy account and Jabuti imports everything you connected there.",
+            )}
           </p>
           <Button onClick={() => connect(owner)} disabled={busy}>
-            <Landmark /> {busy ? "Connecting…" : "Connect bank"}
+            <Landmark /> {busy ? t("Connecting…") : t("Connect bank")}
           </Button>
           {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
           <ManualItem owner={owner} onAdded={onConnected} />
@@ -270,16 +272,16 @@ export function Connections({ connections, onChanged }: { connections: BankConne
     <Card className="gap-0 py-0">
       <CardHeader className="flex flex-row items-center justify-between gap-4 py-5">
         <div>
-          <CardTitle>Bank connections</CardTitle>
-          <CardDescription>Open Finance via Pluggy. Banks refresh about once a day.</CardDescription>
+          <CardTitle>{t("Bank connections")}</CardTitle>
+          <CardDescription>{t("Open Finance via Pluggy. Banks refresh about once a day.")}</CardDescription>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setAdding((v) => !v)}>
-            {adding ? "Close" : "Connect bank"}
+            {adding ? t("Close") : t("Connect bank")}
           </Button>
           {connections.length > 0 && (
             <Button onClick={sync} disabled={syncing}>
-              {syncing ? "Syncing…" : "Sync now"}
+              {syncing ? t("Syncing…") : t("Sync now")}
             </Button>
           )}
         </div>
@@ -293,7 +295,10 @@ export function Connections({ connections, onChanged }: { connections: BankConne
           <p className="text-muted-foreground px-6 py-3 text-sm">
             {outcomes
               .filter((o) => !o.error)
-              .map((o) => `${o.institution ?? o.owner}: ${o.accounts} accounts, ${o.transactions} transactions`)
+              .map(
+                (o) =>
+                  `${o.institution ?? o.owner}: ${t("{accounts} accounts, {transactions} transactions", { accounts: o.accounts, transactions: o.transactions })}`,
+              )
               .join(" · ")}
           </p>
         )}

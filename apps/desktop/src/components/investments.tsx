@@ -4,17 +4,18 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import type { AssetClass, ClassTotal, Holding } from "@/lib/api";
 import { formatMoney, isNegative } from "@/lib/format";
+import { locale, t } from "@/lib/i18n";
 
 const CLASS_LABEL: Record<AssetClass, string> = {
-  stock: "Stocks",
-  reit: "Real estate funds (FII)",
-  etf: "ETFs",
-  fixed_income: "Fixed income",
+  stock: t("Stocks"),
+  reit: t("Real estate funds (FII)"),
+  etf: t("ETFs"),
+  fixed_income: t("Fixed income"),
   treasury: "Tesouro Direto",
-  fund: "Funds",
-  pension: "Pension (PGBL/VGBL)",
-  crypto: "Crypto",
-  other: "Other",
+  fund: t("Funds"),
+  pension: t("Pension (PGBL/VGBL)"),
+  crypto: t("Crypto"),
+  other: t("Other"),
 };
 
 const LIST_LIMIT = 12;
@@ -56,10 +57,10 @@ export function Investments({
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <CardDescription>Investments</CardDescription>
+          <CardDescription>{t("Investments")}</CardDescription>
           <p className="text-4xl font-semibold tracking-tight tabular-nums">{formatMoney(totals[currency], currency)}</p>
           <p className="text-muted-foreground text-sm">
-            {rows.length} positions · values net of withholding tax, as your institutions report them
+            {t("{n} positions · values net of withholding tax, as your institutions report them", { n: rows.length })}
           </p>
         </div>
         {currencies.length > 1 && (
@@ -102,9 +103,9 @@ export function Investments({
                   {h.name}
                 </p>
                 <p className="text-muted-foreground text-xs">
-                  {h.quantity && `${Number(h.quantity).toLocaleString()} units`}
+                  {h.quantity && t("{n} units", { n: Number(h.quantity).toLocaleString(locale) })}
                   {h.quantity && h.due_date && " · "}
-                  {h.due_date && `matures ${h.due_date}`}
+                  {h.due_date && t("matures {date}", { date: h.due_date })}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-4">
@@ -124,7 +125,7 @@ export function Investments({
               onClick={() => setShowAll((v) => !v)}
               className="text-muted-foreground w-full px-4 py-3 text-left text-sm hover:underline"
             >
-              {showAll ? "Show fewer" : `Show all ${rows.length} positions`}
+              {showAll ? t("Show fewer") : t("Show all {n} positions", { n: rows.length })}
             </button>
           )}
         </div>

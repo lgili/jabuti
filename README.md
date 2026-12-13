@@ -12,6 +12,25 @@ First-class Brazil: Open Finance bank sync, B3 investments and income tax (IR).
 
 Early development. Not usable yet.
 
+## Ask your AI about your money (MCP)
+
+Jabuti ships a read-only [MCP](https://modelcontextprotocol.io) server inside the app itself.
+Turn it on under **Your data → AI assistants**, choosing what assistants may read:
+
+| Level | What an assistant sees |
+|---|---|
+| Off (default) | nothing |
+| Summaries | balances, spending per category, money flow; no transaction text |
+| Everything | also transactions and subscriptions; CPF/CNPJ numbers are always masked |
+
+Then add it to your assistant (the app shows this snippet with the right path and a copy button):
+
+```json
+{ "mcpServers": { "jabuti": { "command": "/Applications/Jabuti.app/Contents/MacOS/jabuti-desktop", "args": ["--mcp"] } } }
+```
+
+It opens the database read-only and checks the level on every call, so switching it off works at once.
+
 ## Development
 
 Needs Rust (stable), Node 24 and pnpm 10. On macOS, Xcode command line tools.
@@ -25,6 +44,7 @@ pnpm check    # typecheck, fmt, clippy, tests (same as CI)
 ```text
 crates/core      domain types (pure, no I/O)
 crates/storage   SQLite storage and migrations
+crates/mcp       read-only MCP server (stdio)
 apps/desktop     Tauri shell + React UI
 docs/adr         architecture decisions
 ```

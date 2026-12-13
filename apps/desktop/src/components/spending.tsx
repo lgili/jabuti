@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { api, type BudgetLine, type Category } from "@/lib/api";
 import { formatMoney, isNegative } from "@/lib/format";
+import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 const RAW = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false } as const;
@@ -42,18 +43,18 @@ function BudgetForm({
         value={amount}
         onChange={(e) => setAmount(e.target.value)}
         onKeyDown={(e) => e.key === "Escape" && onCancel()}
-        placeholder="Monthly limit"
+        placeholder={t("Monthly limit")}
         inputMode="decimal"
         className="h-8 w-28"
-        aria-label="Monthly limit"
+        aria-label={t("Monthly limit")}
         {...RAW}
       />
       <Button type="submit" size="sm">
-        Save
+        {t("Save")}
       </Button>
       {onRemove && (
         <Button type="button" size="sm" variant="ghost" onClick={onRemove}>
-          Remove
+          {t("Remove")}
         </Button>
       )}
     </form>
@@ -105,7 +106,7 @@ function Row({
           <div
             className="bg-foreground/50 absolute -top-1 h-4 w-px"
             style={{ left: `${progress * 100}%` }}
-            title="How much of the month has passed"
+            title={t("How much of the month has passed")}
           />
         )}
       </div>
@@ -115,12 +116,12 @@ function Row({
         <div className="group flex items-center justify-end gap-2">
           <div className="text-right tabular-nums">
             <span className="font-medium">{formatMoney(line.spent, cur)}</span>
-            {line.limit && <span className="text-muted-foreground"> of {formatMoney(line.limit, cur)}</span>}
+            {line.limit && <span className="text-muted-foreground"> {t("of {amount}", { amount: formatMoney(line.limit, cur) })}</span>}
             {line.remaining !== null && (
               <p className={cn("text-xs", over ? "text-red-600 dark:text-red-400" : "text-muted-foreground")}>
                 {over
-                  ? `${formatMoney(line.remaining.replace("-", ""), cur)} over`
-                  : `${formatMoney(line.remaining, cur)} left`}
+                  ? t("{amount} over", { amount: formatMoney(line.remaining.replace("-", ""), cur) })
+                  : t("{amount} left", { amount: formatMoney(line.remaining, cur) })}
               </p>
             )}
           </div>
@@ -129,7 +130,7 @@ function Row({
               type="button"
               onClick={onEdit}
               className="text-muted-foreground hover:text-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-              aria-label={`${line.limit ? "Edit" : "Set"} budget for ${name}`}
+              aria-label={t(line.limit ? "Edit budget for {name}" : "Set budget for {name}", { name })}
             >
               <Pencil className="size-3.5" />
             </button>
@@ -159,8 +160,8 @@ export function Spending({
   const [adding, setAdding] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const name = new Map(categories.map((c) => [c.id, c.name]));
-  const monthName = new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" }).format(new Date(month));
+  const name = new Map(categories.map((c) => [c.id, t(c.name)]));
+  const monthName = new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(new Date(month));
   const { day, days } = monthDay(month);
   const progress = day / days;
   const currencies = [...new Set(spending.map((s) => s.currency))];
@@ -199,7 +200,7 @@ export function Spending({
     <Card>
       <CardHeader>
         <CardDescription>
-          Spending · {monthName} · day {day} of {days}
+          {t("Spending · {month} · day {day} of {days}", { month: monthName, day, days })}
         </CardDescription>
         <CardTitle className="flex flex-wrap items-baseline gap-x-6 text-2xl tabular-nums">
           {Object.keys(total).length === 0 && <span>{formatMoney("0", mainCurrency)}</span>}
@@ -207,14 +208,17 @@ export function Spending({
             <span key={cur}>
               {formatMoney(value, cur)}
               {budgetTotal[cur] && (
-                <span className="text-muted-foreground text-base font-normal"> of {formatMoney(budgetTotal[cur], cur)} budgeted</span>
+                <span className="text-muted-foreground text-base font-normal">
+                  {" "}
+                  {t("of {amount} budgeted", { amount: formatMoney(budgetTotal[cur], cur) })}
+                </span>
               )}
             </span>
           ))}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        {spending.length === 0 && <p className="text-muted-foreground text-sm">No spending yet this month.</p>}
+        {spending.length === 0 && <p className="text-muted-foreground text-sm">{t("No spending yet this month.")}</p>}
         {currencies.map((cur) => {
           const rows = spending.filter((s) => s.currency === cur);
           const maxSpent = Math.max(...rows.map((s) => Number(s.spent)), 1);
@@ -224,7 +228,7 @@ export function Spending({
               <Row
                 key={key}
                 line={line}
-                name={line.category_id ? (name.get(line.category_id) ?? "?") : "Uncategorized"}
+                name={line.category_id ? (name.get(line.category_id) ?? "?") : t("Uncategorized")}
                 progress={progress}
                 maxSpent={maxSpent}
                 editing={editing === key}
@@ -251,7 +255,7 @@ export function Spending({
               onCancel={() => pick(null)}
             />
           ) : (
-            <span className="text-muted-foreground text-sm">Pick a category to set a monthly budget</span>
+            <span className="text-muted-foreground text-sm">{t("Pick a category to set a monthly budget")}</span>
           )}
         </div>
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}

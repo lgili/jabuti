@@ -18,6 +18,7 @@ import {
   type TransactionRow,
 } from "@/lib/api";
 import { formatDate } from "@/lib/format";
+import { t, t as tr, tName } from "@/lib/i18n";
 
 // Radix Select can't use "" as a value.
 const ANY = "any";
@@ -33,12 +34,12 @@ function NoteEditor({ row, onSaved }: { row: TransactionRow; onSaved: () => void
       <Input
         name="note"
         defaultValue={row.note ?? ""}
-        placeholder="A note, e.g. gift for Ana #family"
+        placeholder={t("A note, e.g. gift for Ana #family")}
         className="h-8"
         autoFocus
       />
       <Button type="submit" size="sm">
-        Save
+        {t("Save")}
       </Button>
     </form>
   );
@@ -83,7 +84,7 @@ export function Transactions({
   }, [filter, query, owner, categories, tick, onError]);
 
   if (!page) return null;
-  const accountName = new Map(accounts.map((a) => [a.id, `${a.institution} · ${a.name}`]));
+  const accountName = new Map(accounts.map((a) => [a.id, `${a.institution} · ${tName(a.name)}`]));
   const changed = () => {
     setTick((n) => n + 1);
     onChanged();
@@ -104,29 +105,29 @@ export function Transactions({
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-muted-foreground mr-auto text-sm font-medium">Transactions</h2>
+        <h2 className="text-muted-foreground mr-auto text-sm font-medium">{t("Transactions")}</h2>
         <div className="relative">
           <Search className="text-muted-foreground absolute top-2 left-2.5 size-4" />
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search description or note"
+            placeholder={t("Search description or note")}
             className="h-8 w-60 pl-8"
-            aria-label="Search transactions"
+            aria-label={t("Search transactions")}
           />
         </div>
         <Select
           value={filter.account_id ?? ANY}
           onValueChange={(v) => setFilter((f) => ({ ...f, account_id: v === ANY ? undefined : v }))}
         >
-          <SelectTrigger size="sm" className="w-44" aria-label="Account">
+          <SelectTrigger size="sm" className="w-44" aria-label={t("Account")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={ANY}>All accounts</SelectItem>
+            <SelectItem value={ANY}>{t("All accounts")}</SelectItem>
             {accounts.map((a) => (
               <SelectItem key={a.id} value={a.id}>
-                {a.name}
+                {tName(a.name)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -135,15 +136,15 @@ export function Transactions({
           value={filter.category ?? ANY}
           onValueChange={(v) => setFilter((f) => ({ ...f, category: v === ANY ? undefined : v }))}
         >
-          <SelectTrigger size="sm" className="w-44" aria-label="Category">
+          <SelectTrigger size="sm" className="w-44" aria-label={t("Category")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={ANY}>All categories</SelectItem>
-            <SelectItem value="none">Uncategorized</SelectItem>
+            <SelectItem value={ANY}>{t("All categories")}</SelectItem>
+            <SelectItem value="none">{t("Uncategorized")}</SelectItem>
             {categories.map((c) => (
               <SelectItem key={c.id} value={c.id}>
-                {c.name}
+                {t(c.name)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -154,19 +155,20 @@ export function Transactions({
           aria-pressed={Boolean(filter.review)}
           onClick={() => setFilter((f) => ({ ...f, review: !f.review }))}
         >
-          To review{page.to_review > 0 && ` (${page.to_review})`}
+          {t("To review")}
+          {page.to_review > 0 && ` (${page.to_review})`}
         </Button>
       </div>
       {filter.review && (
         <p className="text-muted-foreground text-sm">
-          Spending with no category, or filed only by the bank's guess. Fix the category, or press ✓ if it is right.
+          {t("Spending with no category, or filed only by the bank's guess. Fix the category, or press ✓ if it is right.")}
         </p>
       )}
       {notice && <p className="text-muted-foreground text-sm">{notice}</p>}
       <Card className="divide-y py-0">
         {page.rows.length === 0 && (
           <p className="text-muted-foreground px-6 py-6 text-sm">
-            {filter.review ? "Nothing to review. All caught up." : "No transactions match."}
+            {filter.review ? t("Nothing to review. All caught up.") : t("No transactions match.")}
           </p>
         )}
         {page.rows.map((t) => {
@@ -183,11 +185,11 @@ export function Transactions({
                   </p>
                 </div>
                 {t.installment && <Badge variant="outline">{t.installment}</Badge>}
-                {t.pending && <Badge variant="outline">Pending</Badge>}
+                {t.pending && <Badge variant="outline">{tr("Pending")}</Badge>}
                 <Button
                   size="icon"
                   variant="ghost"
-                  aria-label={t.note ? "Edit note" : "Add note"}
+                  aria-label={t.note ? tr("Edit note") : tr("Add note")}
                   className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
                   onClick={() => setNoteFor(noteFor === t.id ? null : t.id)}
                 >
@@ -197,7 +199,7 @@ export function Transactions({
                   <Button
                     size="icon"
                     variant="ghost"
-                    aria-label="This category is right"
+                    aria-label={tr("This category is right")}
                     onClick={() => api.confirmCategory(t.id).then(changed)}
                   >
                     <Check />
@@ -236,8 +238,8 @@ export function Transactions({
         })}
         {page.total > page.rows.length && (
           <p className="text-muted-foreground px-6 py-3 text-sm">
-            Showing the newest {page.rows.length} of {page.total}
-            {filtering ? "" : " · search or filter to find older ones"}.
+            {t("Showing the newest {shown} of {total}", { shown: page.rows.length, total: page.total })}
+            {filtering ? "" : ` · ${t("search or filter to find older ones")}`}.
           </p>
         )}
       </Card>

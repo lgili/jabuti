@@ -1,5 +1,6 @@
 import type { CardOutlook as Outlook } from "@/lib/api";
 import { formatDate, formatMonth, formatMoney } from "@/lib/format";
+import { t } from "@/lib/i18n";
 
 /** A card's recent bills (bars) and the installments already booked for coming months. */
 export function CardOutlook({ outlook, currency }: { outlook: Outlook; currency: string }) {
@@ -9,8 +10,8 @@ export function CardOutlook({ outlook, currency }: { outlook: Outlook; currency:
     <div className="grid gap-6 px-6 pb-5 sm:grid-cols-2">
       {outlook.bills.length > 1 && (
         <div>
-          <p className="text-muted-foreground mb-2 text-xs font-medium">Last {outlook.bills.length} bills</p>
-          <div className="flex h-24 items-end gap-0.5" role="list" aria-label="Bills by due date">
+          <p className="text-muted-foreground mb-2 text-xs font-medium">{t("Last {n} bills", { n: outlook.bills.length })}</p>
+          <div className="flex h-24 items-end gap-0.5" role="list" aria-label={t("Bills by due date")}>
             {outlook.bills.map((b) => (
               <div
                 key={b.due_date}
@@ -35,7 +36,7 @@ export function CardOutlook({ outlook, currency }: { outlook: Outlook; currency:
       {outlook.upcoming.length > 0 && (
         <div>
           <p className="text-muted-foreground mb-2 text-xs font-medium">
-            Installments already booked · {formatMoney(outlook.upcoming_total, currency)}
+            {t("Installments already booked")} · {formatMoney(outlook.upcoming_total, currency)}
           </p>
           <ul className="space-y-1 text-sm">
             {outlook.upcoming.slice(0, 6).map((m) => (
@@ -45,7 +46,7 @@ export function CardOutlook({ outlook, currency }: { outlook: Outlook; currency:
               </li>
             ))}
             {outlook.upcoming.length > 6 && (
-              <li className="text-muted-foreground text-xs">and {outlook.upcoming.length - 6} more months</li>
+              <li className="text-muted-foreground text-xs">{t("and {n} more months", { n: outlook.upcoming.length - 6 })}</li>
             )}
           </ul>
         </div>

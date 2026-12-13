@@ -1,6 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Category, MonthFlows } from "@/lib/api";
 import { formatMoney, formatMonth } from "@/lib/format";
+import { t } from "@/lib/i18n";
 
 const RIGHT_MAX = 7; // more categories than this fold into "Other"
 const W = 800;
@@ -38,12 +39,12 @@ const bottom = (placed: { y: number; h: number }[]) => Math.max(...placed.map((p
 
 export function MoneyFlow({ flows, month, categories }: { flows: MonthFlows; month: string; categories: Category[] }) {
   const name = new Map(categories.map((c) => [c.id, c.name]));
-  const label = (id: string | null) => (id ? (name.get(id) ?? "Other") : "Uncategorized");
+  const label = (id: string | null) => (id ? t(name.get(id) ?? "Other") : t("Uncategorized"));
   const { currency } = flows;
 
   const left: Node[] = flows.income.map((f) => ({ key: `in:${f.category_id}`, label: label(f.category_id), amount: f.amount, kind: "flow" }));
   if (Number(flows.from_savings) > 0)
-    left.push({ key: "savings", label: "From savings or credit", amount: flows.from_savings, kind: "savings" });
+    left.push({ key: "savings", label: t("From savings or credit"), amount: flows.from_savings, kind: "savings" });
 
   const shown = flows.spending.slice(0, RIGHT_MAX);
   const rest = flows.spending.slice(RIGHT_MAX);
@@ -51,9 +52,9 @@ export function MoneyFlow({ flows, month, categories }: { flows: MonthFlows; mon
   if (rest.length > 0) {
     // A display sum for the folded tail; the exact amounts are in the spending list.
     const other = rest.reduce((s, f) => s + Number(f.amount), 0).toFixed(2);
-    right.push({ key: "other", label: `${rest.length} more categories`, amount: other, kind: "flow" });
+    right.push({ key: "other", label: t("{n} more categories", { n: rest.length }), amount: other, kind: "flow" });
   }
-  if (Number(flows.saved) > 0) right.push({ key: "saved", label: "Saved", amount: flows.saved, kind: "saved" });
+  if (Number(flows.saved) > 0) right.push({ key: "saved", label: t("Saved"), amount: flows.saved, kind: "saved" });
 
   const total = left.reduce((s, n) => s + Number(n.amount), 0);
   const scale = FLOW_HEIGHT / total;
@@ -71,10 +72,11 @@ export function MoneyFlow({ flows, month, categories }: { flows: MonthFlows; mon
   return (
     <Card className="gap-0 py-0">
       <CardHeader className="py-5">
-        <CardTitle>Where the money went · {formatMonth(month)}</CardTitle>
+        <CardTitle>{t("Where the money went")} · {formatMonth(month)}</CardTitle>
         <CardDescription>
-          Money in on the left, where it went on the right. Transfers between your accounts and card bill payments are
-          left out, so nothing counts twice.
+          {t(
+            "Money in on the left, where it went on the right. Transfers between your accounts and card bill payments are left out, so nothing counts twice.",
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className="border-t py-4">
@@ -82,7 +84,7 @@ export function MoneyFlow({ flows, month, categories }: { flows: MonthFlows; mon
           viewBox={`0 0 ${W} ${H}`}
           className="w-full"
           role="img"
-          aria-label={`Money in ${formatMoney(String(total.toFixed(2)), currency)} split by category`}
+          aria-label={t("Money in {amount} split by category", { amount: formatMoney(total.toFixed(2), currency) })}
         >
           {L.map((n) => {
             const h = n.h;

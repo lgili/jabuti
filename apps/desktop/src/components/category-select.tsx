@@ -9,11 +9,12 @@ import {
 } from "@/components/ui/select";
 import type { Category, CategoryKind } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { t } from "@/lib/i18n";
 
 const GROUPS: [CategoryKind, string][] = [
-  ["expense", "Expenses"],
-  ["income", "Income"],
-  ["transfer", "Transfers"],
+  ["expense", t("Expenses")],
+  ["income", t("Income")],
+  ["transfer", t("Transfers")],
 ];
 // Radix Select can't use "" as a value.
 const NONE = "none";
@@ -35,10 +36,10 @@ export function CategorySelect({
     // "" shows the placeholder.
     <Select value={value ?? (allowNone ? NONE : "")} onValueChange={(v) => onChange(v === NONE ? null : v)}>
       <SelectTrigger size="sm" className={cn("w-48", value === null && "text-muted-foreground", className)}>
-        <SelectValue placeholder="Category" />
+        <SelectValue placeholder={t("Category")} />
       </SelectTrigger>
       <SelectContent>
-        {allowNone && <SelectItem value={NONE}>Uncategorized</SelectItem>}
+        {allowNone && <SelectItem value={NONE}>{t("Uncategorized")}</SelectItem>}
         {GROUPS.map(([kind, label]) => {
           const items = categories.filter((c) => c.kind === kind);
           return (
@@ -47,7 +48,7 @@ export function CategorySelect({
                 <SelectLabel>{label}</SelectLabel>
                 {items.map((c) => (
                   <SelectItem key={c.id} value={c.id}>
-                    {c.name}
+                    {t(c.name)}
                   </SelectItem>
                 ))}
               </SelectGroup>

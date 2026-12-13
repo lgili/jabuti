@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, type Category, type RuleOffer as Offer } from "@/lib/api";
+import { t } from "@/lib/i18n";
 
 /** "Always file X as Y?" after a manual change, with how many past transactions it would fix. */
 export function RuleOffer({
@@ -37,33 +38,42 @@ export function RuleOffer({
   const create = () =>
     api
       .addRule(offer.pattern, category.id, true)
-      .then((n) => onDone(`Rule added · ${n} transaction${n === 1 ? "" : "s"} filed as ${category.name}`))
+      .then((n) =>
+        onDone(
+          t(n === 1 ? "Rule added · {n} transaction filed as {category}" : "Rule added · {n} transactions filed as {category}", {
+            n,
+            category: t(category.name),
+          }),
+        ),
+      )
       .catch((e) => onDone(String(e)));
 
   return (
     <div className="bg-muted/50 flex flex-wrap items-center gap-2 px-6 py-3 text-sm">
-      <span>Always file transactions with</span>
+      <span>{t("Always file transactions with")}</span>
       <Input
         value={pattern ?? offer.pattern}
         onChange={(e) => setPattern(e.target.value)}
         className="h-8 w-48"
-        aria-label="Words to match"
+        aria-label={t("Words to match")}
       />
       <span>
-        as <strong>{category.name}</strong>?
+        {t("as")} <strong>{t(category.name)}</strong>?
         {offer.changes > 0 && (
           <span className="text-muted-foreground">
             {" "}
-            Also fixes {offer.changes} past transaction{offer.changes === 1 ? "" : "s"}.
+            {t(offer.changes === 1 ? "Also fixes {n} past transaction." : "Also fixes {n} past transactions.", {
+              n: offer.changes,
+            })}
           </span>
         )}
       </span>
       <div className="ml-auto flex gap-2">
         <Button size="sm" onClick={create}>
-          Create rule
+          {t("Create rule")}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => onDone(null)}>
-          Not now
+          {t("Not now")}
         </Button>
       </div>
     </div>

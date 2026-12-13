@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api, type Category, type Rule } from "@/lib/api";
+import { t } from "@/lib/i18n";
 
 export function Rules({
   rules,
@@ -23,12 +24,12 @@ export function Rules({
 
   const add = (e: FormEvent) => {
     e.preventDefault();
-    if (!categoryId) return setMessage({ text: "Pick a category", error: true });
+    if (!categoryId) return setMessage({ text: t("Pick a category"), error: true });
     api
       .addRule(pattern, categoryId)
       .then((n) => {
         setPattern("");
-        setMessage({ text: `Rule added · ${n} transaction${n === 1 ? "" : "s"} categorized`, error: false });
+        setMessage({ text: t(n === 1 ? "Rule added · {n} transaction categorized" : "Rule added · {n} transactions categorized", { n }), error: false });
         onChanged();
       })
       .catch((err) => setMessage({ text: String(err), error: true }));
@@ -44,13 +45,13 @@ export function Rules({
     <Card className="gap-0 py-0">
       <CardHeader className="flex flex-row items-center justify-between gap-4 py-5">
         <div>
-          <CardTitle>Categorization rules</CardTitle>
+          <CardTitle>{t("Categorization rules")}</CardTitle>
           <CardDescription>
-            New transactions whose description contains these words get the category automatically.
+            {t("New transactions whose description contains these words get the category automatically.")}
           </CardDescription>
         </div>
         <Button variant="outline" onClick={() => setOpen((v) => !v)}>
-          {open ? "Close" : `Show ${rules.length}`}
+          {open ? t("Close") : t("Show {n}", { n: rules.length })}
         </Button>
       </CardHeader>
       {open && (
@@ -59,7 +60,7 @@ export function Rules({
             <Input
               value={pattern}
               onChange={(e) => setPattern(e.target.value)}
-              placeholder='Description contains… e.g. "padaria"'
+              placeholder={t('Description contains… e.g. "padaria"')}
               className="h-8 w-72"
               autoCapitalize="off"
               autoCorrect="off"
@@ -67,7 +68,7 @@ export function Rules({
             />
             <CategorySelect categories={categories} value={categoryId} onChange={setCategoryId} />
             <Button type="submit" size="sm">
-              Add rule
+              {t("Add rule")}
             </Button>
             {message && (
               <span className={message.error ? "text-sm text-red-600 dark:text-red-400" : "text-muted-foreground text-sm"}>
@@ -81,7 +82,7 @@ export function Rules({
               if (own.length === 0) return null;
               return (
                 <div key={c.id} className="grid grid-cols-[11rem_1fr] gap-3 text-sm">
-                  <span className="text-muted-foreground pt-0.5">{c.name}</span>
+                  <span className="text-muted-foreground pt-0.5">{t(c.name)}</span>
                   <div className="flex flex-wrap gap-1.5">
                     {own.map((r) => (
                       <span key={r.id} className="bg-muted inline-flex items-center gap-1 rounded-md py-0.5 pr-1 pl-2">
@@ -90,7 +91,7 @@ export function Rules({
                           type="button"
                           onClick={() => remove(r.id)}
                           className="text-muted-foreground hover:text-foreground rounded-sm"
-                          aria-label={`Delete rule ${r.pattern}`}
+                          aria-label={t("Delete rule {pattern}", { pattern: r.pattern })}
                         >
                           <X className="size-3.5" />
                         </button>
