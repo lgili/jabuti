@@ -124,6 +124,22 @@ export interface TaxYear {
   months: { month: number; class: AssetClass; sales: string; gain: string; exempt: boolean }[];
 }
 
+export interface ReturnPoint {
+  date: string;
+  /** Fractions since the first purchase (0.12 = 12%). */
+  portfolio: string;
+  cdi: string | null;
+  ibov: string | null;
+}
+
+export interface ReturnWindow {
+  key: "ytd" | "12m" | "all";
+  from: string;
+  portfolio: string;
+  cdi: string | null;
+  ibov: string | null;
+}
+
 export interface InvestmentReport {
   years: number[];
   owners: string[];
@@ -132,6 +148,7 @@ export interface InvestmentReport {
   income_total: string;
   quotes_date: string | null;
   oversold: string[];
+  performance: { points: ReturnPoint[]; windows: ReturnWindow[] } | null;
 }
 
 export interface Holding {

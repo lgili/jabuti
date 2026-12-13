@@ -356,6 +356,38 @@ pub fn monthly_income(trades: &[Trade]) -> Vec<((i32, u32), Decimal)> {
     out.into_iter().collect()
 }
 
+/// Money into the portfolio (+, a purchase) or out of it (-, a sale's proceeds or income
+/// paid), for return calculations. Corporate events move no money.
+pub fn cash_flow(t: &Trade) -> Option<Decimal> {
+    match t.kind {
+        TradeKind::Buy => Some(amount(t, t.quantity)),
+        TradeKind::Sell => Some(-amount(t, t.quantity)),
+        k if k.is_income() => t.value.map(|v| -v.abs()),
+        _ => None,
+    }
+}
+
+/// Return between two valuations, net of the money put in or taken out (modified Dietz:
+/// each flow weighs by how long it was invested). Income paid out counts as return.
+/// `None` when nothing was invested during the period.
+pub fn period_return(
+    (start, v0): (NaiveDate, Decimal),
+    (end, v1): (NaiveDate, Decimal),
+    flows: &[(NaiveDate, Decimal)],
+) -> Option<Decimal> {
+    let days = Decimal::from((end - start).num_days());
+    if days <= Decimal::ZERO {
+        return None;
+    }
+    let net: Decimal = flows.iter().map(|(_, f)| *f).sum();
+    let invested: Decimal = v0
+        + flows
+            .iter()
+            .map(|(d, f)| *f * Decimal::from((end - *d).num_days()) / days)
+            .sum::<Decimal>();
+    (invested > Decimal::ZERO).then(|| ((v1 - v0 - net) / invested).round_dp(8))
+}
+
 /// A closing price from the exchange's daily file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quote {
@@ -393,6 +425,38 @@ mod tests {
             price: None,
             value: value.map(d),
         }
+    }
+
+    #[test]
+    fn returns_ignore_contributions_and_count_income() {
+        let day = |s: &str| -> NaiveDate { s.parse().unwrap() };
+        let (a, b) = (day("2025-01-31"), day("2025-03-02"));
+        // Prices up 10%, nothing else.
+        assert_eq!(
+            period_return((a, d("100")), (b, d("110")), &[]),
+            Some(d("0.1"))
+        );
+        // A purchase of 100 halfway through is not a gain: only the 10 above it is.
+        let mid = day("2025-02-15");
+        let r = period_return((a, d("100")), (b, d("210")), &[(mid, d("100"))]).unwrap();
+        assert_eq!(r.round_dp(4), d("0.0667"));
+        // Income paid out on the last day is return even though the value stayed flat.
+        assert_eq!(
+            period_return((a, d("100")), (b, d("100")), &[(b, d("-5"))]),
+            Some(d("0.05"))
+        );
+        // Nothing invested yet.
+        assert_eq!(
+            period_return((a, Decimal::ZERO), (b, Decimal::ZERO), &[]),
+            None
+        );
+        let buy = t("2025-02-15", TradeKind::Buy, "X", "10", Some("100"));
+        let jcp = t("2025-02-16", TradeKind::Jcp, "X", "0", Some("4"));
+        let split = t("2025-02-17", TradeKind::Split, "X", "10", None);
+        assert_eq!(
+            (cash_flow(&buy), cash_flow(&jcp), cash_flow(&split)),
+            (Some(d("100")), Some(d("-4")), None)
+        );
     }
 
     #[test]

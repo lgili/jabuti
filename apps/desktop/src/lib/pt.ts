@@ -344,4 +344,13 @@ export const PT: Record<string, string> = {
   "Positions from your institutions and your B3 statements, at the exchange's latest close.": "Posições das suas instituições e dos seus extratos da B3, pelo último fechamento da bolsa.",
   "Import your statements from the B3 investor area (Extratos → Movimentação or Negociação → download in Excel), or connect the institution through Meu Pluggy.": "Importe seus extratos da Área do Investidor da B3 (Extratos → Movimentação ou Negociação → baixar em Excel), ou conecte a instituição pelo Meu Pluggy.",
   "B3 portfolio": "Carteira B3",
+  "Your portfolio": "Sua carteira",
+  "Ibovespa (BOVA11)": "Ibovespa (BOVA11)",
+  "This year": "No ano",
+  "12 months": "12 meses",
+  "Returns": "Rentabilidade",
+  "What the portfolio earned on its own, without counting what you put in or took out, next to the CDI and the Ibovespa.": "Quanto a carteira rendeu por conta própria, sem contar o que você aportou ou retirou, ao lado do CDI e do Ibovespa.",
+  "Since {date}": "Desde {date}",
+  "Monthly, from the exchange's month-end prices; contributions inside a month are weighted by the days invested. Income received counts as return.": "Mensal, pelos preços de fim de mês da bolsa; aportes dentro do mês pesam pelos dias investidos. Proventos recebidos contam como rendimento.",
+  "CDI not available yet: the central bank's service did not answer. Jabuti tries again on its own.": "CDI ainda indisponível: o serviço do Banco Central não respondeu. O Jabuti tenta de novo sozinho.",
 };

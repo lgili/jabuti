@@ -222,6 +222,14 @@ CREATE TABLE price_history (
     PRIMARY KEY (code, date)
 ) STRICT;
 "#,
+    r#"
+CREATE TABLE rates (
+    series TEXT NOT NULL,
+    date   TEXT NOT NULL,
+    value  TEXT NOT NULL,
+    PRIMARY KEY (series, date)
+) STRICT;
+"#,
 ];
 
 /// A transaction with what only the person adds or the app infers about it.
@@ -801,20 +809,49 @@ impl Store {
             .collect()
     }
 
-    /// Past closes of tickers that appear in some trade, oldest first.
-    pub fn traded_price_history(&self) -> Result<Vec<Quote>> {
+    /// Past closes of tickers that appear in some trade (plus `extra`, e.g. a
+    /// benchmark), oldest first.
+    pub fn traded_price_history(&self, extra: &str) -> Result<Vec<Quote>> {
         let mut stmt = self.conn.prepare(
             "SELECT code, date, close, class FROM price_history
-             WHERE code IN (SELECT DISTINCT ticker FROM trades WHERE deleted_at IS NULL)
+             WHERE code IN (SELECT DISTINCT ticker FROM trades WHERE deleted_at IS NULL) OR code = ?1
              ORDER BY date",
         )?;
-        stmt.query_map([], |row| {
+        stmt.query_map([extra], |row| {
             Ok(Quote {
                 code: row.get(0)?,
                 date: parse(row, 1, NaiveDate::from_str)?,
                 close: parse(row, 2, Decimal::from_str)?,
                 class: parse(row, 3, AssetClass::from_str)?,
             })
+        })?
+        .collect()
+    }
+
+    /// Daily rates of a series (e.g. "cdi", percent per day), stored as fetched.
+    pub fn add_rates(&mut self, series: &str, rates: &[(NaiveDate, Decimal)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO rates (series, date, value) VALUES (?1, ?2, ?3)",
+            )?;
+            for (d, v) in rates {
+                stmt.execute(params![series, d.to_string(), v.to_string()])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// Oldest first.
+    pub fn rates(&self, series: &str) -> Result<Vec<(NaiveDate, Decimal)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT date, value FROM rates WHERE series = ?1 ORDER BY date")?;
+        stmt.query_map([series], |row| {
+            Ok((
+                parse(row, 0, NaiveDate::from_str)?,
+                parse(row, 1, Decimal::from_str)?,
+            ))
         })?
         .collect()
     }

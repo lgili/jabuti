@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use chrono::{Datelike, Days, Local, NaiveDate, Weekday};
-use jabuti_core::b3::{Quote, TaxYear, Trade, ledger, monthly_income, tax_year};
+use jabuti_core::b3::{
+    Quote, TaxYear, Trade, cash_flow, ledger, monthly_income, period_return, tax_year,
+};
 use jabuti_core::{Account, AccountKind, AssetClass, Holding, Snapshot, stable_id};
 use jabuti_storage::Store;
 use rust_decimal::Decimal;
@@ -17,6 +19,9 @@ use uuid::Uuid;
 use crate::{Db, MonthTotal, belongs, clear_demo, err, now_ms};
 
 const QUOTES_CHECKED: &str = "quotes_checked_at";
+/// The Ibovespa, as the ETF that tracks it (it is in the exchange's price file).
+const IBOV_PROXY: &str = "BOVA11";
+const CDI: &str = "cdi";
 
 fn account_for(owner: Option<&str>) -> Account {
     Account {
@@ -99,7 +104,7 @@ impl Prices {
     fn load(store: &Store) -> jabuti_storage::Result<Self> {
         let mut map: HashMap<String, Vec<Quote>> = HashMap::new();
         for q in store
-            .traded_price_history()?
+            .traded_price_history(IBOV_PROXY)?
             .into_iter()
             .chain(store.list_quotes()?)
         {
@@ -116,6 +121,23 @@ impl Prices {
     fn at(&self, code: &str, day: NaiveDate) -> Option<&Quote> {
         let v = self.0.get(code)?;
         v[..v.partition_point(|q| q.date <= day)].last()
+    }
+
+    /// Market value, or cost when the exchange never priced it.
+    fn value(&self, code: &str, day: NaiveDate, qty: Decimal, cost: Decimal) -> Decimal {
+        self.at(code, day)
+            .map_or(cost, |q| (q.close * qty).round_dp(2))
+    }
+
+    /// What `trades` held at the end of `day`, at that day's prices.
+    fn portfolio(&self, trades: &[Trade], day: NaiveDate) -> Decimal {
+        let until: Vec<Trade> = trades.iter().filter(|t| t.date <= day).cloned().collect();
+        ledger(&until)
+            .0
+            .iter()
+            .filter(|p| p.quantity > Decimal::ZERO)
+            .map(|p| self.value(&p.ticker, day, p.quantity, p.cost))
+            .sum()
     }
 
     /// The exchange's own classification; tickers it never listed (bonds) are other.
@@ -144,11 +166,6 @@ pub fn revalue(store: &mut Store, today: NaiveDate) -> jabuti_storage::Result<()
         let Some(mut account) = known.iter().find(|a| a.id == account_id).cloned() else {
             continue;
         };
-        let value_on = |day: NaiveDate, qty: Decimal, cost: Decimal, code: &str| {
-            prices
-                .at(code, day)
-                .map_or(cost, |q| (q.close * qty).round_dp(2))
-        };
         let (positions, _) = ledger(&trades);
         let holdings: Vec<Holding> = positions
             .into_iter()
@@ -159,7 +176,7 @@ pub fn revalue(store: &mut Store, today: NaiveDate) -> jabuti_storage::Result<()
                 name: p.ticker.clone(),
                 class: prices.class(&p.ticker),
                 quantity: Some(p.quantity),
-                value: value_on(today, p.quantity, p.cost, &p.ticker),
+                value: prices.value(&p.ticker, today, p.quantity, p.cost),
                 cost: Some(p.cost),
                 currency: "BRL".into(),
                 due_date: None,
@@ -175,13 +192,7 @@ pub fn revalue(store: &mut Store, today: NaiveDate) -> jabuti_storage::Result<()
             .iter()
             .filter(|d| **d >= first && **d < today)
             .map(|&day| {
-                let until: Vec<Trade> = trades.iter().filter(|t| t.date <= day).cloned().collect();
-                let balance = ledger(&until)
-                    .0
-                    .iter()
-                    .filter(|p| p.quantity > Decimal::ZERO)
-                    .map(|p| value_on(day, p.quantity, p.cost, &p.ticker))
-                    .sum();
+                let balance = prices.portfolio(&trades, day);
                 Snapshot {
                     account_id,
                     date: day,
@@ -262,19 +273,27 @@ fn fetch_file(agent: &ureq::Agent, day: NaiveDate) -> Result<Vec<Quote>, String>
 }
 
 /// Month-ends from the first trade until last month that have no price file stored yet.
+/// Also the first purchase day itself: the base the benchmarks are compared from.
 fn missing_month_ends(store: &Store, today: NaiveDate) -> Result<Vec<NaiveDate>, String> {
     let Some(first) = first_position(&store.list_trades().map_err(err)?) else {
         return Ok(Vec::new());
     };
-    let have: BTreeSet<(i32, u32)> = store
-        .price_history_days()
-        .map_err(err)?
+    let days = store.price_history_days().map_err(err)?;
+    // A month counts as done when it has a file from its last week.
+    let have: BTreeSet<(i32, u32)> = days
         .iter()
+        .filter(|d| (**d + Days::new(8)).month() != d.month())
         .map(|d| (d.year(), d.month()))
         .collect();
+    let mut out = Vec::new();
+    if !days
+        .iter()
+        .any(|d| *d <= first && *d + Days::new(7) >= first)
+    {
+        out.push(first);
+    }
     let this_month = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
     let mut month = NaiveDate::from_ymd_opt(first.year(), first.month(), 1).unwrap_or(first);
-    let mut out = Vec::new();
     while month < this_month {
         let next = month + chrono::Months::new(1);
         if !have.contains(&(month.year(), month.month())) {
@@ -310,7 +329,13 @@ pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
         let stale = force || now_ms() - checked >= 6 * 3600 * 1000;
         (stale, missing_month_ends(&store, today)?)
     };
-    if !stale && months.is_empty() {
+    let no_cdi =
+        db.0.lock()
+            .map_err(err)?
+            .rates(CDI)
+            .map_err(err)?
+            .is_empty();
+    if !stale && months.is_empty() && !no_cdi {
         return latest_quote(&*db.0.lock().map_err(err)?);
     }
     // Network without holding the lock; each file is stored as soon as it arrives, so an
@@ -324,6 +349,23 @@ pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
             .set_setting(QUOTES_CHECKED, &now_ms().to_string())
             .map_err(err)?;
     }
+    let (cdi_from, no_cdi) = {
+        let store = db.0.lock().map_err(err)?;
+        match store.rates(CDI).map_err(err)?.last() {
+            Some((d, _)) => (d.succ_opt(), false),
+            None => (first_position(&store.list_trades().map_err(err)?), true),
+        }
+    };
+    // The central bank's API is often down: the benchmark then waits for the next refresh.
+    if (stale || no_cdi)
+        && let Some(from) = cdi_from.filter(|f| *f < today)
+        && let Ok(rates) = fetch_cdi(&agent, from, today)
+    {
+        db.0.lock()
+            .map_err(err)?
+            .add_rates(CDI, &rates)
+            .map_err(err)?;
+    }
     for month_end in months {
         let quotes = fetch_file(&agent, month_end)?;
         db.0.lock()
@@ -334,6 +376,170 @@ pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
     let mut store = db.0.lock().map_err(err)?;
     revalue(&mut store, today).map_err(err)?;
     latest_quote(&store)
+}
+
+/// Daily CDI (percent per day) from the central bank's public series 12.
+fn fetch_cdi(
+    agent: &ureq::Agent,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<Vec<(NaiveDate, Decimal)>, String> {
+    #[derive(Deserialize)]
+    struct Row {
+        data: String,
+        valor: String,
+    }
+    let url = format!(
+        "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?formato=json&dataInicial={}&dataFinal={}",
+        from.format("%d/%m/%Y"),
+        to.format("%d/%m/%Y")
+    );
+    let mut res = agent.get(&url).call().map_err(err)?;
+    if res.status() == 404 {
+        return Ok(Vec::new()); // no business day in the range yet
+    }
+    if !res.status().is_success() {
+        return Err(format!("central bank: HTTP {}", res.status()));
+    }
+    let rows: Vec<Row> = res.body_mut().read_json().map_err(err)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| {
+            Some((
+                NaiveDate::parse_from_str(&r.data, "%d/%m/%Y").ok()?,
+                r.valor.parse().ok()?,
+            ))
+        })
+        .collect())
+}
+
+/// Returns since the first purchase, as fractions (0.12 = 12%).
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ReturnPoint {
+    date: NaiveDate,
+    portfolio: Decimal,
+    cdi: Option<Decimal>,
+    ibov: Option<Decimal>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ReturnWindow {
+    /// "ytd", "12m" or "all".
+    key: &'static str,
+    /// Where the window really starts (later than asked when history is shorter).
+    from: NaiveDate,
+    portfolio: Decimal,
+    cdi: Option<Decimal>,
+    ibov: Option<Decimal>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Performance {
+    points: Vec<ReturnPoint>,
+    windows: Vec<ReturnWindow>,
+}
+
+/// Time-weighted return of `trades` between valuation days (the month-ends with prices,
+/// and today), chained, next to the CDI and the Ibovespa over the same days.
+fn performance(
+    trades: &[Trade],
+    prices: &Prices,
+    cdi: &[(NaiveDate, Decimal)],
+    days: &[NaiveDate],
+    today: NaiveDate,
+) -> Option<Performance> {
+    // From the end of the first purchase day: the first contribution is the base, not a flow.
+    let start = first_position(trades)?;
+    let mut dates: Vec<NaiveDate> = std::iter::once(start)
+        .chain(days.iter().copied().filter(|d| *d > start && *d < today))
+        .collect();
+    dates.push(today);
+    if dates.len() < 3 {
+        return None;
+    }
+    // CDI index level on each day: the product of daily factors up to it.
+    let mut level = Decimal::ONE;
+    let cdi_level: Vec<(NaiveDate, Decimal)> = cdi
+        .iter()
+        .map(|(d, r)| {
+            level *= Decimal::ONE + r / Decimal::ONE_HUNDRED;
+            (*d, level)
+        })
+        .collect();
+    let cdi_at = |d: NaiveDate| -> Option<Decimal> {
+        let i = cdi_level.partition_point(|(day, _)| *day <= d);
+        match i {
+            0 if cdi.first().is_some_and(|(f, _)| *f > d + Days::new(5)) => None,
+            0 => Some(Decimal::ONE),
+            _ => Some(cdi_level[i - 1].1),
+        }
+    };
+    let ibov_at = |d: NaiveDate| prices.at(IBOV_PROXY, d).map(|q| q.close);
+    let (cdi0, ibov0) = (cdi_at(start), ibov_at(start));
+    let covered = |d: NaiveDate| cdi.last().is_some_and(|(l, _)| *l + Days::new(7) >= d);
+
+    let mut growth = Decimal::ONE;
+    let mut prev = (start, prices.portfolio(trades, start));
+    let mut points = vec![ReturnPoint {
+        date: start,
+        portfolio: Decimal::ZERO,
+        cdi: cdi0.map(|_| Decimal::ZERO),
+        ibov: ibov0.map(|_| Decimal::ZERO),
+    }];
+    for &d in &dates[1..] {
+        let value = prices.portfolio(trades, d);
+        let flows: Vec<(NaiveDate, Decimal)> = trades
+            .iter()
+            .filter(|t| t.date > prev.0 && t.date <= d)
+            .filter_map(|t| cash_flow(t).map(|f| (t.date, f)))
+            .collect();
+        if let Some(r) = period_return(prev, (d, value), &flows) {
+            growth *= Decimal::ONE + r;
+        }
+        prev = (d, value);
+        let rel = |a: Option<Decimal>, b: Option<Decimal>| match (a, b) {
+            (Some(a), Some(b)) if !b.is_zero() => Some((a / b - Decimal::ONE).round_dp(6)),
+            _ => None,
+        };
+        points.push(ReturnPoint {
+            date: d,
+            portfolio: (growth - Decimal::ONE).round_dp(6),
+            cdi: rel(cdi_at(d).filter(|_| covered(d)), cdi0),
+            ibov: rel(ibov_at(d), ibov0),
+        });
+    }
+
+    let window = |key: &'static str, target: NaiveDate| {
+        let first = points
+            .iter()
+            .rev()
+            .find(|p| p.date <= target)
+            .unwrap_or(&points[0]);
+        let last = points.last()?;
+        let over = |a: Option<Decimal>, b: Option<Decimal>| match (a, b) {
+            (Some(a), Some(b)) => {
+                Some(((Decimal::ONE + a) / (Decimal::ONE + b) - Decimal::ONE).round_dp(6))
+            }
+            _ => None,
+        };
+        Some(ReturnWindow {
+            key,
+            from: first.date,
+            portfolio: over(Some(last.portfolio), Some(first.portfolio))?,
+            cdi: over(last.cdi, first.cdi),
+            ibov: over(last.ibov, first.ibov),
+        })
+    };
+    let new_year = NaiveDate::from_ymd_opt(today.year() - 1, 12, 31)?;
+    let windows = [
+        window("ytd", new_year),
+        window("12m", today - chrono::Months::new(12)),
+        window("all", start),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    Some(Performance { points, windows })
 }
 
 fn latest_quote(store: &Store) -> Result<Option<NaiveDate>, String> {
@@ -360,6 +566,7 @@ pub struct InvestmentReport {
     quotes_date: Option<NaiveDate>,
     /// Tickers sold beyond what the statements show bought: a statement is missing.
     oversold: Vec<String>,
+    performance: Option<Performance>,
 }
 
 #[tauri::command]
@@ -426,6 +633,13 @@ pub fn investment_report(
         income_total,
         quotes_date: latest_quote(&store)?,
         oversold,
+        performance: performance(
+            &trades,
+            &prices,
+            &store.rates(CDI).map_err(err)?,
+            &store.price_history_days().map_err(err)?,
+            today,
+        ),
     })
 }
 
@@ -497,7 +711,12 @@ mod tests {
         let today = d(2025, 4, 15);
         assert_eq!(
             missing_month_ends(&store, today).unwrap(),
-            [d(2025, 1, 31), d(2025, 2, 28), d(2025, 3, 31)]
+            [
+                d(2025, 1, 10),
+                d(2025, 1, 31),
+                d(2025, 2, 28),
+                d(2025, 3, 31)
+            ]
         );
         store
             .add_price_history(&[q("ITSA4", d(2025, 1, 31), "11", AssetClass::Stock)])
@@ -512,7 +731,10 @@ mod tests {
         store
             .upsert_quotes(&[q("ITSA4", d(2025, 4, 14), "13", AssetClass::Stock)])
             .unwrap();
-        assert_eq!(missing_month_ends(&store, today).unwrap(), [d(2025, 3, 31)]);
+        assert_eq!(
+            missing_month_ends(&store, today).unwrap(),
+            [d(2025, 1, 10), d(2025, 3, 31)]
+        );
         revalue(&mut store, today).unwrap();
 
         let balances: Vec<(NaiveDate, String)> = store
@@ -537,5 +759,94 @@ mod tests {
             .find(|h| h.name == "RBRR11")
             .unwrap();
         assert_eq!(rbrr.class, AssetClass::Reit);
+    }
+
+    #[test]
+    fn returns_chain_month_by_month_next_to_cdi_and_ibovespa() {
+        use jabuti_core::b3::TradeKind;
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let buy = Trade {
+            id: jabuti_core::new_id(),
+            account_id: Uuid::nil(),
+            date: d(2025, 1, 10),
+            kind: TradeKind::Buy,
+            ticker: "ITSA4".into(),
+            broker: "XP".into(),
+            quantity: Decimal::from(100),
+            signed_qty: Decimal::from(100),
+            price: None,
+            value: Some(Decimal::from(1000)),
+        };
+        let q = |code: &str, date, close: i64| Quote {
+            code: code.into(),
+            date,
+            close: Decimal::from(close),
+            class: AssetClass::Stock,
+        };
+        let prices = Prices(HashMap::from([
+            (
+                "ITSA4".to_string(),
+                vec![
+                    q("ITSA4", d(2025, 1, 31), 11),
+                    q("ITSA4", d(2025, 2, 28), 12),
+                    q("ITSA4", d(2025, 3, 7), 13),
+                ],
+            ),
+            (
+                IBOV_PROXY.to_string(),
+                vec![
+                    q(IBOV_PROXY, d(2024, 12, 30), 100),
+                    q(IBOV_PROXY, d(2025, 1, 31), 105),
+                    q(IBOV_PROXY, d(2025, 2, 28), 110),
+                ],
+            ),
+        ]));
+        let cdi: Vec<(NaiveDate, Decimal)> = (0..70)
+            .map(|i| (d(2025, 1, 1) + Days::new(i), "0.04".parse().unwrap()))
+            .collect();
+        let today = d(2025, 3, 10);
+        let perf = performance(
+            &[buy],
+            &prices,
+            &cdi,
+            &[d(2025, 1, 31), d(2025, 2, 28)],
+            today,
+        )
+        .unwrap();
+        let got: Vec<(NaiveDate, String, Option<String>)> = perf
+            .points
+            .iter()
+            .map(|p| {
+                (
+                    p.date,
+                    p.portfolio.normalize().to_string(),
+                    p.ibov.map(|v| v.normalize().to_string()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (d(2025, 1, 10), "0".into(), Some("0".into())),
+                (d(2025, 1, 31), "0.1".into(), Some("0.05".into())),
+                (d(2025, 2, 28), "0.2".into(), Some("0.1".into())),
+                (today, "0.3".into(), Some("0.1".into())),
+            ]
+        );
+        // CDI: 0.04% a day compounded over the 59 days from 10 Jan to 10 Mar.
+        let want = (1.0004f64.powi(59) - 1.0) * 100.0;
+        let cdi_pct: f64 = perf.points[3]
+            .cdi
+            .unwrap()
+            .to_string()
+            .parse::<f64>()
+            .unwrap()
+            * 100.0;
+        assert!((cdi_pct - want).abs() < 0.001, "{cdi_pct} vs {want}");
+        let all = perf.windows.iter().find(|w| w.key == "all").unwrap();
+        assert_eq!(
+            (all.from, all.portfolio.normalize().to_string()),
+            (d(2025, 1, 10), "0.3".into())
+        );
     }
 }

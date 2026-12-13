@@ -2,6 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { CLASS_LABEL } from "@/components/investments";
+import { Performance } from "@/components/performance";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -218,6 +219,7 @@ export function InvestmentInsights({ owner, version }: { owner: string | null; v
           </CardContent>
         </Card>
       )}
+      {report.performance && <Performance performance={report.performance} />}
       <Income report={report} />
       {mixed ? (
         <Card className="py-5">
