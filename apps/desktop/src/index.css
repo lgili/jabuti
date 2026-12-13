@@ -138,3 +138,12 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* While the phone scans a QR code the camera is behind the page: only the scanner shows. */
+html.scanning,
+html.scanning body {
+  background: transparent !important;
+}
+html.scanning #root {
+  visibility: hidden;
+}

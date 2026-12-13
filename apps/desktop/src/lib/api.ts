@@ -307,7 +307,31 @@ export interface ConnectStart {
   connector_id: number | null;
 }
 
+export interface SyncPeer {
+  device_id: string;
+  name: string;
+  last_sync: number | null;
+}
+
+export interface SyncInvite {
+  /** The text inside the QR code; it is the key, so it is shown only on this screen. */
+  code: string;
+  svg: string;
+}
+
+export interface SyncReport {
+  peer: string;
+  received: number;
+  sent: number;
+}
+
 export const api = {
+  syncInvite: () => invoke<SyncInvite>("sync_invite"),
+  syncDevices: () => invoke<SyncPeer[]>("sync_devices"),
+  unpairDevice: (deviceId: string) => invoke<void>("unpair_device", { deviceId }),
+  pairWithMac: (code: string) => invoke<SyncReport>("pair_with_mac", { code }),
+  /** null when this phone is not paired with a Mac. */
+  syncWithMac: () => invoke<SyncReport | null>("sync_with_mac"),
   /** `owner`: a person, "shared", or null for the whole household. */
   aiAccess: () => invoke<AiAccess>("ai_access"),
   setAiAccess: (level: AiLevel) => invoke<void>("set_ai_access", { level }),

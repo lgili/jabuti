@@ -1,9 +1,11 @@
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { type Page, Sidebar } from "@/components/shell";
+import { type Page, Sidebar, TabBar } from "@/components/shell";
 import { Card, CardContent } from "@/components/ui/card";
 import { api, type Dashboard } from "@/lib/api";
 import { privacy } from "@/lib/format";
+import { isPhone } from "@/lib/platform";
 import { Overview } from "@/pages/overview";
 import {
   AccountsPage,
@@ -46,13 +48,34 @@ export default function App() {
   }, [owner]);
 
   useEffect(refresh, [refresh]);
-  // Prices for B3 positions: at most every few hours, and quietly (offline is fine).
+  // Prices for B3 positions: at most every few hours, and quietly (offline is fine). The
+  // phone gets them from the Mac.
   useEffect(() => {
+    if (isPhone) return;
     api
       .refreshQuotes(false)
       .then((date) => date && refresh())
       .catch(() => {});
   }, [refresh]);
+  // Another device synced with this one.
+  useEffect(() => {
+    const off = listen("synced", refresh);
+    return () => {
+      off.then((f) => f());
+    };
+  }, [refresh]);
+  // The phone syncs with its Mac when it opens and whenever it comes back to the front;
+  // away from home that fails quietly.
+  useEffect(() => {
+    if (!isPhone) return;
+    const run = () => {
+      api.syncWithMac().catch(() => {});
+    };
+    run();
+    const onVisible = () => document.visibilityState === "visible" && run();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
 
   const navigate = (p: Page) => {
     setPage(p);
@@ -98,9 +121,12 @@ export default function App() {
         onSync={sync}
       />
       <main ref={main} className="flex-1 overflow-y-auto">
-        {/* The top strip drags the window, like a native title bar. */}
-        <div data-tauri-drag-region className="bg-background/80 sticky top-0 z-10 h-8 backdrop-blur" />
-        <div className="mx-auto max-w-6xl space-y-6 px-8 pb-12">
+        {/* The top strip drags the window, like a native title bar; on the phone it clears the notch. */}
+        <div
+          data-tauri-drag-region
+          className="bg-background/80 sticky top-0 z-10 h-[max(env(safe-area-inset-top),0.75rem)] backdrop-blur md:h-8"
+        />
+        <div className="mx-auto max-w-6xl space-y-6 px-4 pb-28 md:px-8 md:pb-12">
           {error && (
             <Card className="border-red-500/50 py-4" role="alert">
               <CardContent className="text-sm text-red-600 dark:text-red-400">{error}</CardContent>
@@ -115,6 +141,7 @@ export default function App() {
           {props && page === "settings" && <SettingsPage {...props} />}
         </div>
       </main>
+      <TabBar page={page} onNavigate={navigate} toReview={toReview} />
     </div>
   );
 }

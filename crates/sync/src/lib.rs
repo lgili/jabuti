@@ -1,0 +1,515 @@
+//! Device sync over the local network, with no server in between.
+//!
+//! Pairing: the Mac shows a QR code with its address and a fresh 32-byte key. Every
+//! connection opens with the pairing id in the clear (which key to use), then a Noise
+//! `NNpsk0` handshake: only a device holding the key gets through, and each session has
+//! its own keys. After that the phone pulls the Mac's changes and pushes its own, a page
+//! at a time, until neither side has anything new.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use jabuti_storage::{Batch, Store, SyncPeer, schema_version};
+use serde::{Deserialize, Serialize};
+
+const NOISE: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
+const PROLOGUE: &[u8] = b"jabuti-sync-1";
+/// Noise messages are at most 64 KiB, including the 16-byte tag.
+const CHUNK: usize = 65_535 - 16;
+/// No single message may exceed this (a page of changes is far smaller).
+const MAX_MESSAGE: usize = 64 * 1024 * 1024;
+const PAGE: usize = 2_000;
+pub const DEFAULT_PORT: u16 = 47_375;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+pub enum Error {
+    Io(std::io::Error),
+    /// The handshake failed: wrong or revoked key.
+    NotPaired,
+    /// The other device runs a different version of the app.
+    Version {
+        ours: usize,
+        theirs: usize,
+    },
+    Protocol(String),
+    Storage(jabuti_storage::Error),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "network: {e}"),
+            Error::NotPaired => write!(f, "this device is not paired (pair it again)"),
+            Error::Version { .. } => write!(f, "update Jabuti on both devices to the same version"),
+            Error::Protocol(e) => write!(f, "sync: {e}"),
+            Error::Storage(e) => write!(f, "storage: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+impl From<jabuti_storage::Error> for Error {
+    fn from(e: jabuti_storage::Error) -> Self {
+        Error::Storage(e)
+    }
+}
+
+impl From<snow::Error> for Error {
+    fn from(_: snow::Error) -> Self {
+        Error::NotPaired
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(e: serde_json::Error) -> Self {
+        Error::Protocol(e.to_string())
+    }
+}
+
+/// What the QR code carries. Holding it is being paired: show it only to your phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invite {
+    /// The Mac's name, to show on the phone.
+    pub name: String,
+    /// Bonjour host name (`Mac.local`), tried before the addresses.
+    pub host: Option<String>,
+    pub addrs: Vec<String>,
+    pub port: u16,
+    /// Says which key the connection uses; not secret.
+    pub pair: String,
+    /// The shared key, hex.
+    pub key: String,
+}
+
+impl Invite {
+    /// A new pairing for `name` reachable at `host`/`addrs`.
+    pub fn new(name: &str, host: Option<String>, addrs: Vec<String>, port: u16) -> Result<Self> {
+        Ok(Self {
+            name: name.into(),
+            host,
+            addrs,
+            port,
+            pair: hex(&random::<8>()?),
+            key: hex(&random::<32>()?),
+        })
+    }
+
+    pub fn key_bytes(&self) -> Result<[u8; 32]> {
+        unhex(&self.key)
+    }
+}
+
+fn random<const N: usize>() -> Result<[u8; N]> {
+    let mut b = [0u8; N];
+    getrandom::fill(&mut b).map_err(|e| Error::Protocol(e.to_string()))?;
+    Ok(b)
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn unhex<const N: usize>(s: &str) -> Result<[u8; N]> {
+    let bytes: Vec<u8> = (0..s.len())
+        .step_by(2)
+        .map(|i| s.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok()))
+        .collect::<Option<_>>()
+        .ok_or_else(|| Error::Protocol("bad key".into()))?;
+    bytes
+        .try_into()
+        .map_err(|_| Error::Protocol("bad key".into()))
+}
+
+/// Who is on the other end, sent first by both sides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hello {
+    pub device_id: String,
+    pub name: String,
+    pub schema: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+enum Request {
+    Hello(Hello),
+    /// The server's changes after this `seq` of its log.
+    Pull {
+        after: i64,
+    },
+    Push(Batch),
+    Bye,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+enum Response {
+    Hello(Hello),
+    Batch(Batch),
+    Applied(usize),
+}
+
+/// An encrypted, framed channel.
+struct Channel {
+    stream: TcpStream,
+    noise: snow::TransportState,
+}
+
+fn write_frame(stream: &mut TcpStream, data: &[u8]) -> Result<()> {
+    stream.write_all(&(data.len() as u32).to_be_bytes())?;
+    stream.write_all(data)?;
+    Ok(())
+}
+
+fn read_frame(stream: &mut TcpStream, max: usize) -> Result<Vec<u8>> {
+    let mut len = [0u8; 4];
+    stream.read_exact(&mut len)?;
+    let len = u32::from_be_bytes(len) as usize;
+    if len > max {
+        return Err(Error::Protocol("message too large".into()));
+    }
+    let mut buf = vec![0u8; len];
+    stream.read_exact(&mut buf)?;
+    Ok(buf)
+}
+
+impl Channel {
+    fn send<T: Serialize>(&mut self, msg: &T) -> Result<()> {
+        let plain = serde_json::to_vec(msg)?;
+        // Total length first, then the message in encrypted chunks.
+        let mut header = [0u8; 64];
+        let n = self
+            .noise
+            .write_message(&(plain.len() as u64).to_be_bytes(), &mut header)?;
+        write_frame(&mut self.stream, &header[..n])?;
+        let mut out = vec![0u8; CHUNK + 16];
+        for chunk in plain.chunks(CHUNK) {
+            let n = self.noise.write_message(chunk, &mut out)?;
+            write_frame(&mut self.stream, &out[..n])?;
+        }
+        Ok(())
+    }
+
+    fn recv<T: for<'de> Deserialize<'de>>(&mut self) -> Result<T> {
+        let mut buf = vec![0u8; CHUNK + 16];
+        let frame = read_frame(&mut self.stream, 64)?;
+        let n = self.noise.read_message(&frame, &mut buf)?;
+        let total = u64::from_be_bytes(
+            buf[..n]
+                .try_into()
+                .map_err(|_| Error::Protocol("bad header".into()))?,
+        ) as usize;
+        if total > MAX_MESSAGE {
+            return Err(Error::Protocol("message too large".into()));
+        }
+        let mut plain = Vec::with_capacity(total);
+        while plain.len() < total {
+            let frame = read_frame(&mut self.stream, CHUNK + 16)?;
+            let n = self.noise.read_message(&frame, &mut buf)?;
+            plain.extend_from_slice(&buf[..n]);
+        }
+        Ok(serde_json::from_slice(&plain)?)
+    }
+}
+
+fn builder(key: &[u8; 32]) -> Result<snow::Builder<'_>> {
+    let params: snow::params::NoiseParams = NOISE.parse()?;
+    Ok(snow::Builder::new(params).psk(0, key)?.prologue(PROLOGUE)?)
+}
+
+fn hello(store: &Mutex<Store>, name: &str) -> Result<Hello> {
+    let store = store
+        .lock()
+        .map_err(|_| Error::Protocol("storage lock".into()))?;
+    Ok(Hello {
+        device_id: store.device_id()?,
+        name: name.into(),
+        schema: schema_version(),
+    })
+}
+
+fn check(theirs: &Hello) -> Result<()> {
+    if theirs.schema != schema_version() {
+        return Err(Error::Version {
+            ours: schema_version(),
+            theirs: theirs.schema,
+        });
+    }
+    Ok(())
+}
+
+fn lock(store: &Mutex<Store>) -> Result<std::sync::MutexGuard<'_, Store>> {
+    store
+        .lock()
+        .map_err(|_| Error::Protocol("storage lock".into()))
+}
+
+/// The keys this device accepts, by pairing id.
+pub trait Keys {
+    fn key(&self, pair: &str) -> Option<[u8; 32]>;
+    /// Called once the device on `pair` proved it holds the key and said who it is.
+    fn paired(&self, pair: &str, peer: &Hello);
+}
+
+/// Serves one connection from a paired device (the Mac's side). Returns who synced.
+pub fn serve(
+    mut stream: TcpStream,
+    store: &Mutex<Store>,
+    name: &str,
+    keys: &dyn Keys,
+) -> Result<Hello> {
+    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+    let pair = String::from_utf8(read_frame(&mut stream, 64)?).map_err(|_| Error::NotPaired)?;
+    let key = keys.key(&pair).ok_or(Error::NotPaired)?;
+    let mut hs = builder(&key)?.build_responder()?;
+    let mut buf = vec![0u8; 1024];
+    let msg = read_frame(&mut stream, 1024)?;
+    hs.read_message(&msg, &mut buf)?;
+    let n = hs.write_message(&[], &mut buf)?;
+    write_frame(&mut stream, &buf[..n])?;
+    let mut ch = Channel {
+        stream,
+        noise: hs.into_transport_mode()?,
+    };
+
+    let Request::Hello(peer) = ch.recv()? else {
+        return Err(Error::Protocol("expected hello".into()));
+    };
+    ch.send(&Response::Hello(hello(store, name)?))?;
+    check(&peer)?;
+    keys.paired(&pair, &peer);
+    loop {
+        match ch.recv()? {
+            Request::Pull { after } => {
+                let batch = lock(store)?.sync_changes(after, &peer.device_id, PAGE)?;
+                ch.send(&Response::Batch(batch))?;
+            }
+            Request::Push(batch) => {
+                let n = lock(store)?.sync_apply(&batch, &peer.device_id)?;
+                ch.send(&Response::Applied(n))?;
+            }
+            Request::Bye => break,
+            Request::Hello(_) => return Err(Error::Protocol("hello twice".into())),
+        }
+    }
+    let s = lock(store)?;
+    let known = s
+        .sync_peers()?
+        .into_iter()
+        .find(|p| p.device_id == peer.device_id);
+    s.save_sync_peer(&SyncPeer {
+        device_id: peer.device_id.clone(),
+        name: peer.name.clone(),
+        pulled: known.as_ref().map_or(0, |p| p.pulled),
+        pushed: known.as_ref().map_or(0, |p| p.pushed),
+        last_sync: Some(now_ms()),
+    })?;
+    Ok(peer)
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// What one sync moved.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Report {
+    pub peer: String,
+    pub received: usize,
+    pub sent: usize,
+}
+
+fn connect(invite: &Invite) -> Result<TcpStream> {
+    let mut last = None;
+    let hosts = invite.host.iter().chain(&invite.addrs);
+    for host in hosts {
+        let addrs: Vec<SocketAddr> = match (host.as_str(), invite.port).to_socket_addrs() {
+            Ok(a) => a.collect(),
+            Err(e) => {
+                last = Some(e);
+                continue;
+            }
+        };
+        for addr in addrs {
+            match TcpStream::connect_timeout(&addr, Duration::from_secs(4)) {
+                Ok(s) => return Ok(s),
+                Err(e) => last = Some(e),
+            }
+        }
+    }
+    Err(Error::Io(
+        last.unwrap_or_else(|| std::io::Error::other("no address")),
+    ))
+}
+
+/// Syncs this device with the one that issued `invite` (the phone's side): pulls its
+/// changes, then pushes ours, and remembers how far both got.
+pub fn sync_with(invite: &Invite, store: &Mutex<Store>, name: &str) -> Result<Report> {
+    let mut stream = connect(invite)?;
+    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+    write_frame(&mut stream, invite.pair.as_bytes())?;
+    let key = invite.key_bytes()?;
+    let mut hs = builder(&key)?.build_initiator()?;
+    let mut buf = vec![0u8; 1024];
+    let n = hs.write_message(&[], &mut buf)?;
+    write_frame(&mut stream, &buf[..n])?;
+    let msg = read_frame(&mut stream, 1024).map_err(|_| Error::NotPaired)?;
+    hs.read_message(&msg, &mut buf)?;
+    let mut ch = Channel {
+        stream,
+        noise: hs.into_transport_mode()?,
+    };
+
+    ch.send(&Request::Hello(hello(store, name)?))?;
+    let Response::Hello(peer) = ch.recv()? else {
+        return Err(Error::Protocol("expected hello".into()));
+    };
+    check(&peer)?;
+    let mut state = lock(store)?
+        .sync_peers()?
+        .into_iter()
+        .find(|p| p.device_id == peer.device_id)
+        .unwrap_or(SyncPeer {
+            device_id: peer.device_id.clone(),
+            name: peer.name.clone(),
+            pulled: 0,
+            pushed: 0,
+            last_sync: None,
+        });
+    let mut report = Report {
+        peer: peer.name.clone(),
+        ..Report::default()
+    };
+
+    loop {
+        ch.send(&Request::Pull {
+            after: state.pulled,
+        })?;
+        let Response::Batch(batch) = ch.recv()? else {
+            return Err(Error::Protocol("expected changes".into()));
+        };
+        if batch.up_to <= state.pulled {
+            break;
+        }
+        let mut s = lock(store)?;
+        report.received += s.sync_apply(&batch, &peer.device_id)?;
+        state.pulled = batch.up_to;
+        s.save_sync_peer(&state)?; // an interrupted sync resumes here
+    }
+    loop {
+        let batch = lock(store)?.sync_changes(state.pushed, &peer.device_id, PAGE)?;
+        if batch.up_to <= state.pushed {
+            break;
+        }
+        let up_to = batch.up_to;
+        let count = batch.changes.len();
+        ch.send(&Request::Push(batch))?;
+        let Response::Applied(_) = ch.recv()? else {
+            return Err(Error::Protocol("expected applied".into()));
+        };
+        report.sent += count;
+        state.pushed = up_to;
+        lock(store)?.save_sync_peer(&state)?;
+    }
+    ch.send(&Request::Bye)?;
+    state.name = peer.name;
+    state.last_sync = Some(now_ms());
+    lock(store)?.save_sync_peer(&state)?;
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    struct OneKey(String, [u8; 32], Mutex<Option<Hello>>);
+
+    impl Keys for OneKey {
+        fn key(&self, pair: &str) -> Option<[u8; 32]> {
+            (pair == self.0).then_some(self.1)
+        }
+        fn paired(&self, _: &str, peer: &Hello) {
+            *self.2.lock().unwrap() = Some(peer.clone());
+        }
+    }
+
+    #[test]
+    fn a_paired_phone_syncs_both_ways_and_a_stranger_does_not() {
+        let mac = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let phone = Mutex::new(Store::open_in_memory().unwrap());
+        let account = jabuti_core_account();
+        mac.lock().unwrap().upsert_account(&account).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let invite = Invite::new("Mac", None, vec!["127.0.0.1".into()], port).unwrap();
+        let keys = Arc::new(OneKey(
+            invite.pair.clone(),
+            invite.key_bytes().unwrap(),
+            Mutex::new(None),
+        ));
+        let (m, k) = (mac.clone(), keys.clone());
+        let server = std::thread::spawn(move || {
+            for stream in listener.incoming().take(3) {
+                let _ = serve(stream.unwrap(), &m, "Mac", &*k);
+            }
+        });
+
+        let report = sync_with(&invite, &phone, "iPhone").unwrap();
+        assert!(report.received > 0);
+        assert_eq!(
+            phone.lock().unwrap().list_accounts().unwrap()[0].id,
+            account.id
+        );
+        assert_eq!(keys.2.lock().unwrap().as_ref().unwrap().name, "iPhone");
+
+        // An edit on the phone reaches the Mac; a second sync moves nothing.
+        phone
+            .lock()
+            .unwrap()
+            .set_account_prefs(account.id, Some("Conta da casa"), false)
+            .unwrap();
+        let report = sync_with(&invite, &phone, "iPhone").unwrap();
+        assert_eq!((report.received, report.sent), (0, 1));
+        let names: Vec<String> = mac
+            .lock()
+            .unwrap()
+            .list_accounts()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
+        assert_eq!(names, ["Conta da casa"]);
+
+        let mut stranger = invite.clone();
+        stranger.key = hex(&[7u8; 32]);
+        assert!(matches!(
+            sync_with(&stranger, &phone, "iPhone"),
+            Err(Error::NotPaired)
+        ));
+        server.join().unwrap();
+    }
+
+    fn jabuti_core_account() -> jabuti_core::Account {
+        jabuti_core::Account {
+            id: "0193b6f0-0000-7000-8000-000000000001".parse().unwrap(),
+            name: "Conta corrente".into(),
+            institution: "Banco".into(),
+            kind: jabuti_core::AccountKind::Checking,
+            currency: "BRL".into(),
+            balance: "100.00".parse().unwrap(),
+        }
+    }
+}

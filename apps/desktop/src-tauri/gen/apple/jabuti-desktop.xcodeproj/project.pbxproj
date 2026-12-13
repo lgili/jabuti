@@ -1,0 +1,464 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1D7121CE9D74D186D0335FBE /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 876275396B678DD641221F2F /* Security.framework */; };
+		1E0B2265552CC762B31911D1 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = E6C9D1A77CEDCC30AF67607E /* main.mm */; };
+		241E6F1E8B6B99DD5E40C949 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 36B2143F819D2EA1F5E11AF3 /* Metal.framework */; };
+		26658B61C599F0860820AFBE /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7EA716D4225A0F2657561E4E /* WebKit.framework */; };
+		285171CE70D3E1B1A848127C /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E57578BA0892EBFD0252B2D6 /* CoreGraphics.framework */; };
+		4D453C4F9C84F76302B36B09 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F0A402AFEB796B99D8E799EB /* UIKit.framework */; };
+		5DE7A5A7F883F2D04BA40E49 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BC2A01DFCFE5AD41A457D23F /* QuartzCore.framework */; };
+		658733ABCDD5F97CC5584A76 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 705E172EB3599900C95173F9 /* Assets.xcassets */; };
+		761F12BDE6B6CF1B27C2D964 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2CA2F604D3F071B4062CDE93 /* MetalKit.framework */; };
+		869A836B0FFD8FCA225DAF30 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = C9AB0B3890D148C0B6D853D9 /* assets */; };
+		A683E26FDC7F0256FC0887A5 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = EAE6AE1214FB6E719F81A00B /* LaunchScreen.storyboard */; };
+		CD2AC9D3FE2231FB6743BE2B /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 2F8B2135C980C3800BB2839D /* libapp.a */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		10D3F6C0EEE5750933EEF76F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		280E313B0A9BA1BD64B201FE /* jabuti-desktop_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "jabuti-desktop_iOS.entitlements"; sourceTree = "<group>"; };
+		2CA2F604D3F071B4062CDE93 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
+		2F8B2135C980C3800BB2839D /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
+		36B2143F819D2EA1F5E11AF3 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		42D40722D6F56DD482CD0ADD /* sync.rs */ = {isa = PBXFileReference; path = sync.rs; sourceTree = "<group>"; };
+		472BB5280B2CACD20615D038 /* jabuti-desktop_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "jabuti-desktop_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		705E172EB3599900C95173F9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		7EA716D4225A0F2657561E4E /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
+		876275396B678DD641221F2F /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		9C09C7FCC7D75495E3E950D4 /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
+		BC2A01DFCFE5AD41A457D23F /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
+		C9AB0B3890D148C0B6D853D9 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
+		DAE8879BE40A223998BDAAC1 /* b3.rs */ = {isa = PBXFileReference; path = b3.rs; sourceTree = "<group>"; };
+		DD9E89CCC081E84A01E5A904 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
+		E57578BA0892EBFD0252B2D6 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
+		E611A2D9891D35E60AFC3526 /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
+		E6C9D1A77CEDCC30AF67607E /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
+		EAE6AE1214FB6E719F81A00B /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
+		F0A402AFEB796B99D8E799EB /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		9858B14D48D2BC9A31491C51 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CD2AC9D3FE2231FB6743BE2B /* libapp.a in Frameworks */,
+				285171CE70D3E1B1A848127C /* CoreGraphics.framework in Frameworks */,
+				241E6F1E8B6B99DD5E40C949 /* Metal.framework in Frameworks */,
+				761F12BDE6B6CF1B27C2D964 /* MetalKit.framework in Frameworks */,
+				5DE7A5A7F883F2D04BA40E49 /* QuartzCore.framework in Frameworks */,
+				1D7121CE9D74D186D0335FBE /* Security.framework in Frameworks */,
+				4D453C4F9C84F76302B36B09 /* UIKit.framework in Frameworks */,
+				26658B61C599F0860820AFBE /* WebKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		19083E7D61CAF24F883B1C8E /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				472BB5280B2CACD20615D038 /* jabuti-desktop_iOS.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		195D111E5887A0FC22D89D63 /* Externals */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Externals;
+			sourceTree = "<group>";
+		};
+		3770A5F6F598F42F0F88213F /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				E57578BA0892EBFD0252B2D6 /* CoreGraphics.framework */,
+				2F8B2135C980C3800BB2839D /* libapp.a */,
+				36B2143F819D2EA1F5E11AF3 /* Metal.framework */,
+				2CA2F604D3F071B4062CDE93 /* MetalKit.framework */,
+				BC2A01DFCFE5AD41A457D23F /* QuartzCore.framework */,
+				876275396B678DD641221F2F /* Security.framework */,
+				F0A402AFEB796B99D8E799EB /* UIKit.framework */,
+				7EA716D4225A0F2657561E4E /* WebKit.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		39C944A729E4DA7FA6220D1E = {
+			isa = PBXGroup;
+			children = (
+				C9AB0B3890D148C0B6D853D9 /* assets */,
+				705E172EB3599900C95173F9 /* Assets.xcassets */,
+				EAE6AE1214FB6E719F81A00B /* LaunchScreen.storyboard */,
+				195D111E5887A0FC22D89D63 /* Externals */,
+				E41B321BCFB4E0AF56838C68 /* jabuti-desktop_iOS */,
+				F93AAB0547C17FD9C759CDD9 /* Sources */,
+				9A5615C44C121F520FC09434 /* src */,
+				3770A5F6F598F42F0F88213F /* Frameworks */,
+				19083E7D61CAF24F883B1C8E /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		8349A7464D8D20B64871C3A3 /* bindings */ = {
+			isa = PBXGroup;
+			children = (
+				E611A2D9891D35E60AFC3526 /* bindings.h */,
+			);
+			path = bindings;
+			sourceTree = "<group>";
+		};
+		9A5615C44C121F520FC09434 /* src */ = {
+			isa = PBXGroup;
+			children = (
+				DAE8879BE40A223998BDAAC1 /* b3.rs */,
+				9C09C7FCC7D75495E3E950D4 /* lib.rs */,
+				DD9E89CCC081E84A01E5A904 /* main.rs */,
+				42D40722D6F56DD482CD0ADD /* sync.rs */,
+			);
+			name = src;
+			path = ../../src;
+			sourceTree = "<group>";
+		};
+		D9BDA2D0AEF31007FC8D9933 /* jabuti-desktop */ = {
+			isa = PBXGroup;
+			children = (
+				E6C9D1A77CEDCC30AF67607E /* main.mm */,
+				8349A7464D8D20B64871C3A3 /* bindings */,
+			);
+			path = "jabuti-desktop";
+			sourceTree = "<group>";
+		};
+		E41B321BCFB4E0AF56838C68 /* jabuti-desktop_iOS */ = {
+			isa = PBXGroup;
+			children = (
+				10D3F6C0EEE5750933EEF76F /* Info.plist */,
+				280E313B0A9BA1BD64B201FE /* jabuti-desktop_iOS.entitlements */,
+			);
+			path = "jabuti-desktop_iOS";
+			sourceTree = "<group>";
+		};
+		F93AAB0547C17FD9C759CDD9 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				D9BDA2D0AEF31007FC8D9933 /* jabuti-desktop */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4D1C7CDEBC71C9B592CF7555 /* jabuti-desktop_iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2D34D87A883C5C44241818AD /* Build configuration list for PBXNativeTarget "jabuti-desktop_iOS" */;
+			buildPhases = (
+				0786C3D36710D5F5C7C89B5F /* Build Rust Code */,
+				6467A06E1906EB92D2ABA20E /* Sources */,
+				757AEAEED4C721B262847080 /* Resources */,
+				9858B14D48D2BC9A31491C51 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "jabuti-desktop_iOS";
+			packageProductDependencies = (
+			);
+			productName = "jabuti-desktop_iOS";
+			productReference = 472BB5280B2CACD20615D038 /* jabuti-desktop_iOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		CD4AA4ABA96973EF6DB370E0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = D30BEA3368D79D1AE9866326 /* Build configuration list for PBXProject "jabuti-desktop" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 39C944A729E4DA7FA6220D1E;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 19083E7D61CAF24F883B1C8E /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4D1C7CDEBC71C9B592CF7555 /* jabuti-desktop_iOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		757AEAEED4C721B262847080 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				658733ABCDD5F97CC5584A76 /* Assets.xcassets in Resources */,
+				A683E26FDC7F0256FC0887A5 /* LaunchScreen.storyboard in Resources */,
+				869A836B0FFD8FCA225DAF30 /* assets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		0786C3D36710D5F5C7C89B5F /* Build Rust Code */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Rust Code";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a",
+				"$(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "pnpm tauri ios xcode-script -v --platform \"${PLATFORM_DISPLAY_NAME:?}\" --sdk-root \"${SDKROOT:?}\" --framework-search-paths \"${FRAMEWORK_SEARCH_PATHS:?}\" --header-search-paths \"${HEADER_SEARCH_PATHS:?}\" --gcc-preprocessor-definitions \"${GCC_PREPROCESSOR_DEFINITIONS:-}\" --configuration \"${CONFIGURATION:?}\" ${FORCE_COLOR} ${ARCHS:?}\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		6467A06E1906EB92D2ABA20E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1E0B2265552CC762B31911D1 /* main.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		4B475C9E154051D112A2A1F8 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ARCHS = (
+					arm64,
+				);
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "jabuti-desktop_iOS/jabuti-desktop_iOS.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_BITCODE = NO;
+				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\".\"",
+				);
+				INFOPLIST_FILE = "jabuti-desktop_iOS/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.lgili.jabuti;
+				PRODUCT_NAME = "Jabuti";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALID_ARCHS = arm64;
+			};
+			name = release;
+		};
+		52EF32D72357F8B7D742F0B3 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = release;
+		};
+		BACE32967E465B36CA2C6A85 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ARCHS = (
+					arm64,
+				);
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "jabuti-desktop_iOS/jabuti-desktop_iOS.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_BITCODE = NO;
+				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\".\"",
+				);
+				INFOPLIST_FILE = "jabuti-desktop_iOS/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.lgili.jabuti;
+				PRODUCT_NAME = "Jabuti";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALID_ARCHS = arm64;
+			};
+			name = debug;
+		};
+		D9180ED25E65CD000BEED8B1 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2D34D87A883C5C44241818AD /* Build configuration list for PBXNativeTarget "jabuti-desktop_iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BACE32967E465B36CA2C6A85 /* debug */,
+				4B475C9E154051D112A2A1F8 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		D30BEA3368D79D1AE9866326 /* Build configuration list for PBXProject "jabuti-desktop" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D9180ED25E65CD000BEED8B1 /* debug */,
+				52EF32D72357F8B7D742F0B3 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = CD4AA4ABA96973EF6DB370E0 /* Project object */;
+}

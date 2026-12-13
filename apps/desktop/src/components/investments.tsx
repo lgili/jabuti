@@ -82,9 +82,9 @@ export function Investments({
           {classes.map((c) => {
             const share = total > 0 ? (Number(c.value) / total) * 100 : 0;
             return (
-              <div key={c.class} className="grid grid-cols-[12rem_1fr_7rem_3.5rem] items-center gap-3 text-sm">
+              <div key={c.class} className="grid grid-cols-[minmax(0,1fr)_auto_3rem] items-center gap-3 text-sm sm:grid-cols-[12rem_1fr_7rem_3.5rem]">
                 <span>{CLASS_LABEL[c.class]}</span>
-                <div className="bg-muted h-2 rounded-full">
+                <div className="bg-muted hidden h-2 rounded-full sm:block">
                   <div className="h-2 rounded-full bg-[var(--chart-1)]" style={{ width: `${share}%` }} />
                 </div>
                 <span className="text-right tabular-nums">{formatMoney(c.value, currency)}</span>
@@ -108,8 +108,10 @@ export function Investments({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-4">
-                <Badge variant="secondary">{CLASS_LABEL[h.class]}</Badge>
-                <div className="w-48 text-right">
+                <Badge variant="secondary" className="hidden sm:inline-flex">
+                  {CLASS_LABEL[h.class]}
+                </Badge>
+                <div className="text-right sm:w-48">
                   <p className="font-medium tabular-nums">{formatMoney(h.value, h.currency)}</p>
                   <p className="text-xs tabular-nums">
                     <Gain h={h} />

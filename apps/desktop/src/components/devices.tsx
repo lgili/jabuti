@@ -1,0 +1,231 @@
+import { listen } from "@tauri-apps/api/event";
+import { Copy, QrCode, Smartphone } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { api, type SyncInvite, type SyncPeer } from "@/lib/api";
+import { timeAgo } from "@/lib/format";
+import { t } from "@/lib/i18n";
+import { isPhone } from "@/lib/platform";
+
+function DeviceRow({ peer, onRemoved }: { peer: SyncPeer; onRemoved: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+      <div className="flex items-center gap-3 text-sm">
+        <Smartphone className="text-muted-foreground size-4" aria-hidden />
+        <div>
+          <p className="font-medium">{peer.name}</p>
+          <p className="text-muted-foreground">
+            {peer.last_sync ? t("Synced {when}", { when: timeAgo(peer.last_sync) }) : t("Not synced yet")}
+          </p>
+        </div>
+      </div>
+      <Button
+        size="sm"
+        variant={confirm ? "destructive" : "ghost"}
+        onClick={() => (confirm ? api.unpairDevice(peer.device_id).then(onRemoved) : setConfirm(true))}
+        onBlur={() => setConfirm(false)}
+      >
+        {confirm ? t("Confirm: stop syncing") : isPhone ? t("Forget this Mac") : t("Unpair")}
+      </Button>
+    </li>
+  );
+}
+
+/** The Mac's side: show a QR code to a phone, list the phones that sync. */
+function MacDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => void }) {
+  const [invite, setInvite] = useState<SyncInvite | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    const off = listen("sync-paired", () => {
+      setInvite(null);
+      reload();
+    });
+    return () => {
+      off.then((f) => f());
+    };
+  }, [reload]);
+
+  return (
+    <CardContent className="space-y-4">
+      {devices.length > 0 && (
+        <ul className="divide-y">
+          {devices.map((d) => (
+            <DeviceRow key={d.device_id} peer={d} onRemoved={reload} />
+          ))}
+        </ul>
+      )}
+      {invite ? (
+        <div className="flex flex-wrap items-center gap-6">
+          {/* Our own SVG, made by the Rust side from the code. */}
+          <div className="rounded-lg bg-white p-2" dangerouslySetInnerHTML={{ __html: invite.svg }} />
+          <div className="max-w-sm space-y-3 text-sm">
+            <p className="font-medium">{t("On the iPhone, open Jabuti → Settings → Your Mac, then scan this code or paste it.")}</p>
+            <p className="text-muted-foreground">
+              {t("Both need the same Wi-Fi. The code is a key: show it only to your own phone.")}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => navigator.clipboard.writeText(invite.code).then(() => setCopied(true))}
+              >
+                <Copy /> {copied ? t("Copied") : t("Copy code")}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setInvite(null)}>
+                {t("Cancel")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <p className="text-muted-foreground max-w-md text-sm">
+            {t("Jabuti on your iPhone syncs straight with this Mac over your Wi-Fi: no account, no server in between.")}
+          </p>
+          <Button
+            size="sm"
+            onClick={() => {
+              setCopied(false);
+              setError(null);
+              api.syncInvite().then(setInvite).catch((e) => setError(String(e)));
+            }}
+          >
+            <Smartphone /> {devices.length ? t("Pair another iPhone") : t("Pair iPhone")}
+          </Button>
+        </div>
+      )}
+      {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+    </CardContent>
+  );
+}
+
+/** The camera fills the screen behind a frame; the page underneath is hidden meanwhile. */
+function Scanner({ onCode, onClose }: { onCode: (code: string) => void; onClose: (error?: string) => void }) {
+  // One scan per opening, whatever the parent re-renders.
+  const done = useRef({ onCode, onClose });
+  done.current = { onCode, onClose };
+  useEffect(() => {
+    let live = true;
+    const html = document.documentElement;
+    (async () => {
+      const scanner = await import("@tauri-apps/plugin-barcode-scanner");
+      let allowed = await scanner.checkPermissions();
+      if (allowed !== "granted") allowed = await scanner.requestPermissions();
+      if (allowed !== "granted") return done.current.onClose(t("Jabuti can't use the camera: allow it in the iPhone's Settings, or paste the code."));
+      html.classList.add("scanning");
+      const result = await scanner.scan({ windowed: true, formats: [scanner.Format.QRCode] });
+      if (live) done.current.onCode(result.content);
+    })()
+      .catch((e) => live && done.current.onClose(String(e) === "cancelled" ? undefined : String(e)))
+      .finally(() => html.classList.remove("scanning"));
+    return () => {
+      live = false;
+      html.classList.remove("scanning");
+      import("@tauri-apps/plugin-barcode-scanner").then((s) => s.cancel()).catch(() => {});
+    };
+  }, []);
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-8 bg-black/40 p-8 text-white">
+      <p className="text-center text-sm font-medium">{t("Point at the code on the Mac's screen")}</p>
+      <div className="aspect-square w-64 rounded-3xl border-4 border-white/90" aria-hidden />
+      <Button variant="secondary" onClick={() => onClose()}>
+        {t("Cancel")}
+      </Button>
+    </div>,
+    document.body,
+  );
+}
+
+/** The phone's side: scan (or paste) the Mac's code once, then sync. */
+function PhoneDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => void }) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const run = (p: Promise<unknown>) => {
+    setBusy(true);
+    setMessage(null);
+    p.then(reload)
+      .catch((e) => setMessage(String(e)))
+      .finally(() => setBusy(false));
+  };
+
+  if (devices.length === 0)
+    return (
+      <CardContent className="space-y-3">
+        {scanning && (
+          <Scanner
+            onCode={(code) => {
+              setScanning(false);
+              run(api.pairWithMac(code));
+            }}
+            onClose={(error) => {
+              setScanning(false);
+              if (error) setMessage(error);
+            }}
+          />
+        )}
+        <p className="text-muted-foreground text-sm">
+          {t("On the Mac, open Jabuti → Settings → Pair iPhone, then scan the code it shows.")}
+        </p>
+        <Button size="sm" disabled={busy} onClick={() => setScanning(true)}>
+          <QrCode /> {busy ? t("Pairing…") : t("Scan the Mac's code")}
+        </Button>
+        <p className="text-muted-foreground pt-2 text-xs">
+          {t("Or paste it: copied on the Mac, it reaches this iPhone's clipboard when both use the same Apple ID.")}
+        </p>
+        <textarea
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          placeholder={t("Pairing code")}
+          aria-label={t("Pairing code")}
+          rows={3}
+          className="border-input bg-background w-full rounded-md border p-2 font-mono text-xs"
+        />
+        <Button size="sm" disabled={busy || !code.trim()} onClick={() => run(api.pairWithMac(code))}>
+          {busy ? t("Pairing…") : t("Pair with Mac")}
+        </Button>
+        {message && <p className="text-sm text-red-600 dark:text-red-400">{message}</p>}
+      </CardContent>
+    );
+  return (
+    <CardContent className="space-y-3">
+      <ul className="divide-y">
+        {devices.map((d) => (
+          <DeviceRow key={d.device_id} peer={d} onRemoved={reload} />
+        ))}
+      </ul>
+      <Button size="sm" disabled={busy} onClick={() => run(api.syncWithMac())}>
+        {busy ? t("Syncing…") : t("Sync now")}
+      </Button>
+      {message && <p className="text-sm text-red-600 dark:text-red-400">{message}</p>}
+    </CardContent>
+  );
+}
+
+export function Devices() {
+  const [devices, setDevices] = useState<SyncPeer[]>([]);
+  const reload = useCallback(() => {
+    api.syncDevices().then(setDevices).catch(() => setDevices([]));
+  }, []);
+  useEffect(reload, [reload]);
+  useEffect(() => {
+    const off = listen("synced", reload);
+    return () => {
+      off.then((f) => f());
+    };
+  }, [reload]);
+
+  return (
+    <section className="space-y-3">
+      <h2 className="text-muted-foreground text-sm font-medium">{isPhone ? t("Your Mac") : t("iPhone")}</h2>
+      <Card>{isPhone ? <PhoneDevices devices={devices} reload={reload} /> : <MacDevices devices={devices} reload={reload} />}</Card>
+    </section>
+  );
+}

@@ -1,4 +1,4 @@
-import { ArrowRight, CreditCard, Landmark, Repeat, Sparkles, TrendingDown, TrendingUp, Upload, Wallet } from "lucide-react";
+import { ArrowRight, CreditCard, Landmark, Laptop, Repeat, Sparkles, TrendingDown, TrendingUp, Upload, Wallet } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { Amount } from "@/components/amount";
@@ -14,6 +14,7 @@ import { Card } from "@/components/ui/card";
 import { api, type Dashboard, type TransactionRow } from "@/lib/api";
 import { formatDate, formatMoney, isNegative } from "@/lib/format";
 import { locale, t, tName } from "@/lib/i18n";
+import { isPhone } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 /** The currency most of the money is in: BRL when present. */
@@ -77,7 +78,27 @@ function SectionCard({ title, action, onAction, children }: { title: string; act
 }
 
 function Welcome({ data, onNavigate, onDemo, onImported }: { data: Dashboard; onNavigate: (p: Page) => void; onDemo: () => void; onImported: () => void }) {
-  const options: [typeof Landmark, string, string, ReactNode][] = [
+  const demo: [typeof Landmark, string, string, ReactNode] = [
+    Sparkles,
+    t("Try it with demo data"),
+    t("Fake accounts and a year of history, to see everything Jabuti does."),
+    <Button size="sm" variant="outline" onClick={onDemo}>
+      {t("Load demo data")}
+    </Button>,
+  ];
+  // The phone shows what the Mac has: banks and statements are set up there.
+  const phone: [typeof Landmark, string, string, ReactNode][] = [
+    [
+      Laptop,
+      t("Pair with your Mac"),
+      t("Everything Jabuti on your Mac knows, on this iPhone, synced over your Wi-Fi."),
+      <Button size="sm" onClick={() => onNavigate("settings")}>
+        {t("Pair with Mac")}
+      </Button>,
+    ],
+    demo,
+  ];
+  const options: [typeof Landmark, string, string, ReactNode][] = isPhone ? phone : [
     [
       Landmark,
       t("Connect your bank"),
@@ -92,22 +113,19 @@ function Welcome({ data, onNavigate, onDemo, onImported }: { data: Dashboard; on
       t("An OFX or CSV file exported from your bank's app or website."),
       <ImportStatement accounts={data.accounts} onImported={onImported} />,
     ],
-    [
-      Sparkles,
-      t("Try it with demo data"),
-      t("Fake accounts and a year of history, to see everything Jabuti does."),
-      <Button size="sm" variant="outline" onClick={onDemo}>
-        {t("Load demo data")}
-      </Button>,
-    ],
+    demo,
   ];
   return (
     <div className="mx-auto max-w-3xl space-y-8 py-10 text-center">
       <div className="space-y-2">
         <h1 className="text-3xl font-semibold tracking-tight">{t("Welcome to Jabuti")}</h1>
-        <p className="text-muted-foreground">{t("Your money and investments in one place, on your computer. Start in one of three ways:")}</p>
+        <p className="text-muted-foreground">
+          {isPhone
+            ? t("Your money and investments in one place, kept on your devices.")
+            : t("Your money and investments in one place, on your computer. Start in one of three ways:")}
+        </p>
       </div>
-      <div className="grid gap-4 text-left sm:grid-cols-3">
+      <div className={cn("grid gap-4 text-left", !isPhone && "sm:grid-cols-3")}>
         {options.map(([Icon, title, body, action]) => (
           <Card key={title} className="gap-3 p-5">
             <span className="bg-accent text-primary flex size-9 items-center justify-center rounded-lg">

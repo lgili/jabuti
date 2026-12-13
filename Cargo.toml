@@ -14,6 +14,7 @@ jabuti-storage = { path = "crates/storage" }
 jabuti-pluggy = { path = "crates/pluggy" }
 jabuti-import = { path = "crates/import" }
 jabuti-mcp = { path = "crates/mcp" }
+jabuti-sync = { path = "crates/sync" }
 rust_decimal = { version = "1.43", features = ["serde"] }
 uuid = { version = "1.29", features = ["v5", "v7", "serde"] }
 chrono = { version = "0.4.46", default-features = false, features = ["std", "serde", "clock"] }

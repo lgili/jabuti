@@ -8,7 +8,8 @@ dist/
 .vite/
 
 # Tauri
-**/src-tauri/gen/
+# Generated on every build; the iOS project in gen/apple is kept.
+**/src-tauri/gen/schemas/
 
 # Local data and secrets (never commit personal finance data)
 *.db

@@ -23,6 +23,7 @@ use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
 mod b3;
+mod sync;
 
 struct Db(Mutex<Store>);
 /// Where the daily database copies go.
@@ -1142,8 +1143,11 @@ fn export_data(app: AppHandle, db: State<'_, Db>, format: String) -> Result<Stri
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    // The phone scans the Mac's pairing code.
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    builder
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -1155,9 +1159,17 @@ pub fn run() {
             }
             app.manage(Db(Mutex::new(store)));
             app.manage(BackupDir(backups));
+            app.manage(sync::Pairing::default());
+            #[cfg(desktop)]
+            sync::start(app.handle());
             // Built here, not from config, to route window.open: bank/Google logins opened by the
             // Pluggy widget go to the real browser, where passkeys work and Google trusts the page.
+            // The phone's window is the whole screen: the Mac's sizes and title bar don't apply.
+            #[cfg(mobile)]
+            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default()).build()?;
+            #[cfg(desktop)]
             let config = app.config().app.windows[0].clone();
+            #[cfg(desktop)]
             tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
                 .on_new_window(|url, _| {
                     if url.scheme() == "https" {
@@ -1169,6 +1181,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            sync::sync_invite,
+            sync::sync_devices,
+            sync::unpair_device,
+            sync::pair_with_mac,
+            sync::sync_with_mac,
             dashboard,
             load_demo_data,
             add_connection,

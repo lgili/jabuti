@@ -253,6 +253,11 @@ ALTER TABLE rates ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
 "#,
 ];
 
+/// Devices sync only when both run the same schema.
+pub fn schema_version() -> usize {
+    MIGRATIONS.len()
+}
+
 /// From this migration on, writes are logged for device sync.
 const SYNC_MIGRATION: usize = 18;
 

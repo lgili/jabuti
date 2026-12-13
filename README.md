@@ -1,6 +1,6 @@
 # Jabuti 🐢
 
-**Local-first money & investments app with your own AI — Mac today, iPhone and self-hosted next.**
+**Local-first money & investments app with your own AI — Mac and iPhone, self-hosted next.**
 First-class Brazil: Open Finance bank sync, B3 investments and income tax (IR).
 
 > Like the jabuti (a Brazilian tortoise): slow and steady wins, it carries its home on its
@@ -61,6 +61,24 @@ statement. Real data replaces the demo.
 The price file lists every instrument traded that day, so downloading it tells nobody what
 you own.
 
+## iPhone
+
+The iPhone app syncs straight with the Mac over your Wi-Fi: no account, no server in
+between. On the Mac, Settings → Pair iPhone shows a QR code; scan it in the iPhone app
+(Settings → Your Mac) once. From then on the phone syncs whenever it opens at home.
+
+- The code holds a fresh 32-byte key, kept in the Keychain on both devices. Connections
+  use the Noise protocol (`NNpsk0`, ChaCha20-Poly1305): without the key nothing gets
+  through, and every session has its own keys.
+- Every change is logged per row; each side sends what the other hasn't seen yet. When the
+  same row changed on both, the later edit wins. Deletions sync too.
+- Banks, statements and B3 imports are set up on the Mac; the phone shows and edits the
+  result (categories, notes, budgets).
+- Both devices need the same Jabuti version; an older one is asked to update.
+
+The iPhone app isn't on the App Store yet: build it with `pnpm tauri ios dev` (Xcode and an
+Apple developer account for a real device).
+
 ## B3 investments and income tax
 
 ![Investments: allocation by class and positions](docs/screenshots/investments.png)
@@ -103,7 +121,7 @@ It opens the database read-only and checks the level on every call, so switching
 
 ## Roadmap
 
-- iPhone app, syncing with the Mac without a central server
+- iPhone app on the App Store and TestFlight
 - Self-hosted web version
 - Day trades and carried losses in the tax report
 
@@ -123,7 +141,8 @@ crates/storage   SQLite storage and migrations
 crates/import    statements: OFX, CSV, B3 spreadsheets, B3 daily prices
 crates/pluggy    Open Finance client (Pluggy)
 crates/mcp       read-only MCP server (stdio)
-apps/desktop     Tauri shell + React UI
+crates/sync      Mac ↔ iPhone sync over the local network (Noise)
+apps/desktop     Tauri shell (macOS and iOS) + React UI
 docs/adr         architecture decisions
 ```
 

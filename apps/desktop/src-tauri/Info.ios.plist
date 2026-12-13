@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- iOS asks before an app talks to devices on the home network: the iPhone syncs straight with the Mac. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Jabuti syncs with Jabuti on your Mac over your Wi-Fi. Nothing goes to the internet.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>To scan the pairing code shown by Jabuti on your Mac.</string>
+</dict>
+</plist>

@@ -97,7 +97,7 @@ export function Sidebar({
   onSync: () => void;
 }) {
   return (
-    <aside className="bg-sidebar border-sidebar-border flex w-60 shrink-0 flex-col border-r">
+    <aside className="bg-sidebar border-sidebar-border hidden w-60 shrink-0 flex-col border-r md:flex">
       {/* Room for the macOS traffic lights; dragging here moves the window. */}
       <div data-tauri-drag-region className="h-11 shrink-0" />
       <div className="flex items-center gap-2.5 px-5 pb-5">
@@ -166,6 +166,44 @@ export function Sidebar({
         />
       </div>
     </aside>
+  );
+}
+
+const TABS: Page[] = ["overview", "transactions", "investments", "accounts", "settings"];
+
+/** The phone's navigation: five tabs at the bottom (budget and subscriptions open from Home). */
+export function TabBar({ page, onNavigate, toReview }: { page: Page; onNavigate: (p: Page) => void; toReview: number }) {
+  const items: [Page, string, LucideIcon][] = [...NAV, ["settings", t("Settings"), Settings]];
+  return (
+    <nav
+      aria-label={t("Main")}
+      className="bg-sidebar/95 border-sidebar-border fixed inset-x-0 bottom-0 z-20 flex border-t pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+    >
+      {items
+        .filter(([id]) => TABS.includes(id))
+        .map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onNavigate(id)}
+            aria-current={page === id ? "page" : undefined}
+            className={cn(
+              "flex min-h-12 flex-1 flex-col items-center justify-center gap-1 pt-2 pb-1 text-[11px] outline-none",
+              page === id ? "text-sidebar-primary font-medium" : "text-muted-foreground",
+            )}
+          >
+            <span className="relative">
+              <Icon className="size-5" aria-hidden />
+              {id === "transactions" && toReview > 0 && (
+                <span className="bg-sidebar-primary text-sidebar-primary-foreground absolute -top-1.5 -right-3 rounded-full px-1 text-[10px] tabular-nums">
+                  {toReview}
+                </span>
+              )}
+            </span>
+            {label}
+          </button>
+        ))}
+    </nav>
   );
 }
 

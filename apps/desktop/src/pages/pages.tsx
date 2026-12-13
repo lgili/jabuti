@@ -16,9 +16,11 @@ import { InvestmentInsights } from "@/components/tax-report";
 import { Transactions } from "@/components/transactions";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Devices } from "@/components/devices";
 import { YourData } from "@/components/your-data";
 import type { Dashboard } from "@/lib/api";
 import { lang, setLang, t } from "@/lib/i18n";
+import { isPhone } from "@/lib/platform";
 import { getTheme, setTheme, type ThemePref } from "@/lib/theme";
 
 function Empty({ icon: Icon, title, children }: { icon: typeof Repeat; title: string; children: ReactNode }) {
@@ -90,7 +92,7 @@ export function InvestmentsPage({ data, owner, onChanged }: Props) {
       <PageHeader
         title={t("Investments")}
         description={t("Positions from your institutions and your B3 statements, at the exchange's latest close.")}
-        actions={<B3Import people={data.people} owner={owner} onImported={onChanged} />}
+        actions={!isPhone && <B3Import people={data.people} owner={owner} onImported={onChanged} />}
       />
       {data.holdings.length > 0 ? (
         <Investments holdings={data.holdings} allocation={data.allocation} totals={data.investments_total} />
@@ -113,12 +115,13 @@ export function AccountsPage({ data, onChanged }: Props) {
       <PageHeader
         title={t("Accounts")}
         description={t("Your banks, cards and balances.")}
-        actions={<ImportStatement accounts={data.accounts} onImported={onChanged} />}
+        actions={!isPhone && <ImportStatement accounts={data.accounts} onImported={onChanged} />}
       />
       {data.accounts.length > 0 && (
         <NetWorth netWorth={data.net_worth} history={data.history} changes={data.changes} />
       )}
-      <Connections connections={data.connections} onChanged={onChanged} />
+      {/* Banks connect on the Mac, which keeps their keys; the phone gets the result. */}
+      {!isPhone && <Connections connections={data.connections} onChanged={onChanged} />}
       {visible && (
         <Accounts
           accounts={data.accounts}
@@ -171,6 +174,8 @@ export function SettingsPage({ data, onChanged }: Props) {
   return (
     <div className="space-y-8">
       <PageHeader title={t("Settings")} />
+      {/* On the phone, the Mac it syncs with matters most; files and the AI server live on the Mac. */}
+      {isPhone && <Devices />}
       <section className="space-y-3">
         <h2 className="text-muted-foreground text-sm font-medium">{t("Appearance")}</h2>
         <Card className="divide-y py-0">
@@ -206,7 +211,8 @@ export function SettingsPage({ data, onChanged }: Props) {
         <h2 className="text-muted-foreground text-sm font-medium">{t("Categorization")}</h2>
         <Rules rules={data.rules} categories={data.categories} onChanged={onChanged} />
       </section>
-      <YourData />
+      {!isPhone && <Devices />}
+      {!isPhone && <YourData />}
     </div>
   );
 }

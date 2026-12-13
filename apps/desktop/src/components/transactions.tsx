@@ -193,7 +193,8 @@ export function Transactions({
                   {dayLabel(t.date)}
                 </h3>
               )}
-              <div className="group flex items-center gap-4 px-6 py-3">
+              {/* Phone: description and amount on one line, the controls under them. */}
+              <div className="group flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-6">
                 <CategoryIcon category={t.category_id ? categoryById.get(t.category_id) : undefined} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{t.description}</p>
@@ -202,13 +203,14 @@ export function Transactions({
                     {t.note && <span className="text-foreground"> · {t.note}</span>}
                   </p>
                 </div>
+                <div className="flex items-center gap-2 max-sm:order-2 max-sm:basis-full max-sm:pl-12 sm:contents">
                 {t.installment && <Badge variant="outline">{t.installment}</Badge>}
                 {t.pending && <Badge variant="outline">{tr("Pending")}</Badge>}
                 <Button
                   size="icon"
                   variant="ghost"
                   aria-label={t.note ? tr("Edit note") : tr("Add note")}
-                  className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                  className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 max-sm:order-last max-sm:opacity-100"
                   onClick={() => setNoteFor(noteFor === t.id ? null : t.id)}
                 >
                   <NotebookPen />
@@ -229,7 +231,12 @@ export function Transactions({
                   onChange={(id) => setCategory(t, id)}
                   allowNone
                 />
-                <Amount value={t.amount} currency={t.currency} className="w-32 text-right text-sm font-medium" />
+                </div>
+                <Amount
+                  value={t.amount}
+                  currency={t.currency}
+                  className="text-right text-sm font-medium whitespace-nowrap max-sm:order-1 sm:w-32"
+                />
               </div>
               {noteFor === t.id && (
                 <NoteEditor
