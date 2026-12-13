@@ -46,6 +46,13 @@ export default function App() {
   }, [owner]);
 
   useEffect(refresh, [refresh]);
+  // Prices for B3 positions: at most every few hours, and quietly (offline is fine).
+  useEffect(() => {
+    api
+      .refreshQuotes(false)
+      .then((date) => date && refresh())
+      .catch(() => {});
+  }, [refresh]);
 
   const navigate = (p: Page) => {
     setPage(p);
@@ -56,6 +63,7 @@ export default function App() {
     setSyncing(true);
     api
       .syncAll()
+      .then(() => api.refreshQuotes(false))
       .catch((e) => setError(String(e)))
       .finally(() => {
         setSyncing(false);

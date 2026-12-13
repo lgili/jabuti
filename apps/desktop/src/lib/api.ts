@@ -94,6 +94,46 @@ export type AssetClass =
   | "crypto"
   | "other";
 
+export interface B3Outcome {
+  added: number;
+  known: number;
+  skipped: number;
+  rejected: string[];
+}
+
+export type TradeKind =
+  | "buy"
+  | "sell"
+  | "dividend"
+  | "jcp"
+  | "fii_income"
+  | "other_income"
+  | "transfer"
+  | "bonus"
+  | "fraction"
+  | "split"
+  | "reverse_split"
+  | "subscription"
+  | "other";
+
+export interface TaxYear {
+  year: number;
+  /** What was held on 31 December, at cost. */
+  holdings: { ticker: string; class: AssetClass; quantity: string; cost: string }[];
+  income: { ticker: string; kind: TradeKind; total: string }[];
+  months: { month: number; class: AssetClass; sales: string; gain: string; exempt: boolean }[];
+}
+
+export interface InvestmentReport {
+  years: number[];
+  owners: string[];
+  tax: TaxYear | null;
+  income: { month: string; total: string }[];
+  income_total: string;
+  quotes_date: string | null;
+  oversold: string[];
+}
+
 export interface Holding {
   id: string;
   account_id: string;
@@ -279,6 +319,11 @@ export const api = {
   backupInfo: () => invoke<BackupInfo>("backup_info"),
   openBackups: () => invoke<void>("open_backups"),
   exportData: (format: "csv" | "json") => invoke<string>("export_data", { format }),
+  importB3: (owner: string | null, files: { name: string; bytes: number[] }[]) =>
+    invoke<B3Outcome>("import_b3", { owner, files }),
+  refreshQuotes: (force: boolean) => invoke<string | null>("refresh_quotes", { force }),
+  investmentReport: (owner: string | null, year: number | null) =>
+    invoke<InvestmentReport>("investment_report", { owner, year }),
   importFile: (fileName: string, bytes: number[], csv: CsvTarget | null) =>
     invoke<ImportOutcome>("import_file", { fileName, bytes, csv }),
   setBudget: (categoryId: string, currency: string, amount: string) =>

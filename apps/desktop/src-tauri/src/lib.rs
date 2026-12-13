@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
+mod b3;
+
 struct Db(Mutex<Store>);
 /// Where the daily database copies go.
 struct BackupDir(PathBuf);
@@ -1175,7 +1177,10 @@ pub fn run() {
             delete_rule,
             set_budget,
             delete_budget,
-            import_file
+            import_file,
+            b3::import_b3,
+            b3::refresh_quotes,
+            b3::investment_report
         ])
         .run(tauri::generate_context!())
         .expect("error while running Jabuti");

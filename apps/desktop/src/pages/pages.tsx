@@ -2,6 +2,7 @@ import { Monitor, Moon, Repeat, Sun, TrendingUp } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { Accounts } from "@/components/accounts";
+import { B3Import } from "@/components/b3-import";
 import { Connections } from "@/components/connections";
 import { ImportStatement } from "@/components/import-statement";
 import { Investments } from "@/components/investments";
@@ -11,6 +12,7 @@ import type { Page } from "@/components/shell";
 import { PageHeader } from "@/components/shell";
 import { Spending } from "@/components/spending";
 import { Subscriptions } from "@/components/subscriptions";
+import { InvestmentInsights } from "@/components/tax-report";
 import { Transactions } from "@/components/transactions";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -82,17 +84,24 @@ export function SubscriptionsPage({ data }: Props) {
   );
 }
 
-export function InvestmentsPage({ data }: Props) {
+export function InvestmentsPage({ data, owner, onChanged }: Props) {
   return (
     <div className="space-y-6">
-      <PageHeader title={t("Investments")} description={t("Positions as your institutions report them.")} />
+      <PageHeader
+        title={t("Investments")}
+        description={t("Positions from your institutions and your B3 statements, at the exchange's latest close.")}
+        actions={<B3Import people={data.people} owner={owner} onImported={onChanged} />}
+      />
       {data.holdings.length > 0 ? (
         <Investments holdings={data.holdings} allocation={data.allocation} totals={data.investments_total} />
       ) : (
         <Empty icon={TrendingUp} title={t("No investments yet")}>
-          {t("Investments show up here when the institution that holds them is connected through Meu Pluggy. B3 import is coming.")}
+          {t(
+            "Import your statements from the B3 investor area (Extratos → Movimentação or Negociação → download in Excel), or connect the institution through Meu Pluggy.",
+          )}
         </Empty>
       )}
+      <InvestmentInsights owner={owner} version={data} />
     </div>
   );
 }

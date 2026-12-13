@@ -11,6 +11,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod b3;
 pub mod budgets;
 pub mod categories;
 pub mod demo;

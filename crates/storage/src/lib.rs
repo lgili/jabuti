@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use std::collections::HashSet;
 
+use jabuti_core::b3::{Quote, Trade, TradeKind};
 use jabuti_core::categories::{RETIRED_RULES, categorize, defaults, from_pluggy};
 use jabuti_core::{
     Account, AccountKind, AssetClass, BankConnection, Budget, CardBill, Category, CategoryKind,
@@ -185,6 +186,30 @@ ALTER TABLE account_prefs ADD COLUMN owner TEXT;
 CREATE TABLE settings (
     key        TEXT PRIMARY KEY,
     value      TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+"#,
+    r#"
+CREATE TABLE trades (
+    id         TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id),
+    date       TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    ticker     TEXT NOT NULL,
+    broker     TEXT NOT NULL,
+    quantity   TEXT NOT NULL,
+    signed_qty TEXT NOT NULL,
+    price      TEXT,
+    value      TEXT,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+) STRICT;
+CREATE INDEX trades_account ON trades(account_id);
+CREATE TABLE quotes (
+    code       TEXT PRIMARY KEY,
+    date       TEXT NOT NULL,
+    close      TEXT NOT NULL,
+    class      TEXT NOT NULL,
     updated_at INTEGER NOT NULL
 ) STRICT;
 "#,
@@ -650,6 +675,108 @@ impl Store {
             )?;
         }
         tx.commit()
+    }
+
+    /// Adds trades from a B3 statement; ones already stored are left alone. Returns how
+    /// many were new.
+    pub fn import_trades(&mut self, trades: &[Trade]) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let mut added = 0;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO trades
+                    (id, account_id, date, kind, ticker, broker, quantity, signed_qty, price, value, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )?;
+            let now = now_ms();
+            for t in trades {
+                added += stmt.execute(params![
+                    t.id.to_string(),
+                    t.account_id.to_string(),
+                    t.date.to_string(),
+                    t.kind.as_str(),
+                    t.ticker,
+                    t.broker,
+                    t.quantity.to_string(),
+                    t.signed_qty.to_string(),
+                    t.price.map(|d| d.to_string()),
+                    t.value.map(|d| d.to_string()),
+                    now
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(added)
+    }
+
+    /// Every trade of accounts that still exist, oldest first.
+    pub fn list_trades(&self) -> Result<Vec<Trade>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.account_id, t.date, t.kind, t.ticker, t.broker, t.quantity, t.signed_qty, t.price, t.value
+             FROM trades t JOIN accounts a ON a.id = t.account_id
+             WHERE t.deleted_at IS NULL AND a.deleted_at IS NULL
+             ORDER BY t.date",
+        )?;
+        let opt_dec = |row: &Row, i| -> Result<Option<Decimal>> {
+            match row.get::<_, Option<String>>(i)? {
+                Some(_) => Ok(Some(parse(row, i, Decimal::from_str)?)),
+                None => Ok(None),
+            }
+        };
+        stmt.query_map([], |row| {
+            Ok(Trade {
+                id: parse(row, 0, Uuid::parse_str)?,
+                account_id: parse(row, 1, Uuid::parse_str)?,
+                date: parse(row, 2, NaiveDate::from_str)?,
+                kind: parse(row, 3, TradeKind::from_str)?,
+                ticker: row.get(4)?,
+                broker: row.get(5)?,
+                quantity: parse(row, 6, Decimal::from_str)?,
+                signed_qty: parse(row, 7, Decimal::from_str)?,
+                price: opt_dec(row, 8)?,
+                value: opt_dec(row, 9)?,
+            })
+        })?
+        .collect()
+    }
+
+    /// Keeps the latest close per code (an older file never overwrites a newer price).
+    pub fn upsert_quotes(&mut self, quotes: &[Quote]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO quotes (code, date, close, class, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(code) DO UPDATE SET date = excluded.date, close = excluded.close,
+                    class = excluded.class, updated_at = excluded.updated_at
+                 WHERE excluded.date >= quotes.date",
+            )?;
+            let now = now_ms();
+            for q in quotes {
+                stmt.execute(params![
+                    q.code,
+                    q.date.to_string(),
+                    q.close.to_string(),
+                    q.class.as_str(),
+                    now
+                ])?;
+            }
+        }
+        tx.commit()
+    }
+
+    pub fn list_quotes(&self) -> Result<Vec<Quote>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT code, date, close, class FROM quotes")?;
+        stmt.query_map([], |row| {
+            Ok(Quote {
+                code: row.get(0)?,
+                date: parse(row, 1, NaiveDate::from_str)?,
+                close: parse(row, 2, Decimal::from_str)?,
+                class: parse(row, 3, AssetClass::from_str)?,
+            })
+        })?
+        .collect()
     }
 
     /// Current holdings, largest first.
@@ -1217,6 +1344,39 @@ fn now_ms() -> i64 {
 mod tests {
     use super::*;
     use jabuti_core::demo;
+
+    #[test]
+    fn trades_import_once_and_quotes_never_go_back_in_time() {
+        use jabuti_core::b3::Quote;
+        let mut store = Store::open_in_memory().unwrap();
+        let a = demo::accounts().remove(0);
+        store.upsert_account(&a).unwrap();
+        let trade = Trade {
+            id: new_id(),
+            account_id: a.id,
+            date: NaiveDate::from_ymd_opt(2025, 3, 10).unwrap(),
+            kind: TradeKind::Buy,
+            ticker: "PETR4".into(),
+            broker: "XP".into(),
+            quantity: Decimal::from(100),
+            signed_qty: Decimal::from(100),
+            price: Some("35.5".parse().unwrap()),
+            value: None,
+        };
+        assert_eq!(store.import_trades(&[trade.clone()]).unwrap(), 1);
+        assert_eq!(store.import_trades(&[trade.clone()]).unwrap(), 0);
+        assert_eq!(store.list_trades().unwrap(), [trade]);
+
+        let q = |day, close: &str| Quote {
+            code: "PETR4".into(),
+            date: NaiveDate::from_ymd_opt(2026, 12, day).unwrap(),
+            close: close.parse().unwrap(),
+            class: AssetClass::Stock,
+        };
+        store.upsert_quotes(&[q(11, "39.79")]).unwrap();
+        store.upsert_quotes(&[q(10, "38.00")]).unwrap();
+        assert_eq!(store.list_quotes().unwrap(), [q(11, "39.79")]);
+    }
 
     #[test]
     fn replacing_holdings_drops_what_was_sold() {

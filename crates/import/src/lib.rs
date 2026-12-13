@@ -7,6 +7,8 @@ use chrono::NaiveDate;
 use jabuti_core::budgets::parse_amount;
 use rust_decimal::Decimal;
 
+pub mod b3;
+pub mod cotahist;
 pub mod csv;
 pub mod ofx;
 

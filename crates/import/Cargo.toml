@@ -10,3 +10,9 @@ jabuti-core.workspace = true
 chrono.workspace = true
 csv = "1.4"
 rust_decimal.workspace = true
+calamine = { version = "0.40.0", default-features = false }
+uuid.workspace = true
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+uuid.workspace = true

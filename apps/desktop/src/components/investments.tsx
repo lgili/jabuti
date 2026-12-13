@@ -6,7 +6,7 @@ import type { AssetClass, ClassTotal, Holding } from "@/lib/api";
 import { formatFullDate, formatMoney, formatPercent, isNegative } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 
-const CLASS_LABEL: Record<AssetClass, string> = {
+export const CLASS_LABEL: Record<AssetClass, string> = {
   stock: t("Stocks"),
   reit: t("Real estate funds (FII)"),
   etf: t("ETFs"),
@@ -59,7 +59,7 @@ export function Investments({
           <CardDescription>{t("Investments")}</CardDescription>
           <p className="text-4xl font-semibold tracking-tight tabular-nums">{formatMoney(totals[currency], currency)}</p>
           <p className="text-muted-foreground text-sm">
-            {t("{n} positions · values net of withholding tax, as your institutions report them", { n: rows.length })}
+            {t("{n} positions", { n: rows.length })}
           </p>
         </div>
         {currencies.length > 1 && (
@@ -99,7 +99,7 @@ export function Investments({
               <div className="min-w-0">
                 <p className="truncate font-medium">
                   {h.code && <span className="mr-2 font-mono">{h.code}</span>}
-                  {h.name}
+                  {h.name !== h.code && h.name}
                 </p>
                 <p className="text-muted-foreground text-xs">
                   {h.quantity && t("{n} units", { n: Number(h.quantity).toLocaleString(locale) })}

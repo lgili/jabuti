@@ -12,6 +12,18 @@ First-class Brazil: Open Finance bank sync, B3 investments and income tax (IR).
 
 Early development. Not usable yet.
 
+## B3 investments and income tax
+
+Import the spreadsheets from the B3 investor area (*Extratos → Movimentação* or
+*Negociação*, downloaded in Excel). Jabuti rebuilds each position at weighted average
+cost (the Brazilian rule), values it at the exchange's latest close and shows what the
+yearly tax return asks for: assets on 31 December at cost, exempt and withheld income,
+and sales per month with the R$ 20,000 stock exemption. It is a base to check, not the
+tax itself (day trades and carried losses are left to you).
+
+Prices come from B3's own daily file (COTAHIST), which lists every instrument traded that
+day: downloading it tells nobody what you own.
+
 ## Ask your AI about your money (MCP)
 
 Jabuti ships a read-only [MCP](https://modelcontextprotocol.io) server inside the app itself.
@@ -44,6 +56,7 @@ pnpm check    # typecheck, fmt, clippy, tests (same as CI)
 ```text
 crates/core      domain types (pure, no I/O)
 crates/storage   SQLite storage and migrations
+crates/import    statements: OFX, CSV, B3 spreadsheets, B3 daily prices
 crates/mcp       read-only MCP server (stdio)
 apps/desktop     Tauri shell + React UI
 docs/adr         architecture decisions

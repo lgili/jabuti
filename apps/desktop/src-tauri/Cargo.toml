@@ -25,5 +25,6 @@ rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+ureq.workspace = true
 tauri = { version = "2.13", features = [] }
 tauri-plugin-opener = "2"
