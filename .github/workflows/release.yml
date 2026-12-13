@@ -129,20 +129,21 @@ jobs:
           fi
 
       # Installed apps only accept updates signed with this key (its public half is in
-      # tauri.conf.json). A release needs it; a manual run without it skips the update files.
+      # tauri.conf.json, where the update files are off so local builds need no key). A
+      # release needs it; a manual run without it skips the update files.
       - name: Updater signing
         shell: bash
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           if [ -n "$KEY" ]; then
-            echo "Signing the update files."
+            echo '{"bundle":{"createUpdaterArtifacts":true}}' > "$RUNNER_TEMP/updater.json"
+            echo "UPDATER_ARGS=--config $RUNNER_TEMP/updater.json" >> "$GITHUB_ENV"
           elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
             echo "::error::Set the TAURI_SIGNING_PRIVATE_KEY secret: without it installed apps can't update."
             exit 1
           else
-            echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/no-updater.json"
-            echo "UPDATER_ARGS=--config $RUNNER_TEMP/no-updater.json" >> "$GITHUB_ENV"
+            echo "No updater key: building without update files."
           fi
 
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
