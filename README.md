@@ -30,6 +30,9 @@ Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu co
 - **Income tax (IR).** Assets on 31 December at cost, exempt and taxable income, and the
   monthly tax on sales: day trades, the R$ 20,000 stock exemption, losses carried forward
   and the DARF to pay, with its due date.
+- **Alerts.** Optional notifications for a card bill due in 3 days, a budget at 80% or used
+  up, a subscription that got pricier, or a charge far above what its category usually
+  costs. Worked out on your device.
 - **Couples.** Each person has their own connections; see everything together or one
   person at a time.
 - **Your own AI, read-only.** A built-in [MCP](https://modelcontextprotocol.io) server
@@ -76,6 +79,8 @@ The price file lists every instrument traded that day, so downloading it tells n
 you own.
 
 ## Phone (iPhone and Android)
+
+<img src="docs/screenshots/phone.gif" width="260" align="right" alt="The phone app: home, transactions, investments and accounts">
 
 The phone app syncs straight with your computer over Wi-Fi: no account, no server in
 between. On the computer, Settings → Pair phone shows a QR code; scan it in the phone app
