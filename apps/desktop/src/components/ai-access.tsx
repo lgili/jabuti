@@ -8,7 +8,7 @@ import { t } from "@/lib/i18n";
 
 const LEVELS: [AiLevel, string, string][] = [
   ["off", t("Off"), t("Assistants can't read anything.")],
-  ["summaries", t("Summaries"), t("Balances, totals per category and money flow. No transaction text.")],
+  ["summaries", t("Summaries"), t("Balances, totals per category, money flow, investments and their tax. No transaction text.")],
   ["details", t("Everything"), t("Also transactions and subscriptions. CPF/CNPJ numbers are always hidden.")],
 ];
 

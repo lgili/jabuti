@@ -2,7 +2,8 @@
 //! about your money. It never writes, and it only answers what the privacy gate allows:
 //!
 //! - `off` (the default): nothing;
-//! - `summaries`: balances, totals per category, money flow; no transaction text;
+//! - `summaries`: balances, totals per category, money flow, investments, returns and
+//!   tax on sales; no transaction text;
 //! - `details`: also transactions and subscriptions, with document numbers (CPF/CNPJ) masked.
 //!
 //! The gate is read from the database on every call, so turning it off in the app takes
@@ -13,9 +14,13 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, Local, Months, NaiveDate};
+use jabuti_core::b3::{ledger, monthly_income};
 use jabuti_core::categories::{normalize, spending_by_category};
 use jabuti_core::flows::month_flows;
+use jabuti_core::investments::allocation;
 use jabuti_core::net_worth;
+use jabuti_core::returns::{CDI, performance};
+use jabuti_core::tax::{TaxMonth, monthly_tax, tax_group};
 use jabuti_storage::Store;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -154,6 +159,21 @@ pub fn tools() -> Value {
             })
         ),
         tool(
+            "investments",
+            "Every investment held (ticker, quantity, value, cost, gain), totals per asset class, and dividends and other income received per month over the last 12 months.",
+            json!({})
+        ),
+        tool(
+            "investment_returns",
+            "The stock-exchange portfolio's time-weighted return this year, over 12 months and since the first purchase, next to the CDI and the Ibovespa, plus the return at each month-end. Returns are fractions (0.12 = 12%).",
+            json!({})
+        ),
+        tool(
+            "investment_tax",
+            "Brazilian income tax on stock-exchange sales, month by month for one year, per person: sales, gains, the R$ 20k stock exemption, losses carried forward, the tax due and its DARF, and the next DARF still to pay.",
+            json!({"year": {"type": "integer", "description": "defaults to the current year"}})
+        ),
+        tool(
             "subscriptions",
             "Charges that repeat monthly or yearly, with price rises (needs the 'details' privacy level).",
             json!({})
@@ -199,6 +219,15 @@ pub fn call(db: &Path, name: &str, args: &Value) -> Result<Value, String> {
             start,
             visible(store.transactions_between(start, end).map_err(err)?),
         ))
+    };
+
+    let trades = || -> Result<Vec<jabuti_core::b3::Trade>, String> {
+        Ok(store
+            .list_trades()
+            .map_err(err)?
+            .into_iter()
+            .filter(|t| account_name.contains_key(&t.account_id))
+            .collect())
     };
 
     match name {
@@ -314,6 +343,105 @@ pub fn call(db: &Path, name: &str, args: &Value) -> Result<Value, String> {
                 })
                 .collect();
             Ok(json!({"transactions": rows, "limit": limit}))
+        }
+        "investments" => {
+            let held: Vec<jabuti_core::Holding> = store
+                .list_holdings()
+                .map_err(err)?
+                .into_iter()
+                .filter(|h| account_name.contains_key(&h.account_id))
+                .collect();
+            let holdings: Vec<Value> = held
+                .iter()
+                .map(|h| {
+                    json!({
+                        "account": account_name[&h.account_id], "name": h.name, "code": h.code,
+                        "class": h.class.as_str(), "quantity": h.quantity, "value": h.value,
+                        "cost": h.cost, "gain": h.gain(), "currency": h.currency, "due_date": h.due_date,
+                    })
+                })
+                .collect();
+            let by_class: Vec<Value> = allocation(&held)
+                .into_iter()
+                .map(|c| json!({"class": c.class.as_str(), "currency": c.currency, "value": c.value}))
+                .collect();
+            let first = today.with_day(1).unwrap_or(today) - Months::new(11);
+            let income: Vec<Value> = monthly_income(&trades()?)
+                .into_iter()
+                .filter(|((y, m), _)| {
+                    NaiveDate::from_ymd_opt(*y, *m, 1).is_some_and(|d| d >= first)
+                })
+                .map(|((y, m), total)| json!({"month": format!("{y:04}-{m:02}"), "total": total}))
+                .collect();
+            let quotes_date = store
+                .list_quotes()
+                .map_err(err)?
+                .iter()
+                .map(|q| q.date)
+                .max();
+            Ok(
+                json!({"holdings": holdings, "by_class": by_class, "income_by_month": income, "prices_from": quotes_date}),
+            )
+        }
+        "investment_returns" => {
+            let perf = performance(
+                &trades()?,
+                &store.prices().map_err(err)?,
+                &store.rates(CDI).map_err(err)?,
+                &store.price_history_days().map_err(err)?,
+                today,
+            );
+            Ok(match perf {
+                Some(p) => {
+                    let mut v = serde_json::to_value(p).map_err(err)?;
+                    // Daily points are too much text for a model: keep each month's last one.
+                    if let Some(points) = v["points"].as_array_mut() {
+                        let month = |p: &Value| p["date"].as_str().map(|d| d[..7].to_owned());
+                        let ends: Vec<Value> = points
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, p)| points.get(i + 1).is_none_or(|n| month(n) != month(p)))
+                            .map(|(_, p)| p.clone())
+                            .collect();
+                        *points = ends;
+                    }
+                    v
+                }
+                None => {
+                    json!({"note": "Not enough history: import a B3 statement covering at least two month-ends."})
+                }
+            })
+        }
+        "investment_tax" => {
+            let year = match args["year"].as_i64() {
+                None => today.year(),
+                Some(y) if (2000..=2100).contains(&y) => y as i32,
+                Some(_) => return Err("'year' must be like 2026".into()),
+            };
+            let prices = store.prices().map_err(err)?;
+            let owners = store.account_owners().map_err(err)?;
+            let mut per_person: BTreeMap<String, Vec<jabuti_core::b3::Trade>> = BTreeMap::new();
+            for t in trades()? {
+                let who = owners
+                    .get(&t.account_id)
+                    .cloned()
+                    .unwrap_or_else(|| "household".into());
+                per_person.entry(who).or_default().push(t);
+            }
+            let people: Vec<Value> = per_person
+                .into_iter()
+                .map(|(person, trades)| {
+                    let months = monthly_tax(&ledger(&trades).1, |t| tax_group(t, prices.class(t)));
+                    let next_darf = months
+                        .iter()
+                        .filter_map(|m| m.darf.as_ref().map(|d| (m.year, m.month, d)))
+                        .find(|(.., d)| d.due >= today)
+                        .map(|(y, m, d)| json!({"month": format!("{y:04}-{m:02}"), "amount": d.amount, "due": d.due}));
+                    let in_year: Vec<&TaxMonth> = months.iter().filter(|m| m.year == year).collect();
+                    json!({"person": person, "months": in_year, "next_darf": next_darf})
+                })
+                .collect();
+            Ok(json!({"year": year, "people": people}))
         }
         "subscriptions" => {
             let from = today - chrono::Days::new(400);

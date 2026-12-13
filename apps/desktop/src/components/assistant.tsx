@@ -13,7 +13,7 @@ const DEFAULT_MODEL: Record<AiProvider, string> = { anthropic: "claude-opus-5-5"
 const EXAMPLES = [
   t("How much did I spend this month?"),
   t("Where did my money go last month?"),
-  t("How much did I save this year?"),
+  t("Did my investments beat the CDI this year?"),
 ];
 
 /** The assistant's visible text in a turn (tool calls and thinking are left out). */

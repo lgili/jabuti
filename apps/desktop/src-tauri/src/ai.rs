@@ -166,7 +166,9 @@ pub async fn ai_ask(app: AppHandle, messages: Vec<Value>) -> Result<Vec<Value>, 
 fn system(access: Access, today: NaiveDate) -> String {
     let level = match access {
         Access::Details => "everything: balances, totals, transactions and subscriptions",
-        _ => "summaries only: balances, totals per category and money flow, no transaction text",
+        _ => {
+            "summaries only: balances, totals per category, money flow, investments, returns and tax on sales; no transaction text"
+        }
     };
     format!(
         "You are the assistant inside Jabuti, a personal finance app. Answer the user's questions \
@@ -344,9 +346,47 @@ mod tests {
     }
 
     #[test]
+    fn investment_tools_read_the_demo_portfolio() {
+        let dir = std::env::temp_dir().join(format!("jabuti-ai-{}", jabuti_core::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("j.db");
+        let mut store = Store::open(&db).unwrap();
+        crate::b3::load_demo(&mut store, Local::now().date_naive()).unwrap();
+        store
+            .set_setting(jabuti_mcp::ACCESS_KEY, "summaries")
+            .unwrap();
+
+        let inv = jabuti_mcp::call(&db, "investments", &json!({})).unwrap();
+        assert!(inv["holdings"].as_array().unwrap().len() > 3);
+        assert!(
+            inv["by_class"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["class"] == "reit")
+        );
+        assert!(!inv["income_by_month"].as_array().unwrap().is_empty());
+
+        let ret = jabuti_mcp::call(&db, "investment_returns", &json!({})).unwrap();
+        let windows = ret["windows"].as_array().expect("demo has history");
+        assert!(
+            windows
+                .iter()
+                .any(|w| w["key"] == "all" && w["cdi"].is_string())
+        );
+        let points = ret["points"].as_array().unwrap();
+        assert!(points.len() < 40, "month-ends only, got {}", points.len());
+
+        let tax = jabuti_mcp::call(&db, "investment_tax", &json!({"year": 2025})).unwrap();
+        assert_eq!(tax["year"], 2025);
+        assert_eq!(tax["people"].as_array().unwrap().len(), 1);
+        assert!(jabuti_mcp::call(&db, "investment_tax", &json!({"year": 99})).is_err());
+    }
+
+    #[test]
     fn the_api_gets_every_mcp_tool_with_its_schema() {
         let tools = api_tools();
-        assert_eq!(tools.len(), 5);
+        assert_eq!(tools.len(), 8);
         assert!(tools.iter().all(|t| t["input_schema"]["type"] == "object"));
     }
 }

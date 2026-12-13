@@ -967,6 +967,15 @@ impl Store {
         .collect()
     }
 
+    /// Every close kept (month-ends and the latest file), plus the Ibovespa proxy's history.
+    pub fn prices(&self) -> Result<jabuti_core::returns::Prices> {
+        Ok(jabuti_core::returns::Prices::new(
+            self.traded_price_history(jabuti_core::returns::IBOV_PROXY)?
+                .into_iter()
+                .chain(self.list_quotes()?),
+        ))
+    }
+
     pub fn list_quotes(&self) -> Result<Vec<Quote>> {
         let mut stmt = self
             .conn

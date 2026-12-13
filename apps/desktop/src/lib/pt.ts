@@ -246,8 +246,8 @@ export const PT: Record<string, string> = {
   Summaries: "Resumos",
   Everything: "Tudo",
   "Assistants can't read anything.": "Os assistentes não leem nada.",
-  "Balances, totals per category and money flow. No transaction text.":
-    "Saldos, totais por categoria e fluxo do dinheiro. Sem o texto das transações.",
+  "Balances, totals per category, money flow, investments and their tax. No transaction text.":
+    "Saldos, totais por categoria, fluxo do dinheiro, investimentos e seus impostos. Sem o texto das transações.",
   "Also transactions and subscriptions. CPF/CNPJ numbers are always hidden.":
     "Também transações e assinaturas. CPF/CNPJ ficam sempre escondidos.",
   "Add this to your assistant's MCP settings (in Claude Desktop: Settings → Developer → Edit config):":
@@ -428,7 +428,7 @@ export const PT: Record<string, string> = {
   "Assistant": "Assistente",
   "How much did I spend this month?": "Quanto gastei este mês?",
   "Where did my money go last month?": "Para onde foi meu dinheiro no mês passado?",
-  "How much did I save this year?": "Quanto economizei este ano?",
+  "Did my investments beat the CDI this year?": "Meus investimentos renderam mais que o CDI este ano?",
   "Runs on Ollama, on this computer: nothing leaves it.": "Roda no Ollama, neste computador: nada sai dele.",
   "Uses your Claude API key: your question and what the assistant reads go to Anthropic.": "Usa sua chave da API do Claude: sua pergunta e o que o assistente lê vão para a Anthropic.",
   "The assistant can't read anything yet. Choose what it may read in Settings → Your data.": "O assistente ainda não pode ler nada. Escolha o que ele pode ler em Configurações → Seus dados.",

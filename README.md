@@ -130,7 +130,7 @@ Turn it on under **Your data → AI assistants**, choosing what assistants may r
 | Level | What an assistant sees |
 |---|---|
 | Off (default) | nothing |
-| Summaries | balances, spending per category, money flow; no transaction text |
+| Summaries | balances, spending per category, money flow, investments with returns vs CDI and Ibovespa, tax on sales; no transaction text |
 | Everything | also transactions and subscriptions; CPF/CNPJ numbers are always masked |
 
 Then add it to your assistant (the app shows this snippet with the right path and a copy button):

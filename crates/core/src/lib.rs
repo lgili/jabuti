@@ -20,6 +20,7 @@ pub mod history;
 pub mod investments;
 pub mod plan;
 pub mod recurring;
+pub mod returns;
 pub mod tax;
 
 pub use budgets::{Budget, BudgetLine};
