@@ -1864,6 +1864,7 @@ dependencies = [
  "chrono",
  "jabuti-core",
  "jabuti-import",
+ "jabuti-mcp",
  "jabuti-pluggy",
  "jabuti-storage",
  "keyring",
@@ -1884,6 +1885,18 @@ dependencies = [
  "csv",
  "jabuti-core",
  "rust_decimal",
+]
+
+[[package]]
+name = "jabuti-mcp"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "jabuti-core",
+ "jabuti-storage",
+ "rust_decimal",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

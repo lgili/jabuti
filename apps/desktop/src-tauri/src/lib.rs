@@ -946,6 +946,63 @@ struct BackupInfo {
     kept: usize,
 }
 
+#[derive(Serialize)]
+struct AiAccess {
+    level: &'static str,
+    /// What an MCP client runs: this very executable.
+    command: String,
+}
+
+#[tauri::command]
+fn ai_access(db: State<'_, Db>) -> Result<AiAccess, String> {
+    let store = db.0.lock().map_err(err)?;
+    let level = jabuti_mcp::Access::parse(
+        store
+            .setting(jabuti_mcp::ACCESS_KEY)
+            .map_err(err)?
+            .as_deref(),
+    );
+    let command = std::env::current_exe()
+        .map_err(err)?
+        .to_string_lossy()
+        .into_owned();
+    Ok(AiAccess {
+        level: level.as_str(),
+        command,
+    })
+}
+
+#[tauri::command]
+fn set_ai_access(db: State<'_, Db>, level: String) -> Result<(), String> {
+    let level = jabuti_mcp::Access::parse(Some(&level));
+    db.0.lock()
+        .map_err(err)?
+        .set_setting(jabuti_mcp::ACCESS_KEY, level.as_str())
+        .map_err(err)
+}
+
+/// Runs the MCP server on stdin/stdout; returns the process exit code.
+pub fn mcp() -> i32 {
+    let args: Vec<String> = std::env::args().collect();
+    let db = args
+        .iter()
+        .position(|a| a == "--db")
+        .and_then(|i| args.get(i + 1))
+        .map(std::path::PathBuf::from)
+        .or_else(jabuti_mcp::default_db_path);
+    let Some(db) = db else {
+        eprintln!("jabuti --mcp: can't find the data folder; pass --db PATH");
+        return 2;
+    };
+    match jabuti_mcp::serve(&db, std::io::stdin().lock(), std::io::stdout().lock()) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("jabuti --mcp: {e}");
+            1
+        }
+    }
+}
+
 #[tauri::command]
 fn backup_info(dir: State<'_, BackupDir>) -> Result<BackupInfo, String> {
     let copies = list_backups(&dir.0).unwrap_or_default();
@@ -1105,6 +1162,8 @@ pub fn run() {
             confirm_category,
             set_note,
             backup_info,
+            ai_access,
+            set_ai_access,
             open_backups,
             export_data,
             has_pluggy_credentials,

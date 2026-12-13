@@ -148,6 +148,14 @@ export interface BackupInfo {
   kept: number;
 }
 
+export type AiLevel = "off" | "summaries" | "details";
+
+export interface AiAccess {
+  level: AiLevel;
+  /** The executable an MCP client runs (with --mcp). */
+  command: string;
+}
+
 export interface Flow {
   category_id: string | null;
   amount: string;
@@ -244,6 +252,8 @@ export interface ConnectStart {
 
 export const api = {
   /** `owner`: a person, "shared", or null for the whole household. */
+  aiAccess: () => invoke<AiAccess>("ai_access"),
+  setAiAccess: (level: AiLevel) => invoke<void>("set_ai_access", { level }),
   dashboard: (owner: string | null = null) => invoke<Dashboard>("dashboard", { owner }),
   setAccountOwner: (id: string, owner: string | null) => invoke<void>("set_account_owner", { id, owner }),
   loadDemoData: () => invoke<void>("load_demo_data"),

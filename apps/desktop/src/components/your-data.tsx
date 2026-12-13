@@ -1,6 +1,7 @@
 import { Download, FolderOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { AiAccess } from "@/components/ai-access";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { api, type BackupInfo } from "@/lib/api";
@@ -46,6 +47,7 @@ export function YourData() {
           </div>
         </CardContent>
       </Card>
+      <AiAccess />
     </section>
   );
 }

@@ -181,6 +181,13 @@ INSERT INTO bill_history (account_id, due_date, total, minimum, updated_at)
     r#"
 ALTER TABLE account_prefs ADD COLUMN owner TEXT;
 "#,
+    r#"
+CREATE TABLE settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+"#,
 ];
 
 /// A transaction with what only the person adds or the app infers about it.
@@ -266,6 +273,44 @@ impl Store {
         )?;
         out.sort_by_key(|t| t.date);
         Ok(out)
+    }
+
+    /// Reads only, never migrates: for other processes (the MCP server) next to the app.
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
+        use rusqlite::OpenFlags;
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let applied: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if applied as usize != MIGRATIONS.len() {
+            return Err(Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+                Some("open the Jabuti app once so it can update its data".into()),
+            ));
+        }
+        Ok(Self { conn })
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .map(Some)
+            .or_else(|e| match e {
+                Error::QueryReturnedNoRows => Ok(None),
+                e => Err(e),
+            })
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![key, value, now_ms()],
+        )?;
+        Ok(())
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -1221,6 +1266,21 @@ mod tests {
             .unwrap();
         assert!(store.list_accounts().unwrap().is_empty());
         assert_eq!(store.list_hidden_accounts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn read_only_store_sees_settings_and_refuses_writes() {
+        let dir = std::env::temp_dir().join(format!("jabuti-ro-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("j.db");
+        let rw = Store::open(&path).unwrap();
+        assert_eq!(rw.setting("ai_access").unwrap(), None);
+        rw.set_setting("ai_access", "summaries").unwrap();
+        rw.set_setting("ai_access", "details").unwrap();
+        let ro = Store::open_read_only(&path).unwrap();
+        assert_eq!(ro.setting("ai_access").unwrap().as_deref(), Some("details"));
+        assert!(ro.set_setting("ai_access", "off").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

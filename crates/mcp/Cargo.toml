@@ -1,0 +1,14 @@
+[package]
+name = "jabuti-mcp"
+description = "Jabuti read-only MCP server: lets an AI assistant read your finances, behind a privacy gate."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jabuti-core.workspace = true
+jabuti-storage.workspace = true
+chrono.workspace = true
+rust_decimal.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
