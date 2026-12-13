@@ -62,8 +62,10 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match tauri.conf.json version $version"
             exit 1
           fi
+          # This version's section of CHANGELOG.md, above GitHub's generated notes.
+          notes=$(awk -v v="[$version]" '/^## \[/ {p = index($0, v) > 0; next} p' CHANGELOG.md)
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
-            -f tag_name="$GITHUB_REF_NAME" -f name="Jabuti $GITHUB_REF_NAME" \
+            -f tag_name="$GITHUB_REF_NAME" -f name="Jabuti $GITHUB_REF_NAME" -f body="$notes" \
             -F draft=true -F generate_release_notes=true --jq .id)
           echo "id=$id" >> "$GITHUB_OUTPUT"
 

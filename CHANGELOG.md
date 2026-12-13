@@ -1,0 +1,28 @@
+# Changelog
+
+## [0.2.0]
+
+First public release.
+
+**Money**
+- Bank accounts and cards through Open Finance ([Meu Pluggy](https://meu.pluggy.ai)), or OFX/CSV statements.
+- Categories that learn from your corrections, a review queue, budgets, a money-flow diagram,
+  and subscriptions found in your history, with price rises flagged.
+- Couples: each person has their own connections; see everything together or one at a time.
+
+**Investments**
+- B3 statements: positions at weighted average cost, valued at the exchange's close, and a
+  time-weighted return next to the CDI and the Ibovespa.
+- What to buy this month: split a contribution towards your target mix, in whole shares.
+- Income tax (IR): assets on 31 December, exempt and taxable income, and the monthly tax on
+  sales with day trades, the R$ 20,000 exemption, losses carried forward and the DARF.
+- Bank connections say why they bring no investments.
+
+**AI**
+- Read-only MCP server for Claude Desktop and other assistants, behind a privacy level you choose.
+- In-app assistant with your own Claude API key or a local Ollama; it reads balances,
+  spending, investments, returns and tax through the same tools and level.
+
+**Apps**
+- macOS, Windows and Linux, with automatic updates.
+- Android (APK) and iPhone (build it yourself), syncing with the computer over Wi-Fi.

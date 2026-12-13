@@ -1,6 +1,6 @@
 # Jabuti 🐢
 
-**Local-first money & investments app with your own AI — Mac, Windows, Linux and iPhone.**
+**Local-first money & investments app with your own AI — Mac, Windows, Linux, Android and iPhone.**
 First-class Brazil: Open Finance bank sync, B3 investments and income tax (IR).
 
 > Like the jabuti (a Brazilian tortoise): slow and steady wins, it carries its home on its
@@ -48,6 +48,7 @@ Download the latest build from [Releases](https://github.com/lgili/jabuti/releas
 | macOS (Apple Silicon and Intel) | `.dmg` | While unsigned: right-click Jabuti in Applications → **Open** |
 | Windows 10/11 | `-setup.exe` (or `.msi`) | While unsigned: SmartScreen → **More info** → **Run anyway** |
 | Linux | `.AppImage`, `.deb` or `.rpm` | Saves secrets through the Secret Service (GNOME Keyring, KWallet) |
+| Android 7+ | `_android.apk` | Open the file on the phone and allow installing from that app when Android asks |
 
 On first launch choose **Load demo data** to look around, then connect a bank or import a
 statement. Real data replaces the demo.
@@ -67,22 +68,25 @@ statement. Real data replaces the demo.
 | Bank sync | Pluggy, with your own Meu Pluggy credentials | only if you connect a bank |
 | Stock prices | B3's public daily price file (COTAHIST) | when you have B3 investments |
 | CDI | Banco Central's public API | when you have B3 investments |
+| Assistant | Anthropic, with your own API key (Ollama stays on your computer) | only when you ask it something |
+| Updates | GitHub Releases | at launch, to check for a new version |
 
 The price file lists every instrument traded that day, so downloading it tells nobody what
 you own.
 
-## iPhone
+## Phone (iPhone and Android)
 
-The iPhone app syncs straight with the Mac over your Wi-Fi: no account, no server in
-between. On the Mac, Settings → Pair iPhone shows a QR code; scan it in the iPhone app
+The phone app syncs straight with your computer over Wi-Fi: no account, no server in
+between. On the computer, Settings → Pair phone shows a QR code; scan it in the phone app
 (Settings → Your Mac) once. From then on the phone syncs whenever it opens at home.
 
-- The code holds a fresh 32-byte key, kept in the Keychain on both devices. Connections
+- The code holds a fresh 32-byte key, kept in the system keychain on both devices (on
+  Android, in the app's private storage). Connections
   use the Noise protocol (`NNpsk0`, ChaCha20-Poly1305): without the key nothing gets
   through, and every session has its own keys.
 - Every change is logged per row; each side sends what the other hasn't seen yet. When the
   same row changed on both, the later edit wins. Deletions sync too.
-- Banks, statements and B3 imports are set up on the Mac; the phone shows and edits the
+- Banks, statements and B3 imports are set up on the computer; the phone shows and edits the
   result (categories, notes, budgets).
 - Both devices need the same Jabuti version; an older one is asked to update.
 
