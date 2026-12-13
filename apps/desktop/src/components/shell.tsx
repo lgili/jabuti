@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Repeat,
   Settings,
+  Sparkles,
   TrendingUp,
   Turtle,
 } from "lucide-react";
@@ -19,7 +20,7 @@ import { timeAgo } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-export type Page = "overview" | "transactions" | "budget" | "subscriptions" | "investments" | "accounts" | "settings";
+export type Page = "overview" | "transactions" | "budget" | "subscriptions" | "investments" | "accounts" | "assistant" | "settings";
 
 export const NAV: [Page, string, LucideIcon][] = [
   ["overview", t("Home"), LayoutDashboard],
@@ -28,6 +29,7 @@ export const NAV: [Page, string, LucideIcon][] = [
   ["subscriptions", t("Subscriptions"), Repeat],
   ["investments", t("Investments"), TrendingUp],
   ["accounts", t("Accounts"), Landmark],
+  ["assistant", t("Assistant"), Sparkles],
 ];
 
 // Radix Select can't use "" or null as a value.

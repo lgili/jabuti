@@ -257,6 +257,21 @@ export interface AiAccess {
   command: string;
 }
 
+export type AiProvider = "anthropic" | "ollama";
+
+export interface AiChat {
+  provider: AiProvider;
+  model: string;
+  has_key: boolean;
+  access: AiLevel;
+}
+
+/** A Messages API turn; the app sends the whole conversation back on every question. */
+export interface AiMessage {
+  role: "user" | "assistant";
+  content: string | ({ type: string } & Record<string, unknown>)[];
+}
+
 export interface Flow {
   category_id: string | null;
   amount: string;
@@ -382,6 +397,11 @@ export const api = {
   /** `owner`: a person, "shared", or null for the whole household. */
   aiAccess: () => invoke<AiAccess>("ai_access"),
   setAiAccess: (level: AiLevel) => invoke<void>("set_ai_access", { level }),
+  aiChat: () => invoke<AiChat>("ai_chat"),
+  /** `key`: null keeps the saved one, "" removes it. */
+  setAiChat: (provider: AiProvider, model: string, key: string | null) =>
+    invoke<void>("set_ai_chat", { provider, model, key }),
+  aiAsk: (messages: AiMessage[]) => invoke<AiMessage[]>("ai_ask", { messages }),
   dashboard: (owner: string | null = null) => invoke<Dashboard>("dashboard", { owner }),
   setAccountOwner: (id: string, owner: string | null) => invoke<void>("set_account_owner", { id, owner }),
   loadDemoData: () => invoke<void>("load_demo_data"),

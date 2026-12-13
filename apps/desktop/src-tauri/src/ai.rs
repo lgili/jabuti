@@ -1,0 +1,352 @@
+//! The in-app assistant: the user's own Claude API key, or a local Ollama, answering
+//! questions about their money. It reads data only through the MCP tools, so the same
+//! privacy gate (Settings → Your data) decides what it can see.
+//!
+//! Ollama speaks the same Messages API, so one client serves both.
+
+use std::path::Path;
+use std::time::Duration;
+
+use chrono::{Local, NaiveDate};
+use jabuti_mcp::Access;
+use serde::Serialize;
+use serde_json::{Value, json};
+use tauri::{AppHandle, Manager, State};
+
+use crate::{Db, KEYCHAIN_SERVICE, err};
+
+const PROVIDER_KEY: &str = "ai_provider";
+const MODEL_KEY: &str = "ai_model";
+/// Keychain entry for the Claude API key (never in SQLite).
+const KEY_ENTRY: &str = "ai:anthropic";
+/// Model calls per question; each one may run several tools.
+const MAX_STEPS: usize = 8;
+// shortcut: fixed local URL; make it a setting if someone runs Ollama on another machine.
+const OLLAMA: &str = "http://localhost:11434";
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Provider {
+    Anthropic,
+    Ollama,
+}
+
+impl Provider {
+    fn parse(s: Option<&str>) -> Self {
+        if s == Some("ollama") {
+            Self::Ollama
+        } else {
+            Self::Anthropic
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Anthropic => "anthropic",
+            Self::Ollama => "ollama",
+        }
+    }
+
+    fn default_model(self) -> &'static str {
+        match self {
+            Self::Anthropic => "claude-opus-5-5",
+            Self::Ollama => "qwen3",
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct AiChat {
+    provider: &'static str,
+    model: String,
+    has_key: bool,
+    access: &'static str,
+}
+
+fn key_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, KEY_ENTRY).map_err(err)
+}
+
+fn api_key() -> Result<Option<String>, String> {
+    match key_entry()?.get_password() {
+        Ok(k) => Ok(Some(k)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(err(e)),
+    }
+}
+
+/// Provider, model and gate as stored; the model falls back to the provider's default.
+fn stored(db: &Db) -> Result<(Provider, String, Access), String> {
+    let store = db.0.lock().map_err(err)?;
+    let provider = Provider::parse(store.setting(PROVIDER_KEY).map_err(err)?.as_deref());
+    let model = store
+        .setting(MODEL_KEY)
+        .map_err(err)?
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| provider.default_model().to_owned());
+    let access = Access::parse(
+        store
+            .setting(jabuti_mcp::ACCESS_KEY)
+            .map_err(err)?
+            .as_deref(),
+    );
+    Ok((provider, model, access))
+}
+
+#[tauri::command]
+pub fn ai_chat(db: State<'_, Db>) -> Result<AiChat, String> {
+    let (provider, model, access) = stored(&db)?;
+    Ok(AiChat {
+        provider: provider.as_str(),
+        model,
+        has_key: api_key()?.is_some(),
+        access: access.as_str(),
+    })
+}
+
+/// `key`: `None` keeps the stored one, `""` removes it.
+#[tauri::command]
+pub fn set_ai_chat(
+    db: State<'_, Db>,
+    provider: String,
+    model: String,
+    key: Option<String>,
+) -> Result<(), String> {
+    let model = model.trim();
+    if model.len() > 100 || model.chars().any(char::is_control) {
+        return Err("That model name doesn't look right.".into());
+    }
+    {
+        let store = db.0.lock().map_err(err)?;
+        store
+            .set_setting(PROVIDER_KEY, Provider::parse(Some(&provider)).as_str())
+            .map_err(err)?;
+        store.set_setting(MODEL_KEY, model).map_err(err)?;
+    }
+    match key.as_deref().map(str::trim) {
+        None => Ok(()),
+        Some("") => match key_entry()?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(err(e)),
+        },
+        Some(k) => key_entry()?.set_password(k).map_err(err),
+    }
+}
+
+/// Sends the conversation (Messages API shape) and returns it with the assistant's turn
+/// appended, tool calls and results included. The app keeps the conversation in memory.
+#[tauri::command]
+pub async fn ai_ask(app: AppHandle, messages: Vec<Value>) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db_path = app.path().app_data_dir().map_err(err)?.join("jabuti.db");
+        let (provider, model, access) = stored(&app.state::<Db>())?;
+        if access == Access::Off {
+            return Err("Turn on AI access first, in Settings → Your data.".into());
+        }
+        let key = match provider {
+            Provider::Anthropic => Some(api_key()?.ok_or("Add your Claude API key first.")?),
+            Provider::Ollama => None,
+        };
+        let client = Client {
+            agent: ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(180)))
+                .http_status_as_error(false)
+                .build()
+                .into(),
+            provider,
+            model,
+            key,
+        };
+        let system = system(access, Local::now().date_naive());
+        converse(&db_path, messages, |m| client.send(&system, m))
+    })
+    .await
+    .map_err(err)?
+}
+
+fn system(access: Access, today: NaiveDate) -> String {
+    let level = match access {
+        Access::Details => "everything: balances, totals, transactions and subscriptions",
+        _ => "summaries only: balances, totals per category and money flow, no transaction text",
+    };
+    format!(
+        "You are the assistant inside Jabuti, a personal finance app. Answer the user's questions \
+         about their money with the tools; they are read-only, so you can't change anything. \
+         Today is {today}. The user lets you read {level}. Amounts are in each account's currency \
+         (usually BRL). Reply in the user's language, briefly, in plain text without Markdown. \
+         Never invent numbers: if the tools can't answer, say so. You are not a licensed financial \
+         advisor: explain the data, but don't recommend specific investments."
+    )
+}
+
+/// The MCP tools in the Messages API's shape.
+fn api_tools() -> Vec<Value> {
+    jabuti_mcp::tools()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            json!({"name": t["name"], "description": t["description"], "input_schema": t["inputSchema"]})
+        })
+        .collect()
+}
+
+/// Models that take server-side fallbacks when a safety check declines a request.
+fn takes_fallbacks(model: &str) -> bool {
+    [
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-sonnet-5-5",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+    ]
+    .contains(&model)
+}
+
+struct Client {
+    agent: ureq::Agent,
+    provider: Provider,
+    model: String,
+    key: Option<String>,
+}
+
+impl Client {
+    fn send(&self, system: &str, messages: &[Value]) -> Result<Value, String> {
+        let mut body = json!({
+            "model": self.model,
+            "max_tokens": 16000,
+            "system": system,
+            "tools": api_tools(),
+            "messages": messages,
+        });
+        let mut req = match self.provider {
+            Provider::Anthropic => self
+                .agent
+                .post("https://api.anthropic.com/v1/messages")
+                .header("anthropic-version", "2026-10-21"),
+            Provider::Ollama => self
+                .agent
+                .post(format!("{OLLAMA}/v1/messages"))
+                .header("anthropic-version", "2023-06-01"),
+        };
+        if let Some(key) = &self.key {
+            req = req.header("x-api-key", key);
+        }
+        if self.provider == Provider::Anthropic && takes_fallbacks(&self.model) {
+            body["fallbacks"] = json!("default");
+            req = req.header("anthropic-beta", "server-side-fallback-2026-07-01");
+        }
+        let mut res = req.send_json(&body).map_err(|e| match e {
+            ureq::Error::Timeout(_) => "The assistant took too long to answer.".to_owned(),
+            _ if self.provider == Provider::Ollama => {
+                "Can't reach Ollama on this computer. Is it running?".to_owned()
+            }
+            e => format!("Can't reach the assistant: {e}"),
+        })?;
+        let status = res.status().as_u16();
+        let reply: Value = res
+            .body_mut()
+            .read_json()
+            .map_err(|_| format!("The assistant sent an unreadable reply (HTTP {status})."))?;
+        match status {
+            200 => Ok(reply),
+            401 => Err("The API key was refused. Check it in the assistant's settings.".into()),
+            429 => Err("Too many requests for now. Wait a minute and try again.".into()),
+            _ => Err(format!(
+                "The assistant failed (HTTP {status}): {}",
+                reply["error"]["message"].as_str().unwrap_or("no details")
+            )),
+        }
+    }
+}
+
+/// The tool loop: ask, run the tools the model asks for, hand back the results, repeat.
+fn converse(
+    db: &Path,
+    mut messages: Vec<Value>,
+    mut send: impl FnMut(&[Value]) -> Result<Value, String>,
+) -> Result<Vec<Value>, String> {
+    for _ in 0..MAX_STEPS {
+        let reply = send(&messages)?;
+        if reply["stop_reason"] == "refusal" {
+            return Err("The assistant declined to answer that.".into());
+        }
+        let content = reply["content"].clone();
+        messages.push(json!({"role": "assistant", "content": content}));
+        let results: Vec<Value> = content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["type"] == "tool_use")
+            .map(|b| {
+                let (text, is_error) =
+                    match jabuti_mcp::call(db, b["name"].as_str().unwrap_or(""), &b["input"]) {
+                        Ok(v) => (v.to_string(), false),
+                        Err(e) => (e, true),
+                    };
+                json!({"type": "tool_result", "tool_use_id": b["id"], "content": text, "is_error": is_error})
+            })
+            .collect();
+        if reply["stop_reason"] != "tool_use" || results.is_empty() {
+            return Ok(messages);
+        }
+        messages.push(json!({"role": "user", "content": results}));
+    }
+    Err("The assistant needed too many steps. Try a narrower question.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jabuti_storage::Store;
+
+    #[test]
+    fn tool_calls_run_behind_the_gate_and_come_back_as_results() {
+        let dir = std::env::temp_dir().join(format!("jabuti-ai-{}", jabuti_core::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("j.db");
+        Store::open(&db)
+            .unwrap()
+            .set_setting(jabuti_mcp::ACCESS_KEY, "summaries")
+            .unwrap();
+
+        let mut calls = 0;
+        let out = converse(
+            &db,
+            vec![json!({"role": "user", "content": "How am I doing?"})],
+            |msgs| {
+                calls += 1;
+                Ok(if calls == 1 {
+                    json!({"stop_reason": "tool_use", "content": [
+                        {"type": "text", "text": "Let me look."},
+                        {"type": "tool_use", "id": "a", "name": "overview", "input": {}},
+                        {"type": "tool_use", "id": "b", "name": "transactions", "input": {}},
+                    ]})
+                } else {
+                    assert_eq!(msgs.len(), 3, "question, tool calls, tool results");
+                    json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": "Fine."}]})
+                })
+            },
+        )
+        .unwrap();
+
+        assert_eq!(out.len(), 4);
+        let results = out[2]["content"].as_array().unwrap();
+        assert_eq!(results.len(), 2, "both results in one message");
+        assert_eq!(results[0]["tool_use_id"], "a");
+        assert_eq!(results[0]["is_error"], false);
+        assert_eq!(results[1]["is_error"], true, "transactions need 'details'");
+        assert_eq!(out[3]["content"][0]["text"], "Fine.");
+
+        let refused = converse(&db, vec![], |_| {
+            Ok(json!({"stop_reason": "refusal", "content": []}))
+        });
+        assert!(refused.is_err());
+    }
+
+    #[test]
+    fn the_api_gets_every_mcp_tool_with_its_schema() {
+        let tools = api_tools();
+        assert_eq!(tools.len(), 5);
+        assert!(tools.iter().all(|t| t["input_schema"]["type"] == "object"));
+    }
+}

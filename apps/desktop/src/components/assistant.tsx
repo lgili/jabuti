@@ -1,0 +1,231 @@
+import { ArrowUp, Settings2, Sparkles } from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
+
+import { PageHeader } from "@/components/shell";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { type AiChat, type AiMessage, type AiProvider, api } from "@/lib/api";
+import { t } from "@/lib/i18n";
+
+const DEFAULT_MODEL: Record<AiProvider, string> = { anthropic: "claude-opus-5-5", ollama: "qwen3" };
+
+const EXAMPLES = [
+  t("How much did I spend this month?"),
+  t("Where did my money go last month?"),
+  t("How much did I save this year?"),
+];
+
+/** The assistant's visible text in a turn (tool calls and thinking are left out). */
+function text(m: AiMessage): string {
+  if (typeof m.content === "string") return m.content;
+  return m.content
+    .filter((b) => b.type === "text")
+    .map((b) => b.text as string)
+    .join("\n\n");
+}
+
+/** Chat about your money with your own Claude key or a local Ollama. */
+export function AssistantPage() {
+  const [chat, setChat] = useState<AiChat | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [messages, setMessages] = useState<AiMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = () =>
+    api
+      .aiChat()
+      .then((c) => {
+        setChat(c);
+        setEditing(c.provider === "anthropic" && !c.has_key);
+      })
+      .catch((e) => setError(t(String(e))));
+  useEffect(() => {
+    load();
+  }, []);
+
+  const ask = (question: string) => {
+    const q = question.trim();
+    if (!q || busy) return;
+    const before = messages;
+    const next: AiMessage[] = [...before, { role: "user", content: q }];
+    setMessages(next);
+    setInput("");
+    setBusy(true);
+    setError(null);
+    api
+      .aiAsk(next)
+      .then(setMessages)
+      .catch((e) => {
+        setMessages(before);
+        setInput(q);
+        setError(t(String(e)));
+      })
+      .finally(() => setBusy(false));
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    ask(input);
+  };
+
+  if (!chat) return error ? <p className="text-sm text-red-600">{error}</p> : null;
+  // Only the user's own words and the assistant's text; tool results stay out of sight.
+  const shown = messages.filter((m) => text(m).trim());
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t("Assistant")}
+        description={
+          chat.provider === "ollama"
+            ? t("Runs on Ollama, on this computer: nothing leaves it.")
+            : t("Uses your Claude API key: your question and what the assistant reads go to Anthropic.")
+        }
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => setEditing(!editing)} aria-expanded={editing}>
+            <Settings2 />
+            {t("Settings")}
+          </Button>
+        }
+      />
+      {editing && (
+        <ChatSettings
+          chat={chat}
+          onSaved={() => {
+            setEditing(false);
+            load();
+          }}
+        />
+      )}
+      {chat.access === "off" ? (
+        <Card>
+          <CardContent className="text-muted-foreground text-sm">
+            {t("The assistant can't read anything yet. Choose what it may read in Settings → Your data.")}
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="gap-0 py-0">
+          <div className="space-y-4 p-6" aria-live="polite">
+            {shown.length === 0 && (
+              <div className="space-y-3 py-6 text-center">
+                <Sparkles className="text-primary mx-auto size-6" aria-hidden />
+                <p className="text-muted-foreground text-sm">{t("Ask about your money. The assistant can only read, never change.")}</p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {EXAMPLES.map((q) => (
+                    <Button key={q} variant="outline" size="sm" disabled={busy} onClick={() => ask(q)}>
+                      {q}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {shown.map((m, i) =>
+              m.role === "user" ? (
+                <p key={i} className="bg-primary text-primary-foreground ml-auto w-fit max-w-[85%] rounded-2xl px-4 py-2 text-sm whitespace-pre-wrap">
+                  {text(m)}
+                </p>
+              ) : (
+                <p key={i} className="bg-muted w-fit max-w-[85%] rounded-2xl px-4 py-2 text-sm whitespace-pre-wrap">
+                  {text(m)}
+                </p>
+              ),
+            )}
+            {busy && <p className="text-muted-foreground animate-pulse text-sm motion-reduce:animate-none">{t("Reading your data…")}</p>}
+            {error && (
+              <p className="text-sm text-red-600 dark:text-red-400" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+          <form onSubmit={submit} className="flex gap-2 border-t p-4">
+            <Input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={t("Ask something…")}
+              aria-label={t("Your question")}
+              disabled={busy}
+            />
+            <Button type="submit" size="icon" disabled={busy || !input.trim()} aria-label={t("Send")}>
+              <ArrowUp />
+            </Button>
+          </form>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function ChatSettings({ chat, onSaved }: { chat: AiChat; onSaved: () => void }) {
+  const [provider, setProvider] = useState<AiProvider>(chat.provider);
+  const [model, setModel] = useState(chat.model === DEFAULT_MODEL[chat.provider] ? "" : chat.model);
+  const [key, setKey] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const save = (newKey: string | null) =>
+    api
+      .setAiChat(provider, model, newKey)
+      .then(onSaved)
+      .catch((e) => setError(t(String(e))));
+
+  return (
+    <Card>
+      <CardContent className="space-y-4 text-sm">
+        <div className="flex gap-1" role="group" aria-label={t("Where the assistant runs")}>
+          {(
+            [
+              ["anthropic", t("Claude (your API key)")],
+              ["ollama", t("Ollama (on this computer)")],
+            ] as [AiProvider, string][]
+          ).map(([p, label]) => (
+            <Button
+              key={p}
+              size="sm"
+              variant={provider === p ? "default" : "ghost"}
+              aria-pressed={provider === p}
+              onClick={() => {
+                setProvider(p);
+                setModel("");
+              }}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        <label className="block space-y-1">
+          <span className="font-medium">{t("Model")}</span>
+          <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder={DEFAULT_MODEL[provider]} />
+        </label>
+        {provider === "anthropic" ? (
+          <label className="block space-y-1">
+            <span className="font-medium">{t("Claude API key")}</span>
+            <Input
+              type="password"
+              autoComplete="off"
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              placeholder={chat.has_key ? t("Saved. Type a new one to replace it.") : "sk-ant-…"}
+            />
+            <span className="text-muted-foreground block">
+              {t("Create one at console.anthropic.com. It's kept in the system keychain, never in Jabuti's database.")}
+            </span>
+          </label>
+        ) : (
+          <p className="text-muted-foreground">{t("Install Ollama from ollama.com, then run: ollama pull {model}", { model: model || DEFAULT_MODEL.ollama })}</p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => save(key.trim() ? key : null)} disabled={provider === "anthropic" && !chat.has_key && !key.trim()}>
+            {t("Save")}
+          </Button>
+          {provider === "anthropic" && chat.has_key && (
+            <Button size="sm" variant="ghost" onClick={() => save("")}>
+              {t("Remove key")}
+            </Button>
+          )}
+        </div>
+        {error && <p className="text-red-600">{error}</p>}
+      </CardContent>
+    </Card>
+  );
+}

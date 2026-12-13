@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
+mod ai;
 mod b3;
 #[cfg(any(target_os = "android", all(test, unix)))]
 mod secrets;
@@ -1231,7 +1232,10 @@ pub fn run() {
             b3::refresh_quotes,
             b3::investment_report,
             b3::contribution_plan,
-            b3::set_targets
+            b3::set_targets,
+            ai::ai_chat,
+            ai::set_ai_chat,
+            ai::ai_ask
         ])
         .run(tauri::generate_context!())
         .expect("error while running Jabuti");

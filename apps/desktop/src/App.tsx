@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { AssistantPage } from "@/components/assistant";
 import { type Page, Sidebar, TabBar } from "@/components/shell";
 import { Card, CardContent } from "@/components/ui/card";
 import { api, type Dashboard } from "@/lib/api";
@@ -18,7 +19,7 @@ import {
 } from "@/pages/pages";
 
 const PAGE_KEY = "jabuti.page";
-const PAGES: Page[] = ["overview", "transactions", "budget", "subscriptions", "investments", "accounts", "settings"];
+const PAGES: Page[] = ["overview", "transactions", "budget", "subscriptions", "investments", "accounts", "assistant", "settings"];
 
 export default function App() {
   const [data, setData] = useState<Dashboard | null>(null);
@@ -140,6 +141,7 @@ export default function App() {
           {props && page === "subscriptions" && <SubscriptionsPage {...props} />}
           {props && page === "investments" && <InvestmentsPage {...props} />}
           {props && page === "accounts" && <AccountsPage {...props} />}
+          {page === "assistant" && <AssistantPage />}
           {props && page === "settings" && <SettingsPage {...props} />}
         </div>
       </main>

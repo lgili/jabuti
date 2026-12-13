@@ -115,7 +115,8 @@ fn handle(db: &Path, req: &Value) -> Option<Value> {
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
 
-fn tools() -> Value {
+/// The tools, in MCP's shape (`inputSchema`). The app's own assistant uses them too.
+pub fn tools() -> Value {
     let month = json!({"type": "string", "description": "YYYY-MM; defaults to the current month"});
     let tool = |name: &str, description: &str, properties: Value| {
         json!({
@@ -160,7 +161,8 @@ fn tools() -> Value {
     ])
 }
 
-fn call(db: &Path, name: &str, args: &Value) -> Result<Value, String> {
+/// Runs one tool against the database at `db`, behind the privacy gate.
+pub fn call(db: &Path, name: &str, args: &Value) -> Result<Value, String> {
     let store = Store::open_read_only(db).map_err(|e| format!("Can't read Jabuti's data: {e}"))?;
     let access = Access::parse(store.setting(ACCESS_KEY).map_err(err)?.as_deref());
     let needs = match name {

@@ -34,7 +34,7 @@ Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu co
   person at a time.
 - **Your own AI, read-only.** A built-in [MCP](https://modelcontextprotocol.io) server
   lets Claude or another assistant answer questions about your money, at a level you
-  control.
+  control. Or ask right in the app, with your own Claude API key or a local Ollama.
 - **Privacy mode** hides every amount with one click, for screen sharing.
 
 ![Where the money went: income on the left, categories on the right](docs/screenshots/money-flow.png)
@@ -140,6 +140,13 @@ Then add it to your assistant (the app shows this snippet with the right path an
 ```
 
 It opens the database read-only and checks the level on every call, so switching it off works at once.
+
+### Or ask inside the app
+
+The **Assistant** page chats with the same read-only tools and the same level. Pick where
+it runs: **Claude** with your own API key (kept in the system keychain; your question and
+what it reads go to Anthropic), or **Ollama** on your computer, where nothing leaves it
+(`ollama pull qwen3`, or any model with tool calling).
 
 ## Roadmap
 
