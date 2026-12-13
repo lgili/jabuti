@@ -176,6 +176,33 @@ pub fn defaults() -> (Vec<Category>, Vec<Rule>) {
     (categories, rules)
 }
 
+/// Words that say how money moved, not who got it: never the heart of a learned rule.
+#[rustfmt::skip]
+const NOISE: &[&str] = &[
+    "pix", "ted", "doc", "transferencia", "transf", "enviada", "enviado", "recebida", "recebido",
+    "pelo", "pela", "compra", "compras", "cartao", "debito", "credito", "pagamento", "pagto", "pag",
+    "pg", "ifd", "mp", "ec", "ebn", "dl", "sq", "pp", "htm", "de", "da", "do", "das", "dos", "para",
+    "com", "br", "www", "ltda", "sa", "me", "eireli", "epp", "parcela", "no", "na", "em", "e",
+];
+
+/// A rule pattern learned from one description: its first meaningful word, plus the next one
+/// when it is meaningful too ("IFD*IFOOD CLUB" -> "ifood club"). Matches as a word sequence.
+pub fn suggest_pattern(description: &str) -> Option<String> {
+    let text = normalize(description);
+    let words: Vec<&str> = text.split(' ').collect();
+    let useful =
+        |w: &str| w.len() >= 2 && !w.chars().any(|c| c.is_ascii_digit()) && !NOISE.contains(&w);
+    let start = words.iter().position(|w| useful(w))?;
+    let mut pattern = words[start].to_owned();
+    if let Some(next) = words
+        .get(start + 1)
+        .filter(|w| useful(w) && **w != words[start])
+    {
+        pattern = format!("{pattern} {next}");
+    }
+    Some(pattern)
+}
+
 /// Former default rules that filed every PIX/TED as a transfer, hiding real payments (a PIX
 /// to a mechanic is spending). The bank's own category decides those now.
 pub const RETIRED_RULES: &[&str] = &["pix", "ted", "transferencia"];
@@ -209,6 +236,30 @@ mod tests {
 
     fn named(categories: &[Category], name: &str) -> Uuid {
         categories.iter().find(|c| c.name == name).unwrap().id
+    }
+
+    #[test]
+    fn learns_a_pattern_that_matches_its_own_description() {
+        for (desc, want) in [
+            ("IFD*IFOOD CLUB", "ifood club"),
+            ("Uber Uber *Trip Help.U", "uber"),
+            (
+                "Transferencia enviada pelo Pix · para Maria da Silva",
+                "maria",
+            ),
+            ("Supermercados Imperatriz 0123", "supermercados imperatriz"),
+            ("PG *Loja 2 Irmaos", "loja"),
+        ] {
+            let p = suggest_pattern(desc).unwrap();
+            assert_eq!(p, want, "{desc}");
+            let rule = Rule {
+                id: Uuid::nil(),
+                pattern: p,
+                category_id: Uuid::max(),
+            };
+            assert_eq!(categorize(desc, &[rule]), Some(Uuid::max()), "{desc}");
+        }
+        assert_eq!(suggest_pattern("PIX 123 · 45"), None);
     }
 
     #[test]

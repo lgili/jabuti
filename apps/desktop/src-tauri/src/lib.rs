@@ -294,14 +294,49 @@ fn set_category(
 
 /// Returns how many uncategorized transactions the new rule categorized.
 #[tauri::command]
-fn add_rule(db: State<'_, Db>, pattern: String, category_id: Uuid) -> Result<usize, String> {
+fn add_rule(
+    db: State<'_, Db>,
+    pattern: String,
+    category_id: Uuid,
+    apply_to_past: Option<bool>,
+) -> Result<usize, String> {
     if jabuti_core::categories::normalize(&pattern).is_empty() {
         return Err("type some text to match, e.g. \"padaria\"".into());
     }
     db.0.lock()
         .map_err(err)?
-        .add_rule(&pattern, category_id)
+        .add_rule(&pattern, category_id, apply_to_past.unwrap_or(false))
         .map_err(err)
+}
+
+#[derive(Serialize)]
+struct RuleOffer {
+    pattern: String,
+    /// Past transactions the rule would re-file (or file, if uncategorized).
+    changes: usize,
+}
+
+/// After a manual change: the rule Jabuti would learn from it (or from the edited `pattern`).
+#[tauri::command]
+fn preview_rule(
+    db: State<'_, Db>,
+    description: String,
+    pattern: Option<String>,
+    category_id: Uuid,
+) -> Result<Option<RuleOffer>, String> {
+    let Some(pattern) = pattern
+        .map(|p| jabuti_core::categories::normalize(&p))
+        .filter(|p| !p.is_empty())
+        .or_else(|| jabuti_core::categories::suggest_pattern(&description))
+    else {
+        return Ok(None);
+    };
+    let changes =
+        db.0.lock()
+            .map_err(err)?
+            .preview_rule(&pattern, category_id)
+            .map_err(err)?;
+    Ok(Some(RuleOffer { pattern, changes }))
 }
 
 /// Sets a category's monthly limit. `amount` is what the person typed ("1.200,50" works).
@@ -734,6 +769,7 @@ pub fn run() {
             load_demo_data,
             add_connection,
             set_account_prefs,
+            preview_rule,
             backup_info,
             open_backups,
             export_data,

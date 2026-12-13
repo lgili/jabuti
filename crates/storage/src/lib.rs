@@ -343,19 +343,40 @@ impl Store {
 
     /// Saves a rule and applies it to every uncategorized transaction. Returns how many it
     /// categorized. Transactions already categorized (by hand or by another rule) are kept.
-    pub fn add_rule(&mut self, pattern: &str, category_id: Uuid) -> Result<usize> {
+    /// Adds a rule and returns how many transactions it filed. `apply_to_past` also re-files
+    /// earlier automatic choices the rule now wins; choices made by hand are never touched.
+    pub fn add_rule(
+        &mut self,
+        pattern: &str,
+        category_id: Uuid,
+        apply_to_past: bool,
+    ) -> Result<usize> {
         let tx = self.conn.transaction()?;
-        insert_rule(
-            &tx,
-            &Rule {
-                id: new_id(),
-                pattern: pattern.trim().into(),
-                category_id,
-            },
-        )?;
+        let rule = Rule {
+            id: new_id(),
+            pattern: pattern.trim().into(),
+            category_id,
+        };
+        let refiled = if apply_to_past {
+            refile_for(&tx, &rule, true)?
+        } else {
+            0
+        };
+        insert_rule(&tx, &rule)?;
         let n = categorize_uncategorized(&tx)?;
         tx.commit()?;
-        Ok(n)
+        Ok(n + refiled)
+    }
+
+    /// How many already-categorized transactions a new rule would re-file if applied to the past
+    /// (uncategorized ones are filed either way and counted too).
+    pub fn preview_rule(&self, pattern: &str, category_id: Uuid) -> Result<usize> {
+        let rule = Rule {
+            id: new_id(),
+            pattern: pattern.trim().into(),
+            category_id,
+        };
+        refile_for(&self.conn, &rule, false)
     }
 
     /// Tombstones accounts with their transactions; their balance history drops out with them.
@@ -698,6 +719,39 @@ fn insert_rule(c: &Connection, r: &Rule) -> Result<()> {
 }
 
 /// Runs the rules over uncategorized transactions; returns how many got a category.
+/// Transactions whose category `rule` would decide once added (it is the longest matching rule)
+/// and that would change; excludes manual choices and household transfers. Writes when `write`.
+fn refile_for(c: &Connection, rule: &Rule, write: bool) -> Result<usize> {
+    let mut rules = list_rules(c)?;
+    rules.push(rule.clone());
+    let rows: Vec<(String, String, Option<String>)> = c
+        .prepare(
+            "SELECT id, description, category_id FROM transactions
+             WHERE deleted_at IS NULL AND category_source IS NOT 'manual'
+               AND category_source IS NOT 'transfer'",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_>>()?;
+    let target = rule.category_id.to_string();
+    let only = std::slice::from_ref(rule);
+    let mut n = 0;
+    for (id, description, current) in rows {
+        let wins = categorize(&description, only).is_some()
+            && categorize(&description, &rules) == Some(rule.category_id);
+        if wins && current.as_deref() != Some(target.as_str()) {
+            n += 1;
+            if write {
+                c.execute(
+                    "UPDATE transactions SET category_id = ?2, category_source = 'rule', updated_at = ?3
+                     WHERE id = ?1",
+                    params![id, target, now_ms()],
+                )?;
+            }
+        }
+    }
+    Ok(n)
+}
+
 /// One-time cleanup: tombstones the retired PIX/TED rules and un-files the transfers they made,
 /// so the next pass can use the bank's category. Rows set by hand never reach here (the
 /// source column did not exist before, and the rules only ever filed into Transfers).
@@ -1323,7 +1377,7 @@ mod tests {
             .find(|c| c.name == "Shopping")
             .unwrap()
             .id;
-        assert_eq!(store.add_rule("  loja do ze ", shopping).unwrap(), 1);
+        assert_eq!(store.add_rule("  loja do ze ", shopping, false).unwrap(), 1);
         assert_eq!(
             store.recent_transactions(1).unwrap()[0].category_id,
             Some(shopping)
@@ -1337,6 +1391,45 @@ mod tests {
             .unwrap();
         store.delete_rule(rule.id).unwrap();
         assert!(store.list_rules().unwrap().iter().all(|r| r.id != rule.id));
+    }
+
+    #[test]
+    fn learned_rule_refiles_the_past_it_wins_but_not_manual_choices() {
+        let mut store = Store::open_in_memory().unwrap();
+        let (c, a) = (connection(), demo::accounts().remove(0));
+        let cats = store.list_categories().unwrap();
+        let named = |n: &str| cats.iter().find(|c| c.name == n).unwrap().id;
+        let mut by_bank = tx(&a, "Recanto Olaria", "2026-11-01", "-25", false);
+        by_bank.provider_category = Some("08000000".into()); // filed as Shopping by the bank
+        let mut mine = tx(&a, "mine", "2026-11-02", "-30", false);
+        mine.description = "Recanto Olaria".into();
+        let other = tx(&a, "Padaria Sol", "2026-11-03", "-9", false);
+        store
+            .apply_sync(
+                &c,
+                std::slice::from_ref(&a),
+                &[by_bank.clone(), mine.clone(), other.clone()],
+                None,
+            )
+            .unwrap();
+        store.set_category(mine.id, Some(named("Leisure"))).unwrap();
+        let food = named("Restaurants & delivery");
+
+        assert_eq!(store.preview_rule("recanto olaria", food).unwrap(), 1);
+        assert_eq!(store.add_rule("recanto olaria", food, true).unwrap(), 1);
+        let cat = |id| {
+            store
+                .recent_transactions(10)
+                .unwrap()
+                .into_iter()
+                .find(|t| t.id == id)
+                .unwrap()
+                .category_id
+        };
+        assert_eq!(cat(by_bank.id), Some(food));
+        assert_eq!(cat(mine.id), Some(named("Leisure")));
+        // A shorter rule loses to the longer one already there: nothing to re-file.
+        assert_eq!(store.preview_rule("recanto", named("Shopping")).unwrap(), 0);
     }
 
     #[test]

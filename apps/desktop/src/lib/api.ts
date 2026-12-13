@@ -113,6 +113,12 @@ export interface ClassTotal {
   value: string;
 }
 
+export interface RuleOffer {
+  pattern: string;
+  /** Past transactions the rule would file or re-file. */
+  changes: number;
+}
+
 export interface BackupInfo {
   /** Date of the newest copy (YYYY-MM-DD). */
   last: string | null;
@@ -181,7 +187,10 @@ export const api = {
   syncAll: () => invoke<SyncOutcome[]>("sync_all"),
   setCategory: (transactionId: string, categoryId: string | null) =>
     invoke<void>("set_category", { transactionId, categoryId }),
-  addRule: (pattern: string, categoryId: string) => invoke<number>("add_rule", { pattern, categoryId }),
+  addRule: (pattern: string, categoryId: string, applyToPast = false) =>
+    invoke<number>("add_rule", { pattern, categoryId, applyToPast }),
+  previewRule: (description: string, pattern: string | null, categoryId: string) =>
+    invoke<RuleOffer | null>("preview_rule", { description, pattern, categoryId }),
   deleteRule: (id: string) => invoke<void>("delete_rule", { id }),
   backupInfo: () => invoke<BackupInfo>("backup_info"),
   openBackups: () => invoke<void>("open_backups"),
