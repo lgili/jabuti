@@ -24,6 +24,9 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 pub use rusqlite::{Error, Result};
+pub use sync::{Batch, Change};
+
+mod sync;
 
 /// Append-only: never edit a released migration, add a new one.
 const MIGRATIONS: &[&str] = &[
@@ -230,7 +233,40 @@ CREATE TABLE rates (
     PRIMARY KEY (series, date)
 ) STRICT;
 "#,
+    r#"
+CREATE TABLE sync_log (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    tbl TEXT NOT NULL,
+    pk  TEXT NOT NULL,
+    src TEXT
+) STRICT;
+CREATE INDEX sync_log_row ON sync_log(tbl, pk);
+CREATE TABLE sync_peers (
+    device_id TEXT PRIMARY KEY,
+    name      TEXT NOT NULL,
+    pulled    INTEGER NOT NULL DEFAULT 0,
+    pushed    INTEGER NOT NULL DEFAULT 0,
+    last_sync INTEGER
+) STRICT;
+ALTER TABLE price_history ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE rates ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
+
+/// From this migration on, writes are logged for device sync.
+const SYNC_MIGRATION: usize = 18;
+
+/// A device this one syncs with, and how far each side has got.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SyncPeer {
+    pub device_id: String,
+    pub name: String,
+    /// Last `seq` of the peer's log applied here.
+    pub pulled: i64,
+    /// Last `seq` of this log the peer has applied.
+    pub pushed: i64,
+    pub last_sync: Option<i64>,
+}
 
 /// A transaction with what only the person adds or the app infers about it.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -355,6 +391,58 @@ impl Store {
         Ok(())
     }
 
+    /// This device's id for sync, made on first use (settings never sync).
+    pub fn device_id(&self) -> Result<String> {
+        if let Some(id) = self.setting("device_id")? {
+            return Ok(id);
+        }
+        let id = new_id().to_string();
+        self.set_setting("device_id", &id)?;
+        Ok(id)
+    }
+
+    /// The next page of this device's changes for `peer`, after `after`.
+    pub fn sync_changes(&self, after: i64, peer: &str, limit: usize) -> Result<Batch> {
+        sync::changes(&self.conn, after, peer, limit)
+    }
+
+    /// Applies a page of `peer`'s changes; returns how many rows changed here.
+    pub fn sync_apply(&mut self, batch: &Batch, peer: &str) -> Result<usize> {
+        sync::apply(&mut self.conn, batch, peer)
+    }
+
+    pub fn sync_peers(&self) -> Result<Vec<SyncPeer>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT device_id, name, pulled, pushed, last_sync FROM sync_peers ORDER BY name",
+        )?;
+        stmt.query_map([], |r| {
+            Ok(SyncPeer {
+                device_id: r.get(0)?,
+                name: r.get(1)?,
+                pulled: r.get(2)?,
+                pushed: r.get(3)?,
+                last_sync: r.get(4)?,
+            })
+        })?
+        .collect()
+    }
+
+    pub fn save_sync_peer(&self, p: &SyncPeer) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sync_peers (device_id, name, pulled, pushed, last_sync) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, pulled = excluded.pulled,
+                pushed = excluded.pushed, last_sync = excluded.last_sync",
+            params![p.device_id, p.name, p.pulled, p.pushed, p.last_sync],
+        )?;
+        Ok(())
+    }
+
+    pub fn forget_sync_peer(&self, device_id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM sync_peers WHERE device_id = ?1", [device_id])?;
+        Ok(())
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
@@ -374,6 +462,7 @@ impl Store {
         for sql in MIGRATIONS.iter().skip(applied as usize) {
             tx.execute_batch(sql)?;
         }
+        sync::install(&tx, (applied as usize) <= SYNC_MIGRATION)?;
         if (applied as usize) < CATEGORY_SOURCE_MIGRATION {
             retire_generic_transfer_rules(&tx)?;
         }
@@ -792,14 +881,15 @@ impl Store {
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT OR REPLACE INTO price_history (code, date, close, class) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT OR REPLACE INTO price_history (code, date, close, class, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             for q in quotes {
                 stmt.execute(params![
                     q.code,
                     q.date.to_string(),
                     q.close.to_string(),
-                    q.class.as_str()
+                    q.class.as_str(),
+                    now_ms()
                 ])?;
             }
         }
@@ -839,10 +929,10 @@ impl Store {
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT OR REPLACE INTO rates (series, date, value) VALUES (?1, ?2, ?3)",
+                "INSERT OR REPLACE INTO rates (series, date, value, updated_at) VALUES (?1, ?2, ?3, ?4)",
             )?;
             for (d, v) in rates {
-                stmt.execute(params![series, d.to_string(), v.to_string()])?;
+                stmt.execute(params![series, d.to_string(), v.to_string(), now_ms()])?;
             }
         }
         tx.commit()
@@ -1442,6 +1532,118 @@ fn now_ms() -> i64 {
 mod tests {
     use super::*;
     use jabuti_core::demo;
+
+    /// Moves everything `from` has that `to` lacks, the way the network protocol does.
+    fn sync_one_way(from: &Store, to: &mut Store) -> usize {
+        let (from_id, to_id) = (from.device_id().unwrap(), to.device_id().unwrap());
+        let key = format!("pulled:{from_id}");
+        let mut after: i64 = to.setting(&key).unwrap().map_or(0, |v| v.parse().unwrap());
+        let mut changed = 0;
+        loop {
+            let batch = from.sync_changes(after, &to_id, 50).unwrap();
+            if batch.up_to == after {
+                break;
+            }
+            changed += to.sync_apply(&batch, &from_id).unwrap();
+            after = batch.up_to;
+        }
+        to.set_setting(&key, &after.to_string()).unwrap();
+        changed
+    }
+
+    #[test]
+    fn two_devices_converge_and_the_later_edit_wins() {
+        let (mut mac, mut phone) = (
+            Store::open_in_memory().unwrap(),
+            Store::open_in_memory().unwrap(),
+        );
+        let account = jabuti_core::demo::accounts().remove(0);
+        mac.upsert_account(&account).unwrap();
+        let tx = Transaction {
+            id: new_id(),
+            account_id: account.id,
+            date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            description: "Padaria".into(),
+            amount: "-12.50".parse().unwrap(),
+            currency: "BRL".into(),
+            pending: false,
+            category_id: None,
+            provider_category: None,
+            counterpart: None,
+            installment: None,
+        };
+        mac.import_transactions(std::slice::from_ref(&tx)).unwrap();
+        mac.add_rates("cdi", &[(tx.date, "0.05".parse().unwrap())])
+            .unwrap();
+
+        assert!(sync_one_way(&mac, &mut phone) > 0);
+        assert_eq!(phone.list_accounts().unwrap()[0].name, account.name);
+        assert_eq!(
+            phone.recent_transactions(5).unwrap()[0].description,
+            "Padaria"
+        );
+        assert_eq!(phone.rates("cdi").unwrap().len(), 1);
+
+        // Edited on the phone, it goes back; the rows the phone got from the Mac do not.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        phone.set_note(tx.id, Some("café da manhã")).unwrap();
+        let back = phone
+            .sync_changes(0, &mac.device_id().unwrap(), 1000)
+            .unwrap();
+        assert_eq!(back.changes.len(), 1, "only the edit, no echo");
+        sync_one_way(&phone, &mut mac);
+        let note = |s: &Store| s.transaction_rows().unwrap()[0].note.clone();
+        assert_eq!(note(&mac).as_deref(), Some("café da manhã"));
+
+        // Both edit the same row: the later one wins on both sides.
+        phone.set_note(tx.id, Some("antiga")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        mac.set_note(tx.id, Some("nova")).unwrap();
+        sync_one_way(&mac, &mut phone);
+        sync_one_way(&phone, &mut mac);
+        assert_eq!(note(&mac).as_deref(), Some("nova"));
+        assert_eq!(note(&phone).as_deref(), Some("nova"));
+
+        // Hard deletes (downloaded prices) follow too, and a second sync moves nothing.
+        mac.clear_market_data().unwrap();
+        sync_one_way(&mac, &mut phone);
+        assert!(phone.rates("cdi").unwrap().is_empty());
+        assert_eq!(sync_one_way(&mac, &mut phone), 0);
+    }
+
+    #[test]
+    fn sync_ignores_unknown_tables_and_columns() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut row = std::collections::BTreeMap::new();
+        row.insert("key".to_string(), serde_json::Value::from("device_id"));
+        row.insert("value".to_string(), serde_json::Value::from("hijacked"));
+        let mut account = std::collections::BTreeMap::new();
+        account.insert("id".to_string(), serde_json::Value::from("x"));
+        account.insert(
+            "name = 'pwned', id".to_string(),
+            serde_json::Value::from("y"),
+        );
+        let batch = Batch {
+            changes: vec![
+                Change {
+                    table: "settings".into(),
+                    key: r#"["device_id"]"#.into(),
+                    row: Some(row),
+                },
+                Change {
+                    table: "accounts".into(),
+                    key: r#"["x"]"#.into(),
+                    row: Some(account),
+                },
+            ],
+            up_to: 2,
+        };
+        let id = store.device_id().unwrap();
+        // The account row lacks required columns, so it fails cleanly or is skipped.
+        let _ = store.sync_apply(&batch, "evil");
+        assert_eq!(store.device_id().unwrap(), id);
+        assert!(store.list_accounts().unwrap().is_empty());
+    }
 
     #[test]
     fn trades_import_once_and_quotes_never_go_back_in_time() {
