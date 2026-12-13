@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Amount } from "@/components/amount";
 import { Connections } from "@/components/connections";
 import { ImportStatement } from "@/components/import-statement";
+import { Investments } from "@/components/investments";
 import { NetWorth } from "@/components/net-worth";
 import { Rules } from "@/components/rules";
 import { Spending } from "@/components/spending";
@@ -48,6 +49,10 @@ export default function App() {
 
       {data && data.accounts.length > 0 && (
         <NetWorth netWorth={data.net_worth} history={data.history} changes={data.changes} />
+      )}
+
+      {data && data.holdings.length > 0 && (
+        <Investments holdings={data.holdings} allocation={data.allocation} totals={data.investments_total} />
       )}
 
       {data && data.accounts.length > 0 && (

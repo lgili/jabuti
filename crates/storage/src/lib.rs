@@ -12,8 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use jabuti_core::categories::{categorize, defaults};
 use jabuti_core::{
-    Account, AccountKind, BankConnection, Budget, CardBill, Category, CategoryKind, NaiveDate,
-    Rule, Snapshot, Transaction, new_id,
+    Account, AccountKind, AssetClass, BankConnection, Budget, CardBill, Category, CategoryKind,
+    Holding, NaiveDate, Rule, Snapshot, Transaction, new_id,
 };
 use rusqlite::types::Type;
 use rusqlite::{Connection, Row, params};
@@ -113,6 +113,22 @@ CREATE TABLE card_bills (
     due_date   TEXT NOT NULL,
     total      TEXT NOT NULL,
     minimum    TEXT,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+) STRICT;
+"#,
+    r#"
+CREATE TABLE holdings (
+    id         TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id),
+    name       TEXT NOT NULL,
+    code       TEXT,
+    class      TEXT NOT NULL,
+    quantity   TEXT,
+    value      TEXT NOT NULL,
+    cost       TEXT,
+    currency   TEXT NOT NULL,
+    due_date   TEXT,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER
 ) STRICT;
@@ -335,6 +351,80 @@ impl Store {
             })
         })?
         .collect()
+    }
+
+    /// Makes `holdings` the full current position of `accounts`: anything else they held
+    /// before (sold, matured) is tombstoned.
+    pub fn replace_holdings(&mut self, accounts: &[Uuid], holdings: &[Holding]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let now = now_ms();
+        for a in accounts {
+            tx.execute(
+                "UPDATE holdings SET deleted_at = ?2, updated_at = ?2 WHERE account_id = ?1 AND deleted_at IS NULL",
+                params![a.to_string(), now],
+            )?;
+        }
+        let opt = |d: Option<Decimal>| d.map(|d| d.to_string());
+        for h in holdings {
+            tx.execute(
+                "INSERT INTO holdings (id, account_id, name, code, class, quantity, value, cost, currency, due_date, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT(id) DO UPDATE SET account_id = excluded.account_id, name = excluded.name,
+                    code = excluded.code, class = excluded.class, quantity = excluded.quantity,
+                    value = excluded.value, cost = excluded.cost, currency = excluded.currency,
+                    due_date = excluded.due_date, updated_at = excluded.updated_at, deleted_at = NULL",
+                params![
+                    h.id.to_string(),
+                    h.account_id.to_string(),
+                    h.name,
+                    h.code,
+                    h.class.as_str(),
+                    opt(h.quantity),
+                    h.value.to_string(),
+                    opt(h.cost),
+                    h.currency,
+                    h.due_date.map(|d| d.to_string()),
+                    now
+                ],
+            )?;
+        }
+        tx.commit()
+    }
+
+    /// Current holdings, largest first.
+    pub fn list_holdings(&self) -> Result<Vec<Holding>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT h.id, h.account_id, h.name, h.code, h.class, h.quantity, h.value, h.cost, h.currency, h.due_date
+             FROM holdings h JOIN accounts a ON a.id = h.account_id
+             WHERE h.deleted_at IS NULL AND a.deleted_at IS NULL",
+        )?;
+        let opt_dec = |row: &Row, i| -> Result<Option<Decimal>> {
+            match row.get::<_, Option<String>>(i)? {
+                Some(_) => Ok(Some(parse(row, i, Decimal::from_str)?)),
+                None => Ok(None),
+            }
+        };
+        let mut out: Vec<Holding> = stmt
+            .query_map([], |row| {
+                Ok(Holding {
+                    id: parse(row, 0, Uuid::parse_str)?,
+                    account_id: parse(row, 1, Uuid::parse_str)?,
+                    name: row.get(2)?,
+                    code: row.get(3)?,
+                    class: parse(row, 4, AssetClass::from_str)?,
+                    quantity: opt_dec(row, 5)?,
+                    value: parse(row, 6, Decimal::from_str)?,
+                    cost: opt_dec(row, 7)?,
+                    currency: row.get(8)?,
+                    due_date: match row.get::<_, Option<String>>(9)? {
+                        Some(_) => Some(parse(row, 9, NaiveDate::from_str)?),
+                        None => None,
+                    },
+                })
+            })?
+            .collect::<Result<_>>()?;
+        out.sort_by_key(|h| std::cmp::Reverse(h.value));
+        Ok(out)
     }
 
     /// Keeps the latest bill per card.
@@ -675,6 +765,38 @@ fn now_ms() -> i64 {
 mod tests {
     use super::*;
     use jabuti_core::demo;
+
+    #[test]
+    fn replacing_holdings_drops_what_was_sold() {
+        let mut store = Store::open_in_memory().unwrap();
+        let a = demo::accounts().remove(0);
+        store.upsert_account(&a).unwrap();
+        let holding = |code: &str, value: &str| Holding {
+            id: jabuti_core::stable_id(code),
+            account_id: a.id,
+            name: code.into(),
+            code: Some(code.into()),
+            class: AssetClass::Stock,
+            quantity: Some("3".parse().unwrap()),
+            value: value.parse().unwrap(),
+            cost: None,
+            currency: "BRL".into(),
+            due_date: None,
+        };
+        store
+            .replace_holdings(
+                &[a.id],
+                &[holding("PETR4", "100.00"), holding("VALE3", "250.50")],
+            )
+            .unwrap();
+        store
+            .replace_holdings(&[a.id], &[holding("VALE3", "260.10")])
+            .unwrap();
+        assert_eq!(
+            store.list_holdings().unwrap(),
+            vec![holding("VALE3", "260.10")]
+        );
+    }
 
     #[test]
     fn keeps_the_latest_bill_per_card() {

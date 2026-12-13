@@ -13,7 +13,9 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Days, NaiveDate};
-use jabuti_core::{Account, AccountKind, BankConnection, CardBill, Transaction, stable_id};
+use jabuti_core::{
+    Account, AccountKind, AssetClass, BankConnection, CardBill, Holding, Transaction, stable_id,
+};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -121,6 +123,25 @@ pub struct PBill {
     pub minimum_payment_amount: Option<f64>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PInvestment {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub subtype: Option<String>,
+    pub name: String,
+    pub code: Option<String>,
+    pub quantity: Option<f64>,
+    /// Net of withholding tax; `amount` is gross.
+    pub balance: Option<f64>,
+    pub amount: Option<f64>,
+    pub amount_original: Option<f64>,
+    pub currency_code: Option<String>,
+    pub due_date: Option<String>,
+    pub status: Option<String>,
+}
+
 /// Everything fetched for one item in one sync.
 #[derive(Debug, Clone)]
 pub struct Fetched {
@@ -128,6 +149,7 @@ pub struct Fetched {
     pub accounts: Vec<(PAccount, Vec<PTransaction>)>,
     /// Latest bill per card, keyed by Pluggy account id.
     pub bills: Vec<(String, PBill)>,
+    pub investments: Vec<PInvestment>,
 }
 
 // ---- HTTP ----
@@ -218,6 +240,8 @@ impl Client {
             item,
             accounts: out,
             bills,
+            // Like bills, an extra: items without the investments product must still sync.
+            investments: self.investments(item_id).unwrap_or_default(),
         })
     }
 
@@ -239,6 +263,29 @@ impl Client {
             let next = next.trim_start_matches('?');
             page = self.get(&format!("{BASE}/v2/transactions?{next}"), &[])?;
             out.append(&mut page.results);
+        }
+        Ok(out)
+    }
+
+    /// Investments of an item (numbered pages, unlike transactions).
+    fn investments(&self, item_id: &str) -> Result<Vec<PInvestment>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Numbered {
+            results: Vec<PInvestment>,
+            total_pages: Option<u32>,
+        }
+        let mut out = Vec::new();
+        for page in 1..=MAX_PAGES as u32 {
+            let n = page.to_string();
+            let got: Numbered = self.get(
+                &format!("{BASE}/investments"),
+                &[("itemId", item_id), ("pageSize", "500"), ("page", &n)],
+            )?;
+            out.extend(got.results);
+            if page >= got.total_pages.unwrap_or(1) {
+                break;
+            }
         }
         Ok(out)
     }
@@ -285,6 +332,80 @@ pub fn to_domain(
         accounts.push(account);
     }
     (updated, accounts, txs, skipped)
+}
+
+fn asset_class(inv: &PInvestment) -> AssetClass {
+    let sub = inv.subtype.as_deref().unwrap_or("").to_ascii_uppercase();
+    match inv.kind.to_ascii_uppercase().as_str() {
+        "EQUITY" if sub.contains("REAL_ESTATE") => AssetClass::Reit,
+        "EQUITY" => AssetClass::Stock,
+        "ETF" => AssetClass::Etf,
+        "FIXED_INCOME" if sub.contains("TREASURY") => AssetClass::Treasury,
+        "FIXED_INCOME" => AssetClass::FixedIncome,
+        "MUTUAL_FUND" if sub.contains("PENSION") => AssetClass::Pension,
+        "MUTUAL_FUND" => AssetClass::Fund,
+        "SECURITY" => AssetClass::Pension, // Pluggy files PGBL/VGBL plans under SECURITY
+        _ if sub.contains("CRYPTO") => AssetClass::Crypto,
+        _ => AssetClass::Other,
+    }
+}
+
+/// Holdings of one item, each currency in its own "Investments" account whose balance is
+/// the holdings' sum (so net worth and its history need nothing special).
+pub fn investments_to_domain(
+    connection: &BankConnection,
+    fetched: &Fetched,
+    institution: &str,
+) -> (Vec<Account>, Vec<Holding>) {
+    let mut accounts: Vec<Account> = Vec::new();
+    let mut holdings = Vec::new();
+    for inv in &fetched.investments {
+        if inv
+            .status
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("TOTAL_WITHDRAWAL"))
+        {
+            continue;
+        }
+        let Some(value) = inv.balance.or(inv.amount).map(decimal) else {
+            continue;
+        };
+        let currency = inv
+            .currency_code
+            .clone()
+            .unwrap_or_else(|| "BRL".to_owned());
+        let account_id = stable_id(&format!(
+            "{PROVIDER}:investments:{}:{currency}",
+            connection.item_id
+        ));
+        match accounts.iter_mut().find(|a| a.id == account_id) {
+            Some(a) => a.balance += value,
+            None => accounts.push(Account {
+                id: account_id,
+                name: "Investments".into(),
+                institution: institution.to_owned(),
+                kind: AccountKind::Investment,
+                currency: currency.clone(),
+                balance: value,
+            }),
+        }
+        holdings.push(Holding {
+            id: stable_id(&format!("{PROVIDER}:investment:{}", inv.id)),
+            account_id,
+            name: inv.name.clone(),
+            code: inv.code.clone().filter(|c| !c.trim().is_empty()),
+            class: asset_class(inv),
+            quantity: inv.quantity.map(decimal),
+            value,
+            cost: inv.amount_original.map(decimal),
+            currency,
+            due_date: inv
+                .due_date
+                .as_deref()
+                .and_then(|d| NaiveDate::parse_from_str(d.get(..10)?, "%Y-%m-%d").ok()),
+        });
+    }
+    (accounts, holdings)
 }
 
 /// Latest bill of each card, attached to the Jabuti account ids `to_domain` produces.
@@ -433,7 +554,25 @@ mod tests {
             item,
             accounts: vec![(bank, bank_txs), (card, card_txs)],
             bills: vec![("acc-card".into(), bill)],
+            investments: serde_json::from_str(
+                r#"[{"id":"i1","type":"EQUITY","subtype":"REAL_ESTATE_FUND","name":"FII X","code":"XPML11","quantity":10,"balance":1050.5,"amountOriginal":1000,"currencyCode":"BRL"},
+                    {"id":"i2","type":"FIXED_INCOME","subtype":"CDB","name":"CDB Banco","balance":2000.25,"amount":2100,"dueDate":"2028-01-03T00:00:00.000Z"},
+                    {"id":"i3","type":"MUTUAL_FUND","name":"Fundo resgatado","balance":0,"status":"TOTAL_WITHDRAWAL"}]"#,
+            )
+            .unwrap(),
         }
+    }
+
+    #[test]
+    fn investments_become_holdings_under_one_account_per_currency() {
+        let (accounts, holdings) = investments_to_domain(&conn(None), &fixture(), "Nubank");
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].kind, AccountKind::Investment);
+        assert_eq!(accounts[0].balance.to_string(), "3050.75"); // net values, withdrawn one skipped
+        let classes: Vec<_> = holdings.iter().map(|h| h.class).collect();
+        assert_eq!(classes, [AssetClass::Reit, AssetClass::FixedIncome]);
+        assert_eq!(holdings[0].gain().unwrap().to_string(), "50.5");
+        assert_eq!(holdings[1].due_date.unwrap().to_string(), "2028-01-03");
     }
 
     #[test]

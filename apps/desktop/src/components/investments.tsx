@@ -1,0 +1,134 @@
+import { useState } from "react";
+
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import type { AssetClass, ClassTotal, Holding } from "@/lib/api";
+import { formatMoney, isNegative } from "@/lib/format";
+
+const CLASS_LABEL: Record<AssetClass, string> = {
+  stock: "Stocks",
+  reit: "Real estate funds (FII)",
+  etf: "ETFs",
+  fixed_income: "Fixed income",
+  treasury: "Tesouro Direto",
+  fund: "Funds",
+  pension: "Pension (PGBL/VGBL)",
+  crypto: "Crypto",
+  other: "Other",
+};
+
+const LIST_LIMIT = 12;
+
+function Gain({ h }: { h: Holding }) {
+  if (!h.gain || !h.cost) return <span className="text-muted-foreground">—</span>;
+  const down = isNegative(h.gain);
+  // Percent is display-only; the gain itself comes exact from Rust.
+  const pct = (Number(h.gain) / Number(h.cost)) * 100;
+  return (
+    <span className={down ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}>
+      {down ? "" : "+"}
+      {formatMoney(h.gain, h.currency)} ({down ? "" : "+"}
+      {pct.toFixed(1)}%)
+    </span>
+  );
+}
+
+export function Investments({
+  holdings,
+  allocation,
+  totals,
+}: {
+  holdings: Holding[];
+  allocation: ClassTotal[];
+  totals: Record<string, string>;
+}) {
+  const currencies = Object.keys(totals);
+  const [currency, setCurrency] = useState(currencies.includes("BRL") ? "BRL" : currencies[0]);
+  const [showAll, setShowAll] = useState(false);
+  if (!currency || !totals[currency]) return null;
+
+  const classes = allocation.filter((c) => c.currency === currency);
+  const total = Number(totals[currency]); // proportions only
+  const rows = holdings.filter((h) => h.currency === currency);
+  const shown = showAll ? rows : rows.slice(0, LIST_LIMIT);
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <CardDescription>Investments</CardDescription>
+          <p className="text-4xl font-semibold tracking-tight tabular-nums">{formatMoney(totals[currency], currency)}</p>
+          <p className="text-muted-foreground text-sm">
+            {rows.length} positions · values net of withholding tax, as your institutions report them
+          </p>
+        </div>
+        {currencies.length > 1 && (
+          <div className="flex gap-1">
+            {currencies.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setCurrency(c)}
+                className={`rounded-md px-3 py-1.5 text-sm ${c === currency ? "bg-muted font-medium" : "text-muted-foreground"}`}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+        )}
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <div className="space-y-2">
+          {classes.map((c) => {
+            const share = total > 0 ? (Number(c.value) / total) * 100 : 0;
+            return (
+              <div key={c.class} className="grid grid-cols-[12rem_1fr_7rem_3.5rem] items-center gap-3 text-sm">
+                <span>{CLASS_LABEL[c.class]}</span>
+                <div className="bg-muted h-2 rounded-full">
+                  <div className="h-2 rounded-full bg-[var(--chart-1)]" style={{ width: `${share}%` }} />
+                </div>
+                <span className="text-right tabular-nums">{formatMoney(c.value, currency)}</span>
+                <span className="text-muted-foreground text-right tabular-nums">{share.toFixed(1)}%</span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="divide-y rounded-lg border">
+          {shown.map((h) => (
+            <div key={h.id} className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+              <div className="min-w-0">
+                <p className="truncate font-medium">
+                  {h.code && <span className="mr-2 font-mono">{h.code}</span>}
+                  {h.name}
+                </p>
+                <p className="text-muted-foreground text-xs">
+                  {h.quantity && `${Number(h.quantity).toLocaleString()} units`}
+                  {h.quantity && h.due_date && " · "}
+                  {h.due_date && `matures ${h.due_date}`}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-4">
+                <Badge variant="secondary">{CLASS_LABEL[h.class]}</Badge>
+                <div className="w-48 text-right">
+                  <p className="font-medium tabular-nums">{formatMoney(h.value, h.currency)}</p>
+                  <p className="text-xs tabular-nums">
+                    <Gain h={h} />
+                  </p>
+                </div>
+              </div>
+            </div>
+          ))}
+          {rows.length > LIST_LIMIT && (
+            <button
+              type="button"
+              onClick={() => setShowAll((v) => !v)}
+              className="text-muted-foreground w-full px-4 py-3 text-left text-sm hover:underline"
+            >
+              {showAll ? "Show fewer" : `Show all ${rows.length} positions`}
+            </button>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

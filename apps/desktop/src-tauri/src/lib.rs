@@ -9,9 +9,10 @@ use chrono::{Datelike, Local, Months};
 use jabuti_core::budgets::{budget_lines, parse_amount};
 use jabuti_core::categories::spending_by_category;
 use jabuti_core::history::{changes, net_worth_history};
+use jabuti_core::investments::allocation;
 use jabuti_core::{
-    Account, BankConnection, Budget, BudgetLine, CardBill, Category, Change, NetWorthPoint, Rule,
-    Transaction, demo, net_worth,
+    Account, BankConnection, Budget, BudgetLine, CardBill, Category, Change, ClassTotal, Holding,
+    NetWorthPoint, Rule, Transaction, demo, net_worth,
 };
 use jabuti_storage::Store;
 use rust_decimal::Decimal;
@@ -46,6 +47,19 @@ struct Dashboard {
     budget_total: BTreeMap<String, Decimal>,
     /// Latest bill per credit card.
     bills: Vec<CardBill>,
+    /// Current investment positions, largest first.
+    holdings: Vec<HoldingLine>,
+    /// Holdings value per currency and asset class.
+    allocation: Vec<ClassTotal>,
+    /// Currency -> holdings total.
+    investments_total: BTreeMap<String, Decimal>,
+}
+
+#[derive(Serialize)]
+struct HoldingLine {
+    #[serde(flatten)]
+    holding: Holding,
+    gain: Option<Decimal>,
 }
 
 /// Where a CSV goes (OFX files name their own accounts).
@@ -120,6 +134,7 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
             .entry(b.currency.clone())
             .or_insert(Decimal::ZERO) += b.amount;
     }
+    let holdings = store.list_holdings().map_err(err)?;
     Ok(Dashboard {
         net_worth: net_worth(&accounts),
         changes: changes(&history, today),
@@ -133,6 +148,18 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
         categories,
         rules: store.list_rules().map_err(err)?,
         bills: store.list_bills().map_err(err)?,
+        allocation: allocation(&holdings),
+        investments_total: holdings.iter().fold(BTreeMap::new(), |mut m, h| {
+            *m.entry(h.currency.clone()).or_insert(Decimal::ZERO) += h.value;
+            m
+        }),
+        holdings: holdings
+            .into_iter()
+            .map(|h| HoldingLine {
+                gain: h.gain(),
+                holding: h,
+            })
+            .collect(),
         month,
     })
 }
@@ -153,6 +180,14 @@ fn load_demo_data(db: State<'_, Db>) -> Result<(), String> {
         .map_err(err)?;
     store
         .upsert_snapshots(&demo::snapshots(&accounts, today))
+        .map_err(err)?;
+    let investment: Vec<Uuid> = accounts
+        .iter()
+        .filter(|a| a.kind == jabuti_core::AccountKind::Investment)
+        .map(|a| a.id)
+        .collect();
+    store
+        .replace_holdings(&investment, &demo::holdings(&accounts))
         .map_err(err)?;
     Ok(())
 }
@@ -467,11 +502,20 @@ fn sync_one(db: &Db, c: &BankConnection) -> Result<(Option<String>, usize, usize
     let fetched = client.fetch(&c.item_id, since).map_err(err)?;
     let (updated, accounts, txs, skipped) = jabuti_pluggy::to_domain(c, &fetched, now_ms());
     let bills = jabuti_pluggy::bills_to_domain(&fetched);
+    let institution = updated.institution.clone().unwrap_or_default();
+    let (inv_accounts, holdings) = jabuti_pluggy::investments_to_domain(c, &fetched, &institution);
     let mut store = db.0.lock().map_err(err)?;
     store
         .apply_sync(&updated, &accounts, &txs, since)
         .map_err(err)?;
     store.upsert_bills(&bills).map_err(err)?;
+    // shortcut: an investments account whose last holding was sold keeps its old balance until
+    // Pluggy reports it again; fine while one item has at most one account per currency.
+    for a in &inv_accounts {
+        store.upsert_account(a).map_err(err)?;
+    }
+    let ids: Vec<Uuid> = inv_accounts.iter().map(|a| a.id).collect();
+    store.replace_holdings(&ids, &holdings).map_err(err)?;
     Ok((updated.institution, accounts.len(), txs.len(), skipped))
 }
 

@@ -2,7 +2,7 @@
 
 use chrono::{Days, NaiveDate};
 
-use crate::{Account, AccountKind, Snapshot, Transaction, new_id, stable_id};
+use crate::{Account, AccountKind, AssetClass, Holding, Snapshot, Transaction, new_id, stable_id};
 
 /// A month of fake activity on the demo checking account and card, dated relative to `today`.
 pub fn transactions(accounts: &[Account], today: NaiveDate) -> Vec<Transaction> {
@@ -122,9 +122,63 @@ pub fn snapshots(accounts: &[Account], today: NaiveDate) -> Vec<Snapshot> {
     out
 }
 
+/// (name, code, class, quantity, value, cost, maturity)
+type DemoHolding = (
+    &'static str,
+    Option<&'static str>,
+    AssetClass,
+    Option<&'static str>,
+    &'static str,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+/// Positions of the demo investment account; they sum exactly to its balance.
+pub fn holdings(accounts: &[Account]) -> Vec<Holding> {
+    let Some(account) = accounts.iter().find(|a| a.kind == AccountKind::Investment) else {
+        return Vec::new();
+    };
+    let dec = |s: &str| s.parse().expect("valid demo decimal");
+    #[rustfmt::skip]
+    let rows: [DemoHolding; 6] = [
+        ("Tesouro IPCA+ 2035", None, AssetClass::Treasury, None, "20512.30", Some("18200.00"), Some("2035-05-15")),
+        ("CDB Banco Inter 110% CDI", None, AssetClass::FixedIncome, None, "16590.00", Some("15000.00"), Some("2027-08-02")),
+        ("iShares Ibovespa", Some("BOVA11"), AssetClass::Etf, Some("120"), "15840.00", Some("14650.00"), None),
+        ("Itaúsa PN", Some("ITSA4"), AssetClass::Stock, Some("1500"), "15375.00", Some("13980.00"), None),
+        ("XP Malls FII", Some("XPML11"), AssetClass::Reit, Some("80"), "8812.80", Some("9120.00"), None),
+        ("CSHG Logística FII", Some("HGLG11"), AssetClass::Reit, Some("50"), "8190.00", Some("7950.00"), None),
+    ];
+    rows.iter()
+        .map(|&(name, code, class, quantity, value, cost, due)| Holding {
+            id: stable_id(&format!("demo:holding:{name}")),
+            account_id: account.id,
+            name: name.into(),
+            code: code.map(Into::into),
+            class,
+            quantity: quantity.map(dec),
+            value: dec(value),
+            cost: cost.map(dec),
+            currency: account.currency.clone(),
+            due_date: due
+                .map(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").expect("valid demo date")),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_holdings_sum_to_the_investment_balance() {
+        let accounts = accounts();
+        let investment = accounts
+            .iter()
+            .find(|a| a.kind == AccountKind::Investment)
+            .unwrap();
+        let sum: rust_decimal::Decimal = holdings(&accounts).iter().map(|h| h.value).sum();
+        assert_eq!(sum, investment.balance);
+    }
 
     #[test]
     fn demo_history_ends_at_current_balances() {

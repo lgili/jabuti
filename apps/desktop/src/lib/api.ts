@@ -81,8 +81,43 @@ export interface CardBill {
   minimum: string | null;
 }
 
+export type AssetClass =
+  | "stock"
+  | "reit"
+  | "etf"
+  | "fixed_income"
+  | "treasury"
+  | "fund"
+  | "pension"
+  | "crypto"
+  | "other";
+
+export interface Holding {
+  id: string;
+  account_id: string;
+  name: string;
+  code: string | null;
+  class: AssetClass;
+  quantity: string | null;
+  value: string;
+  cost: string | null;
+  currency: string;
+  due_date: string | null;
+  /** value - cost, computed in Rust; null when the cost is unknown. */
+  gain: string | null;
+}
+
+export interface ClassTotal {
+  class: AssetClass;
+  currency: string;
+  value: string;
+}
+
 export interface Dashboard {
   accounts: Account[];
+  holdings: Holding[];
+  allocation: ClassTotal[];
+  investments_total: Record<string, string>;
   bills: CardBill[];
   net_worth: Record<string, string>;
   history: NetWorthPoint[];
