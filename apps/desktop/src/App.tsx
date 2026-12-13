@@ -1,5 +1,5 @@
 import { Eye, EyeOff } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Accounts } from "@/components/accounts";
 import { Fact } from "@/components/fact";
@@ -26,8 +26,14 @@ export default function App() {
   // Re-renders everything when toggled; formatMoney reads the flag.
   const [hidden, setHidden] = useState(privacy.get());
 
+  // Only the newest request may paint: switching people quickly must not show stale totals.
+  const latest = useRef(0);
   const refresh = useCallback(() => {
-    api.dashboard(owner).then(setData).catch((e) => setError(String(e)));
+    const n = ++latest.current;
+    api
+      .dashboard(owner)
+      .then((d) => n === latest.current && setData(d))
+      .catch((e) => setError(String(e)));
   }, [owner]);
 
   useEffect(refresh, [refresh]);
