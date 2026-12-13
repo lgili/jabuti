@@ -330,6 +330,9 @@ export interface SyncOutcome {
   accounts: number;
   transactions: number;
   skipped: number;
+  investments: number;
+  /** Why there are no investments: "INV_001"…, "not_collected", "http_403", "unreadable". */
+  investments_issue: string | null;
   error: string | null;
 }
 

@@ -119,6 +119,9 @@ struct SyncOutcome {
     accounts: usize,
     transactions: usize,
     skipped: usize,
+    /// Holdings found, and why there are none when Pluggy says (a code like "INV_001").
+    investments: usize,
+    investments_issue: Option<String>,
     error: Option<String>,
 }
 
@@ -808,14 +811,7 @@ async fn sync_all(app: AppHandle) -> Result<Vec<SyncOutcome>, String> {
         Ok(connections
             .iter()
             .map(|c| match sync_one(&db, c) {
-                Ok((institution, accounts, transactions, skipped)) => SyncOutcome {
-                    owner: c.owner.clone(),
-                    institution,
-                    accounts,
-                    transactions,
-                    skipped,
-                    error: None,
-                },
+                Ok(outcome) => outcome,
                 Err(e) => {
                     if let Ok(store) = db.0.lock() {
                         let _ = store.record_sync_error(c.id, &e);
@@ -826,6 +822,8 @@ async fn sync_all(app: AppHandle) -> Result<Vec<SyncOutcome>, String> {
                         accounts: 0,
                         transactions: 0,
                         skipped: 0,
+                        investments: 0,
+                        investments_issue: None,
                         error: Some(e),
                     }
                 }
@@ -836,7 +834,7 @@ async fn sync_all(app: AppHandle) -> Result<Vec<SyncOutcome>, String> {
     .map_err(err)?
 }
 
-fn sync_one(db: &Db, c: &BankConnection) -> Result<(Option<String>, usize, usize, usize), String> {
+fn sync_one(db: &Db, c: &BankConnection) -> Result<SyncOutcome, String> {
     let client = login(&c.owner)?;
     let since = jabuti_pluggy::since_for(c);
     let fetched = client.fetch(&c.item_id, since).map_err(err)?;
@@ -861,7 +859,16 @@ fn sync_one(db: &Db, c: &BankConnection) -> Result<(Option<String>, usize, usize
         .map_err(err)?;
     let ids: Vec<Uuid> = inv_accounts.iter().map(|a| a.id).collect();
     store.replace_holdings(&ids, &holdings).map_err(err)?;
-    Ok((updated.institution, accounts.len(), txs.len(), skipped))
+    Ok(SyncOutcome {
+        owner: c.owner.clone(),
+        institution: updated.institution,
+        accounts: accounts.len(),
+        transactions: txs.len(),
+        skipped,
+        investments: holdings.len(),
+        investments_issue: fetched.investments_issue,
+        error: None,
+    })
 }
 
 /// One copy of the database per day in `dir`, keeping the newest 30. Returns the copies on disk,

@@ -45,6 +45,10 @@ pub struct Item {
     pub consent_expires_at: Option<String>,
     pub connector: Option<Connector>,
     pub error: Option<ItemError>,
+    /// Products collected by the item, e.g. "INVESTMENTS".
+    pub products: Option<Vec<String>>,
+    /// Per product: `isUpdated`, `lastUpdatedAt`, `warnings` (codes like "INV_001").
+    pub status_detail: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -198,6 +202,8 @@ pub struct Fetched {
     /// Every bill the bank reports per card, keyed by Pluggy account id.
     pub bills: Vec<(String, PBill)>,
     pub investments: Vec<PInvestment>,
+    /// Why there are no investments, when Pluggy says (see [`investments_issue`]).
+    pub investments_issue: Option<String>,
 }
 
 // ---- HTTP ----
@@ -280,12 +286,19 @@ impl Client {
             let txs = self.transactions(&account.id, since)?;
             out.push((account, txs));
         }
+        // Like bills, an extra: items without the investments product must still sync, but
+        // the reason is kept so "0 investments" can say why.
+        let (investments, failed) = match self.investments(item_id) {
+            Ok(v) => (v, None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        let investments_issue = investments_issue(&item, &investments, failed.as_ref());
         Ok(Fetched {
             item,
             accounts: out,
             bills,
-            // Like bills, an extra: items without the investments product must still sync.
-            investments: self.investments(item_id).unwrap_or_default(),
+            investments,
+            investments_issue,
         })
     }
 
@@ -336,6 +349,57 @@ impl Client {
 }
 
 // ---- Pure mapping ----
+
+/// Why an item has no investments: a Pluggy warning code ("INV_001": no permission,
+/// "INV_002": pending authorization at the bank, "INV_003"/"INV_005": not shared,
+/// "INV_004": monthly limit), "not_collected" when the item doesn't collect them, or
+/// "http_<status>" / "unreadable" when the request failed. `None` when there are investments
+/// or nothing explains their absence (the person just has none there).
+pub fn investments_issue(
+    item: &Item,
+    investments: &[PInvestment],
+    failed: Option<&Error>,
+) -> Option<String> {
+    if let Some(Error::Http(e)) = failed {
+        return Some(match e {
+            ureq::Error::StatusCode(code) => format!("http_{code}"),
+            _ => "unreadable".into(),
+        });
+    }
+    if !investments.is_empty() {
+        return None;
+    }
+    fn codes(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(map) => {
+                if let Some(serde_json::Value::String(c)) = map.get("code") {
+                    out.push(c.clone());
+                }
+                map.values().for_each(|v| codes(v, out));
+            }
+            serde_json::Value::Array(items) => items.iter().for_each(|v| codes(v, out)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    if let Some(detail) = item
+        .status_detail
+        .as_ref()
+        .and_then(|d| d.get("investments"))
+    {
+        codes(detail, &mut found);
+    }
+    found.sort();
+    found.dedup();
+    if !found.is_empty() {
+        return Some(found.join(","));
+    }
+    let collects = item
+        .products
+        .as_ref()
+        .is_none_or(|p| p.iter().any(|p| p.eq_ignore_ascii_case("INVESTMENTS")));
+    (!collects).then(|| "not_collected".into())
+}
 
 /// Start date for an incremental sync: a few days before the last one, or full history.
 pub fn since_for(connection: &BankConnection) -> Option<NaiveDate> {
@@ -769,7 +833,38 @@ mod tests {
                     {"id":"i3","type":"MUTUAL_FUND","name":"Fundo resgatado","balance":0,"status":"TOTAL_WITHDRAWAL"}]"#,
             )
             .unwrap(),
+            investments_issue: None,
         }
+    }
+
+    #[test]
+    fn empty_investments_say_why_when_pluggy_does() {
+        let item = |json: &str| -> Item { serde_json::from_str(json).unwrap() };
+        let none: Vec<PInvestment> = Vec::new();
+        let warned = item(
+            r#"{"id":"it","products":["ACCOUNTS","INVESTMENTS"],"statusDetail":{"investments":{"isUpdated":false,"warnings":[{"code":"INV_001","message":"x"},{"code":"INV_001"}]}}}"#,
+        );
+        assert_eq!(
+            investments_issue(&warned, &none, None).as_deref(),
+            Some("INV_001")
+        );
+        let not_asked = item(r#"{"id":"it","products":["ACCOUNTS","TRANSACTIONS"]}"#);
+        assert_eq!(
+            investments_issue(&not_asked, &none, None).as_deref(),
+            Some("not_collected")
+        );
+        let fine = item(r#"{"id":"it","products":["INVESTMENTS"],"statusDetail":null}"#);
+        assert_eq!(investments_issue(&fine, &none, None), None);
+        let failed = Error::Http(ureq::Error::StatusCode(403));
+        assert_eq!(
+            investments_issue(&fine, &none, Some(&failed)).as_deref(),
+            Some("http_403")
+        );
+        // Having investments wins over a stale warning.
+        assert_eq!(
+            investments_issue(&warned, &fixture().investments, None),
+            None
+        );
     }
 
     #[test]

@@ -248,6 +248,18 @@ function ConnectWizard({ owners, onConnected }: { owners: string[]; onConnected:
   );
 }
 
+/** Pluggy's reason for an item without investments, in words (codes from its warnings docs). */
+function investmentsIssue(code: string): string {
+  if (code.includes("INV_001"))
+    return t("The bank wasn't allowed to share investments: in Meu Pluggy, re-authorize it with investments ticked.");
+  if (code.includes("INV_002")) return t("Investments are waiting for your authorization in the bank's app.");
+  if (code.includes("INV_004")) return t("The bank's monthly limit for reading investments was reached; it resets on the 1st.");
+  if (code.includes("INV_003") || code.includes("INV_005"))
+    return t("This institution doesn't share investments through Open Finance yet.");
+  if (code === "not_collected") return t("This connection doesn't include investments.");
+  return t("Investments couldn't be read ({code}).", { code });
+}
+
 export function Connections({ connections, onChanged }: { connections: BankConnection[]; onChanged: () => void }) {
   const [syncing, setSyncing] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -292,15 +304,18 @@ export function Connections({ connections, onChanged }: { connections: BankConne
         ))}
         {syncError && <p className="px-6 py-3 text-sm text-red-600 dark:text-red-400">{syncError}</p>}
         {outcomes.some((o) => !o.error) && (
-          <p className="text-muted-foreground px-6 py-3 text-sm">
+          <div className="text-muted-foreground space-y-1 px-6 py-3 text-sm">
             {outcomes
               .filter((o) => !o.error)
-              .map(
-                (o) =>
-                  `${o.institution ?? o.owner}: ${t("{accounts} accounts, {transactions} transactions", { accounts: o.accounts, transactions: o.transactions })}`,
-              )
-              .join(" · ")}
-          </p>
+              .map((o, i) => (
+                <p key={i}>
+                  {`${o.institution ?? o.owner}: ${t("{accounts} accounts, {transactions} transactions, {investments} investments", { accounts: o.accounts, transactions: o.transactions, investments: o.investments })}`}
+                  {o.investments_issue && (
+                    <span className="text-amber-700 dark:text-amber-400"> {investmentsIssue(o.investments_issue)}</span>
+                  )}
+                </p>
+              ))}
+          </div>
         )}
         {adding && (
           <CardContent className="py-5">
