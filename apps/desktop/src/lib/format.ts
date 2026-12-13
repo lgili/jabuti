@@ -24,3 +24,14 @@ export function timeAgo(ms: number): string {
 }
 
 export const daysUntil = (iso: string) => Math.floor((new Date(iso).getTime() - Date.now()) / 86_400_000);
+
+/** "2027-01" or "2027-01-14" -> "Jan" (with the year when it isn't the current one). */
+export function formatMonth(iso: string): string {
+  const date = new Date(`${iso.slice(0, 7)}-01`);
+  const sameYear = date.getUTCFullYear() === new Date().getFullYear();
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    year: sameYear ? undefined : "2-digit",
+    timeZone: "UTC",
+  }).format(date);
+}

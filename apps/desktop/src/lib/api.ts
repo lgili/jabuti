@@ -146,6 +146,14 @@ export interface BackupInfo {
   kept: number;
 }
 
+export interface CardOutlook {
+  account_id: string;
+  /** The last 12 bills, oldest first. */
+  bills: CardBill[];
+  upcoming: { month: string; total: string }[];
+  upcoming_total: string;
+}
+
 export interface Recurring {
   name: string;
   account_id: string;
@@ -160,6 +168,7 @@ export interface Recurring {
 }
 
 export interface Dashboard {
+  cards: CardOutlook[];
   recurring: Recurring[];
   recurring_total: Record<string, string>;
   accounts: Account[];

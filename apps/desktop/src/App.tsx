@@ -93,7 +93,13 @@ export default function App() {
             <h2 className="text-muted-foreground pt-2 text-sm font-medium">Accounts</h2>
             <ImportStatement accounts={data.accounts} onImported={refresh} />
           </div>
-          <Accounts accounts={data.accounts} hidden={data.hidden_accounts} bills={data.bills} onChanged={refresh} />
+          <Accounts
+            accounts={data.accounts}
+            hidden={data.hidden_accounts}
+            bills={data.bills}
+            cards={data.cards}
+            onChanged={refresh}
+          />
         </section>
       )}
 

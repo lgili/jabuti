@@ -12,8 +12,8 @@ use jabuti_core::categories::spending_by_category;
 use jabuti_core::history::{changes, net_worth_history};
 use jabuti_core::investments::allocation;
 use jabuti_core::{
-    Account, BankConnection, Budget, BudgetLine, CardBill, Category, CategoryKind, Change,
-    ClassTotal, Holding, NetWorthPoint, Recurring, Rule, Transaction, demo, net_worth,
+    Account, AccountKind, BankConnection, Budget, BudgetLine, CardBill, Category, CategoryKind,
+    Change, ClassTotal, Holding, NetWorthPoint, Recurring, Rule, Transaction, demo, net_worth,
 };
 use jabuti_storage::{Store, TransactionRow};
 use rust_decimal::Decimal;
@@ -50,6 +50,8 @@ struct Dashboard {
     spending_total: BTreeMap<String, Decimal>,
     /// Currency -> sum of the monthly limits.
     budget_total: BTreeMap<String, Decimal>,
+    /// Per card: recent bills and installments already booked for the coming months.
+    cards: Vec<CardOutlook>,
     /// Subscriptions and bills still running, priciest first.
     recurring: Vec<Recurring>,
     /// Currency -> what they cost per month.
@@ -164,6 +166,7 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
         m
     });
     Ok(Dashboard {
+        cards: card_outlooks(&store, &accounts, today)?,
         recurring,
         recurring_total,
         net_worth: net_worth(&accounts),
@@ -715,6 +718,73 @@ fn list_backups(dir: &Path) -> Result<Vec<PathBuf>, String> {
         .collect();
     copies.sort_by(|a, b| b.cmp(a));
     Ok(copies)
+}
+
+#[derive(Serialize)]
+struct MonthTotal {
+    /// "2027-01".
+    month: String,
+    /// Positive: what is owed that month.
+    total: Decimal,
+}
+
+#[derive(Serialize)]
+struct CardOutlook {
+    account_id: Uuid,
+    /// The last 12 bills, oldest first.
+    bills: Vec<CardBill>,
+    /// Purchases dated after today (installments the bank already booked), per month.
+    upcoming: Vec<MonthTotal>,
+    upcoming_total: Decimal,
+}
+
+fn card_outlooks(
+    store: &Store,
+    accounts: &[Account],
+    today: NaiveDate,
+) -> Result<Vec<CardOutlook>, String> {
+    let history = store.bill_history().map_err(err)?;
+    let tomorrow = today + chrono::Days::new(1);
+    let future = store
+        .transactions_between(
+            tomorrow,
+            NaiveDate::from_ymd_opt(9999, 12, 31).unwrap_or(tomorrow),
+        )
+        .map_err(err)?;
+    let mut out = Vec::new();
+    for a in accounts
+        .iter()
+        .filter(|a| a.kind == AccountKind::CreditCard)
+    {
+        let mut bills: Vec<CardBill> = history
+            .iter()
+            .filter(|b| b.account_id == a.id)
+            .cloned()
+            .collect();
+        bills.drain(..bills.len().saturating_sub(12));
+        let mut months: BTreeMap<String, Decimal> = BTreeMap::new();
+        for t in future.iter().filter(|t| t.account_id == a.id) {
+            *months
+                .entry(t.date.format("%Y-%m").to_string())
+                .or_insert(Decimal::ZERO) -= t.amount;
+        }
+        let upcoming: Vec<MonthTotal> = months
+            .into_iter()
+            .filter(|(_, total)| *total > Decimal::ZERO)
+            .map(|(month, total)| MonthTotal { month, total })
+            .collect();
+        if bills.is_empty() && upcoming.is_empty() {
+            continue;
+        }
+        let upcoming_total = upcoming.iter().map(|m| m.total).sum();
+        out.push(CardOutlook {
+            account_id: a.id,
+            bills,
+            upcoming,
+            upcoming_total,
+        });
+    }
+    Ok(out)
 }
 
 #[derive(Serialize)]

@@ -195,7 +195,7 @@ pub struct PInvestment {
 pub struct Fetched {
     pub item: Item,
     pub accounts: Vec<(PAccount, Vec<PTransaction>)>,
-    /// Latest bill per card, keyed by Pluggy account id.
+    /// Every bill the bank reports per card, keyed by Pluggy account id.
     pub bills: Vec<(String, PBill)>,
     pub investments: Vec<PInvestment>,
 }
@@ -274,12 +274,8 @@ impl Client {
                 let page: Option<Page<PBill>> = self
                     .get(&format!("{BASE}/bills"), &[("accountId", &account.id)])
                     .ok();
-                let latest = page.and_then(|p| {
-                    p.results
-                        .into_iter()
-                        .max_by(|a, b| a.due_date.cmp(&b.due_date))
-                });
-                bills.extend(latest.map(|b| (account.id.clone(), b)));
+                let all = page.map(|p| p.results).unwrap_or_default();
+                bills.extend(all.into_iter().map(|b| (account.id.clone(), b)));
             }
             let txs = self.transactions(&account.id, since)?;
             out.push((account, txs));
@@ -456,7 +452,8 @@ pub fn investments_to_domain(
     (accounts, holdings)
 }
 
-/// Latest bill of each card, attached to the Jabuti account ids `to_domain` produces.
+/// Card bills (all reported, oldest to newest per card), on the Jabuti account ids
+/// `to_domain` produces.
 pub fn bills_to_domain(fetched: &Fetched) -> Vec<CardBill> {
     fetched
         .bills

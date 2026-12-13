@@ -165,6 +165,19 @@ CREATE TABLE own_documents (
     r#"
 ALTER TABLE transactions ADD COLUMN note TEXT;
 "#,
+    r#"
+CREATE TABLE bill_history (
+    account_id TEXT NOT NULL REFERENCES accounts(id),
+    due_date   TEXT NOT NULL,
+    total      TEXT NOT NULL,
+    minimum    TEXT,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (account_id, due_date)
+) STRICT;
+INSERT INTO bill_history (account_id, due_date, total, minimum, updated_at)
+    SELECT account_id, due_date, total, minimum, updated_at FROM card_bills WHERE deleted_at IS NULL;
+"#,
 ];
 
 /// A transaction with what only the person adds or the app infers about it.
@@ -600,24 +613,44 @@ impl Store {
     }
 
     /// Keeps the latest bill per card.
+    /// Stores every bill in the history and keeps the newest per card as the current one.
     pub fn upsert_bills(&self, bills: &[CardBill]) -> Result<()> {
         for b in bills {
+            let row = params![
+                b.account_id.to_string(),
+                b.due_date.to_string(),
+                b.total.to_string(),
+                b.minimum.map(|m| m.to_string()),
+                now_ms()
+            ];
             self.conn.execute(
                 "INSERT INTO card_bills (account_id, due_date, total, minimum, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(account_id) DO UPDATE SET due_date = excluded.due_date,
                     total = excluded.total, minimum = excluded.minimum,
-                    updated_at = excluded.updated_at, deleted_at = NULL",
-                params![
-                    b.account_id.to_string(),
-                    b.due_date.to_string(),
-                    b.total.to_string(),
-                    b.minimum.map(|m| m.to_string()),
-                    now_ms()
-                ],
+                    updated_at = excluded.updated_at, deleted_at = NULL
+                 WHERE excluded.due_date >= card_bills.due_date OR card_bills.deleted_at IS NOT NULL",
+                row,
+            )?;
+            self.conn.execute(
+                "INSERT INTO bill_history (account_id, due_date, total, minimum, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(account_id, due_date) DO UPDATE SET total = excluded.total,
+                    minimum = excluded.minimum, updated_at = excluded.updated_at, deleted_at = NULL",
+                row,
             )?;
         }
         Ok(())
+    }
+
+    /// Every stored bill of live cards, oldest first.
+    pub fn bill_history(&self) -> Result<Vec<CardBill>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT b.account_id, b.due_date, b.total, b.minimum
+             FROM bill_history b JOIN accounts a ON a.id = b.account_id
+             WHERE b.deleted_at IS NULL AND a.deleted_at IS NULL ORDER BY b.due_date",
+        )?;
+        stmt.query_map([], bill_from_row)?.collect()
     }
 
     pub fn list_bills(&self) -> Result<Vec<CardBill>> {
@@ -626,18 +659,7 @@ impl Store {
              FROM card_bills b JOIN accounts a ON a.id = b.account_id
              WHERE b.deleted_at IS NULL AND a.deleted_at IS NULL",
         )?;
-        stmt.query_map([], |row| {
-            Ok(CardBill {
-                account_id: parse(row, 0, Uuid::parse_str)?,
-                due_date: parse(row, 1, NaiveDate::from_str)?,
-                total: parse(row, 2, Decimal::from_str)?,
-                minimum: match row.get::<_, Option<String>>(3)? {
-                    Some(_) => Some(parse(row, 3, Decimal::from_str)?),
-                    None => None,
-                },
-            })
-        })?
-        .collect()
+        stmt.query_map([], bill_from_row)?.collect()
     }
 
     pub fn list_budgets(&self) -> Result<Vec<Budget>> {
@@ -1023,6 +1045,18 @@ fn upsert_connection(c: &Connection, b: &BankConnection) -> Result<()> {
     Ok(())
 }
 
+fn bill_from_row(row: &Row) -> Result<CardBill> {
+    Ok(CardBill {
+        account_id: parse(row, 0, Uuid::parse_str)?,
+        due_date: parse(row, 1, NaiveDate::from_str)?,
+        total: parse(row, 2, Decimal::from_str)?,
+        minimum: match row.get::<_, Option<String>>(3)? {
+            Some(_) => Some(parse(row, 3, Decimal::from_str)?),
+            None => None,
+        },
+    })
+}
+
 fn account_from_row(row: &Row) -> Result<Account> {
     Ok(Account {
         id: parse(row, 0, Uuid::parse_str)?,
@@ -1159,10 +1193,24 @@ mod tests {
         store
             .upsert_bills(&[bill("2026-12-14", "10786.29")])
             .unwrap();
+        // A later sync listing all bills, older first, must not roll the current one back.
+        store
+            .upsert_bills(&[
+                bill("2026-10-13", "9100.00"),
+                bill("2026-11-12", "11459.99"),
+            ])
+            .unwrap();
         assert_eq!(
             store.list_bills().unwrap(),
             vec![bill("2026-12-14", "10786.29")]
         );
+        let history: Vec<String> = store
+            .bill_history()
+            .unwrap()
+            .iter()
+            .map(|b| b.due_date.to_string())
+            .collect();
+        assert_eq!(history, ["2026-10-13", "2026-11-12", "2026-12-14"]);
     }
 
     #[test]

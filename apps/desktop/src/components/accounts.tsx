@@ -2,11 +2,12 @@ import { EyeOff, Pencil } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { Amount } from "@/components/amount";
+import { CardOutlook } from "@/components/card-outlook";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { type Account, type AccountKind, api, type CardBill } from "@/lib/api";
+import { type Account, type AccountKind, api, type CardBill, type CardOutlook as Outlook } from "@/lib/api";
 import { formatDate, formatMoney } from "@/lib/format";
 
 const KIND_LABEL: Record<AccountKind, string> = {
@@ -32,7 +33,17 @@ function Balance({ a, bill }: { a: Account; bill?: CardBill }) {
   );
 }
 
-function Row({ a, bill, onChanged }: { a: Account; bill?: CardBill; onChanged: () => void }) {
+function Row({
+  a,
+  bill,
+  outlook,
+  onChanged,
+}: {
+  a: Account;
+  bill?: CardBill;
+  outlook?: Outlook;
+  onChanged: () => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = (name: string | null, hidden: boolean) =>
@@ -50,6 +61,7 @@ function Row({ a, bill, onChanged }: { a: Account; bill?: CardBill; onChanged: (
   };
 
   return (
+    <div>
     <div className="group flex items-center justify-between gap-4 px-6 py-4">
       <div className="min-w-0 flex-1">
         {editing ? (
@@ -81,6 +93,8 @@ function Row({ a, bill, onChanged }: { a: Account; bill?: CardBill; onChanged: (
         <Balance a={a} bill={bill} />
       </div>
     </div>
+    {outlook && <CardOutlook outlook={outlook} currency={a.currency} />}
+    </div>
   );
 }
 
@@ -88,18 +102,26 @@ export function Accounts({
   accounts,
   hidden,
   bills,
+  cards,
   onChanged,
 }: {
   accounts: Account[];
   hidden: Account[];
   bills: CardBill[];
+  cards: Outlook[];
   onChanged: () => void;
 }) {
   const [showHidden, setShowHidden] = useState(false);
   return (
     <Card className="divide-y py-0">
       {accounts.map((a) => (
-        <Row key={a.id} a={a} bill={bills.find((b) => b.account_id === a.id)} onChanged={onChanged} />
+        <Row
+          key={a.id}
+          a={a}
+          bill={bills.find((b) => b.account_id === a.id)}
+          outlook={cards.find((c) => c.account_id === a.id)}
+          onChanged={onChanged}
+        />
       ))}
       {hidden.length > 0 && (
         <div className="px-6 py-3 text-sm">
