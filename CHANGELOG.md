@@ -1,11 +1,21 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0]
 
-- The phone connects banks and syncs them by itself, no computer needed: bank logins open
-  in the phone's browser, and the app syncs when it opens (at most every 6 hours).
+**Phone without a computer**
+- The phone connects banks and syncs them by itself: the Meu Pluggy authorization opens in
+  the phone's browser, and the app syncs when it opens (at most every 6 hours). Tested on a
+  real iPhone.
 - A bank set up on another device no longer shows a "no credentials" error; it says which
   device syncs it.
+- The tab bar no longer covers the field being typed in.
+
+**iPhone**
+- `scripts/install-iphone.sh` builds Jabuti on your Mac and installs it on your iPhone with
+  your own Apple ID (free accounts work). See "Install on your iPhone" in the README.
+
+**Releases**
+- The Android emulator check fails only when Jabuti itself crashes.
 
 ## [0.2.0]
 
