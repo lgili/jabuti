@@ -146,7 +146,9 @@ jobs:
           test -x /usr/bin/jabuti-desktop
           xvfb-run -a /usr/bin/jabuti-desktop & sleep 20
           pgrep -x jabuti-desktop
-          test -f ~/.local/share/com.lgili.jabuti/jabuti.db
+          echo "XDG_DATA_HOME=${XDG_DATA_HOME:-unset} HOME=$HOME"
+          find / -name jabuti.db -not -path '/proc/*' 2>/dev/null || true
+          test -f "${XDG_DATA_HOME:-$HOME/.local/share}/com.lgili.jabuti/jabuti.db"
           pkill -x jabuti-desktop || true
           appimage=$(ls target/release/bundle/appimage/*.AppImage)
           chmod +x "$appimage"
