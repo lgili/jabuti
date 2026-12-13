@@ -26,6 +26,11 @@ function text(m: AiMessage): string {
     .join("\n\n");
 }
 
+// The conversation and the cards' state outlive the page, so switching tabs keeps Undo around.
+let savedMessages: AiMessage[] = [];
+type CardState = "open" | "applied" | "dismissed";
+const cardStates = new Map<string, CardState>();
+
 type Block = { type: string } & Record<string, unknown>;
 const blocks = (m: AiMessage): Block[] => (typeof m.content === "string" ? [] : m.content);
 
@@ -47,8 +52,12 @@ function proposals(m: AiMessage, all: AiMessage[]): { id: string; proposal: AiPr
 }
 
 /** One suggestion: Apply or Dismiss, then Undo. */
-function ProposalCard({ proposal: p, onChanged }: { proposal: AiProposal; onChanged: () => void }) {
-  const [state, setState] = useState<"open" | "applied" | "dismissed">("open");
+function ProposalCard({ id, proposal: p, onChanged }: { id: string; proposal: AiProposal; onChanged: () => void }) {
+  const [state, setStateLocal] = useState<CardState>(cardStates.get(id) ?? "open");
+  const setState = (s: CardState) => {
+    cardStates.set(id, s);
+    setStateLocal(s);
+  };
   const [error, setError] = useState<string | null>(null);
   const run = (action: Promise<unknown>, next: typeof state) =>
     action
@@ -119,7 +128,11 @@ function ProposalCard({ proposal: p, onChanged }: { proposal: AiProposal; onChan
 export function AssistantPage({ onChanged }: { onChanged: () => void }) {
   const [chat, setChat] = useState<AiChat | null>(null);
   const [editing, setEditing] = useState(false);
-  const [messages, setMessages] = useState<AiMessage[]>([]);
+  const [messages, setMessagesLocal] = useState<AiMessage[]>(savedMessages);
+  const setMessages = (m: AiMessage[]) => {
+    savedMessages = m;
+    setMessagesLocal(m);
+  };
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -220,7 +233,7 @@ export function AssistantPage({ onChanged }: { onChanged: () => void }) {
                 <div key={i} className="space-y-2">
                   {text(m).trim() && <p className="bg-muted w-fit max-w-[85%] rounded-2xl px-4 py-2 text-sm whitespace-pre-wrap">{text(m)}</p>}
                   {proposals(m, messages).map(({ id, proposal }) => (
-                    <ProposalCard key={id} proposal={proposal} onChanged={onChanged} />
+                    <ProposalCard key={id} id={id} proposal={proposal} onChanged={onChanged} />
                   ))}
                 </div>
               ),
