@@ -49,6 +49,7 @@ Download the latest build from [Releases](https://github.com/lgili/jabuti/releas
 | Windows 10/11 | `-setup.exe` (or `.msi`) | While unsigned: SmartScreen → **More info** → **Run anyway** |
 | Linux | `.AppImage`, `.deb` or `.rpm` | Saves secrets through the Secret Service (GNOME Keyring, KWallet) |
 | Android 7+ | `_android.apk` | Open the file on the phone and allow installing from that app when Android asks |
+| iPhone (iOS 15+) | built on your Mac | Not on the App Store yet: [install it yourself](#install-on-your-iphone) with a free Apple ID |
 
 On first launch choose **Load demo data** to look around, then connect a bank or import a
 statement. Real data replaces the demo.
@@ -92,15 +93,35 @@ between. On the computer, Settings → Pair phone shows a QR code; scan it in th
   other through this sync. Statements and B3 imports are set up on the computer.
 - Both devices need the same Jabuti version; an older one is asked to update.
 
-The iPhone app isn't on the App Store yet. To put it on your own iPhone for free:
+### Install on your iPhone
 
-1. Xcode → Settings → Accounts → add your Apple ID (a "Personal Team" appears).
-2. Connect the iPhone by cable, unlock it and tap Trust; turn on Settings → Privacy &
-   Security → Developer Mode (the iPhone restarts).
-3. `APPLE_DEVELOPMENT_TEAM=<your team id> pnpm iphone` builds and installs it.
-4. On the iPhone, Settings → General → VPN & Device Management → trust your Apple ID.
+The iPhone app isn't on the App Store yet, so it's built on your Mac and signed with your
+own Apple ID. A free account works.
 
-With a free Apple ID the app stops opening after 7 days; run `pnpm iphone` again.
+You need, once:
+
+1. A Mac with [Xcode](https://apps.apple.com/app/xcode/id497799835) (open it once to finish
+   installing), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and
+   [pnpm](https://pnpm.io/installation).
+2. Xcode → Settings → Accounts → **+** → your Apple ID. Select it → **Manage Certificates**
+   → **+** → **Apple Development**.
+3. The iPhone connected by cable, unlocked, with **Trust** tapped. On iOS 16 or later, turn
+   on Settings → Privacy & Security → **Developer Mode** (the iPhone restarts).
+
+Then, in a clone of this repository:
+
+```bash
+scripts/install-iphone.sh
+```
+
+It builds Jabuti, installs it on the iPhone and opens it. If iOS says "Untrusted
+Developer", go to Settings → General → VPN & Device Management and trust your Apple ID.
+
+With a free Apple ID the app stops opening after 7 days: connect the iPhone and run the
+script again. Your data stays. A paid developer account lasts a year. The app is installed
+under its own identifier, `jabuti.<your team>`, because an Apple ID can't sign another
+team's; set `JABUTI_BUNDLE_ID` to choose one, and `JABUTI_DEVICE` when more than one iPhone
+is paired.
 
 ## B3 investments and income tax
 
