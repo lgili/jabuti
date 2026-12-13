@@ -40,7 +40,7 @@ function Stat({
   return (
     <Card
       className={cn(
-        "gap-3 p-5",
+        "gap-2 p-4 sm:gap-3 sm:p-5",
         onClick && "hover:border-primary/40 focus-visible:ring-ring cursor-pointer transition-colors outline-none focus-visible:ring-2",
       )}
       onClick={onClick}
@@ -54,7 +54,7 @@ function Stat({
         </span>
         {label}
       </div>
-      <p className="truncate text-[1.375rem] font-semibold tracking-tight tabular-nums">
+      <p className="truncate text-lg font-semibold tracking-tight tabular-nums sm:text-[1.375rem]">
         {value}
         {suffix && <span className="text-muted-foreground text-sm font-normal">{suffix}</span>}
       </p>
@@ -193,7 +193,7 @@ export function Overview({
 
       {data.fact && <Fact fact={data.fact} />}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Stat icon={Wallet} label={t("Net worth")} value={formatMoney(data.net_worth[cur] ?? "0", cur)} onClick={() => onNavigate("accounts")}>
           {change ? (
             <span className={cn("inline-flex items-center gap-1", isNegative(change.delta) ? "text-red-600 dark:text-red-400" : "text-positive")}>

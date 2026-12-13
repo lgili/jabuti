@@ -92,12 +92,12 @@ function Row({
   const ahead = line.limit !== null && !over && ratio > progress;
 
   return (
-    <div className="grid grid-cols-[13rem_1fr_14rem] items-center gap-4 text-sm">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 text-sm sm:grid-cols-[13rem_1fr_14rem]">
       <span className={cn("flex min-w-0 items-center gap-3", !line.category_id && "text-muted-foreground")}>
         <CategoryIcon category={category} className="size-8" />
         <span className="truncate">{name}</span>
       </span>
-      <div className="bg-muted relative h-2 rounded-full">
+      <div className="bg-muted relative h-2 rounded-full max-sm:order-last max-sm:col-span-2">
         <div
           className={cn(
             "h-full rounded-full",
@@ -117,7 +117,9 @@ function Row({
         )}
       </div>
       {editing ? (
-        <BudgetForm initial={line.limit ?? ""} onSave={onSave} onRemove={line.limit ? onRemove : undefined} onCancel={onCancel} />
+        <div className="max-sm:col-span-2">
+          <BudgetForm initial={line.limit ?? ""} onSave={onSave} onRemove={line.limit ? onRemove : undefined} onCancel={onCancel} />
+        </div>
       ) : (
         <div className="group flex items-center justify-end gap-2">
           <div className="text-right tabular-nums">
@@ -135,7 +137,7 @@ function Row({
             <button
               type="button"
               onClick={onEdit}
-              className="text-muted-foreground hover:text-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              className="text-muted-foreground hover:text-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 max-sm:opacity-100"
               aria-label={t(line.limit ? "Edit budget for {name}" : "Set budget for {name}", { name })}
             >
               <Pencil className="size-3.5" />
@@ -254,7 +256,7 @@ export function Spending({
             categories={expenseCategories}
             value={adding}
             onChange={pick}
-            className="w-56"
+            className="w-full sm:w-56"
           />
           {adding ? (
             <BudgetForm

@@ -86,7 +86,7 @@ export function NetWorth({
         <div className="space-y-1">
           <CardDescription>{hideTotal ? t("Net worth over time") : t("Net worth")}</CardDescription>
           {!hideTotal && (
-            <p className="text-5xl font-semibold tracking-tight tabular-nums">{formatMoney(netWorth[currency], currency)}</p>
+            <p className="text-4xl font-semibold tracking-tight tabular-nums sm:text-5xl">{formatMoney(netWorth[currency], currency)}</p>
           )}
           {stale.length > 0 && (
             <p className="text-sm text-amber-700 dark:text-amber-400">
@@ -108,7 +108,7 @@ export function NetWorth({
             </p>
           )}
         </div>
-        <div className="flex flex-col items-end gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
           {currencies.length > 1 && (
             <div className="flex gap-1" role="group" aria-label={t("Currency")}>
               {currencies.map((c) => (

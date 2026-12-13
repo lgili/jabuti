@@ -41,20 +41,22 @@ export function Subscriptions({
           // A ratio for display only; the amounts themselves come from Rust.
           const rise = r.previous_amount ? Math.round((Number(r.amount) / Number(r.previous_amount) - 1) * 100) : 0;
           return (
-            <div key={`${r.account_id}:${r.name}:${r.amount}`} className="flex items-center gap-4 px-6 py-3">
+            <div key={`${r.account_id}:${r.name}:${r.amount}`} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-6">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{r.name}</p>
                 <p className="text-muted-foreground truncate text-xs">
                   {account.get(r.account_id)} · {t("next around {date}", { date: formatDate(r.next_date) })}
                 </p>
               </div>
+              <div className="flex items-center gap-2 max-sm:order-2 max-sm:basis-full sm:contents">
               {r.previous_amount && (
                 <Badge variant="outline" className="text-amber-700 dark:text-amber-400">
                   <TrendingUp /> +{rise}% ({t("was {amount}", { amount: formatMoney(r.previous_amount, r.currency) })})
                 </Badge>
               )}
               <Badge variant="secondary">{r.period === "monthly" ? t("Monthly") : t("Yearly")}</Badge>
-              <span className="w-28 text-right text-sm font-medium tabular-nums">
+              </div>
+              <span className="text-right text-sm font-medium whitespace-nowrap tabular-nums max-sm:order-1 sm:w-28">
                 {formatMoney(r.amount, r.currency)}
               </span>
             </div>

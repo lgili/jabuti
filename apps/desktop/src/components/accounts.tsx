@@ -32,9 +32,18 @@ const KIND_LABEL: Record<AccountKind, string> = {
 };
 
 function Balance({ a, bill }: { a: Account; bill?: CardBill }) {
-  if (!bill) return <Amount value={a.balance} currency={a.currency} tone="balance" className="w-36 text-right font-medium" />;
+  if (!bill)
+    return (
+      <Amount
+        value={a.balance}
+        currency={a.currency}
+        tone="balance"
+        className="text-right font-medium whitespace-nowrap max-sm:order-1 sm:w-36"
+      />
+    );
+  // A card's bill needs the width: on the phone it gets its own line.
   return (
-    <div className="text-right">
+    <div className="text-right max-sm:order-1 max-sm:basis-full max-sm:pl-13 max-sm:text-left">
       <p className="font-medium tabular-nums">
         {t("Bill")} {formatMoney(bill.total, a.currency)}{" "}
         <span className="text-muted-foreground font-normal">
@@ -84,14 +93,14 @@ function Row({
 
   return (
     <div>
-    <div className="group flex items-center justify-between gap-4 px-6 py-4">
+    <div className="group flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-4 sm:flex-nowrap sm:px-6">
       <span className="bg-accent text-primary flex size-9 shrink-0 items-center justify-center rounded-full">
         <KindIcon className="size-4" aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
         {editing ? (
           <form onSubmit={rename} className="flex items-center gap-2">
-            <Input name="name" defaultValue={a.name} className="h-8 w-72" autoFocus />
+            <Input name="name" defaultValue={a.name} className="h-8 min-w-0 sm:w-72" autoFocus />
             <Button type="submit" size="sm">
               {t("Save")}
             </Button>
@@ -105,8 +114,8 @@ function Row({
         <p className="text-muted-foreground text-sm">{a.institution}</p>
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       </div>
-      <div className="flex items-center gap-3">
-        <div className="flex opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+      <div className="flex items-center gap-3 max-sm:order-2 max-sm:basis-full max-sm:pl-13">
+        <div className="flex opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 max-sm:order-last max-sm:opacity-100">
           <Button size="icon" variant="ghost" aria-label={t("Rename {name}", { name: a.name })} onClick={() => setEditing(true)}>
             <Pencil />
           </Button>
@@ -137,9 +146,11 @@ function Row({
             </SelectContent>
           </Select>
         )}
-        <Badge variant="secondary">{KIND_LABEL[a.kind]}</Badge>
-        <Balance a={a} bill={bill} />
+        <Badge variant="secondary" className="max-sm:hidden">
+          {KIND_LABEL[a.kind]}
+        </Badge>
       </div>
+      <Balance a={a} bill={bill} />
     </div>
     {outlook && <CardOutlook outlook={outlook} currency={a.currency} />}
     </div>
@@ -165,7 +176,7 @@ export function Accounts({
 }) {
   const [showHidden, setShowHidden] = useState(false);
   return (
-    <Card className="divide-y py-0">
+    <Card className="gap-0 divide-y py-0">
       {accounts.map((a) => (
         <Row
           key={a.id}

@@ -61,7 +61,7 @@ export function Rules({
               value={pattern}
               onChange={(e) => setPattern(e.target.value)}
               placeholder={t('Description contains… e.g. "padaria"')}
-              className="h-8 w-72"
+              className="h-8 w-full sm:w-72"
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
@@ -81,7 +81,7 @@ export function Rules({
               const own = rules.filter((r) => r.category_id === c.id);
               if (own.length === 0) return null;
               return (
-                <div key={c.id} className="grid grid-cols-[11rem_1fr] gap-3 text-sm">
+                <div key={c.id} className="grid grid-cols-[7rem_1fr] gap-3 text-sm sm:grid-cols-[11rem_1fr]">
                   <span className="text-muted-foreground pt-0.5">{t(c.name)}</span>
                   <div className="flex flex-wrap gap-1.5">
                     {own.map((r) => (

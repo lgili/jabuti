@@ -103,7 +103,8 @@ function Tax({ tax, years, year, onYear }: { tax: TaxYear; years: number[]; year
           {tax.holdings.length === 0 ? (
             <p className="text-muted-foreground text-sm">{t("Nothing held at the end of {year}.", { year })}</p>
           ) : (
-            <table className="w-full text-sm">
+            <div className="overflow-x-auto">
+<table className="w-full text-sm whitespace-nowrap [&_td+td]:pl-4 [&_th+th]:pl-4">
               <thead className="text-muted-foreground text-left text-xs">
                 <tr>
                   <th className="pb-2 font-medium">{t("Asset")}</th>
@@ -128,6 +129,7 @@ function Tax({ tax, years, year, onYear }: { tax: TaxYear; years: number[]; year
                 ))}
               </tbody>
             </table>
+</div>
           )}
         </Section>
 
@@ -155,7 +157,8 @@ function Tax({ tax, years, year, onYear }: { tax: TaxYear; years: number[]; year
           {tax.months.length === 0 ? (
             <p className="text-muted-foreground text-sm">{t("No sales in {year}.", { year })}</p>
           ) : (
-            <table className="w-full text-sm">
+            <div className="overflow-x-auto">
+<table className="w-full text-sm whitespace-nowrap [&_td+td]:pl-4 [&_th+th]:pl-4">
               <thead className="text-muted-foreground text-left text-xs">
                 <tr>
                   <th className="pb-2 font-medium">{t("Month")}</th>
@@ -181,6 +184,7 @@ function Tax({ tax, years, year, onYear }: { tax: TaxYear; years: number[]; year
                 ))}
               </tbody>
             </table>
+</div>
           )}
         </Section>
 

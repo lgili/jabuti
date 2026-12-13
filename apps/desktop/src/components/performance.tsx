@@ -57,7 +57,8 @@ export function Performance({ performance }: { performance: NonNullable<Investme
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <table className="w-full max-w-xl text-sm">
+        <div className="overflow-x-auto">
+<table className="w-full max-w-xl text-sm [&_td+td]:pl-3 [&_td+td]:whitespace-nowrap [&_th+th]:pl-3">
           <thead className="text-muted-foreground text-left text-xs">
             <tr>
               <th className="pb-2 font-medium" />
@@ -86,6 +87,7 @@ export function Performance({ performance }: { performance: NonNullable<Investme
             ))}
           </tbody>
         </table>
+</div>
         <ChartContainer config={config} className="aspect-auto h-60 w-full">
           <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
             <CartesianGrid vertical={false} />

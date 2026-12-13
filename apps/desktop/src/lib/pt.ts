@@ -376,4 +376,5 @@ export const PT: Record<string, string> = {
   "Or paste it: copied on the Mac, it reaches this iPhone's clipboard when both use the same Apple ID.": "Ou cole: copiado no Mac, ele chega à área de transferência do iPhone quando os dois usam o mesmo Apple ID.",
   "Point at the code on the Mac's screen": "Aponte para o código na tela do Mac",
   "Jabuti can't use the camera: allow it in the iPhone's Settings, or paste the code.": "O Jabuti não pode usar a câmera: permita nos Ajustes do iPhone, ou cole o código.",
+  "System follows the iPhone: light by day, dark at night.": "Sistema segue o iPhone: claro de dia, escuro à noite.",
 };

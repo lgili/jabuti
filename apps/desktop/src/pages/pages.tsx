@@ -178,8 +178,8 @@ export function SettingsPage({ data, onChanged }: Props) {
       {isPhone && <Devices />}
       <section className="space-y-3">
         <h2 className="text-muted-foreground text-sm font-medium">{t("Appearance")}</h2>
-        <Card className="divide-y py-0">
-          <Setting title={t("Theme")} description={t("System follows macOS: light by day, dark at night.")}>
+        <Card className="gap-0 divide-y py-0">
+          <Setting title={t("Theme")} description={isPhone ? t("System follows the iPhone: light by day, dark at night.") : t("System follows macOS: light by day, dark at night.")}>
             <Choice
               label={t("Theme")}
               value={theme}

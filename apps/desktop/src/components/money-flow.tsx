@@ -80,9 +80,10 @@ export function MoneyFlow({ flows, month, categories }: { flows: MonthFlows; mon
         </CardDescription>
       </CardHeader>
       <CardContent className="border-t py-4">
+        <div className="overflow-x-auto">
         <svg
           viewBox={`0 0 ${W} ${H}`}
-          className="w-full"
+          className="w-full min-w-[640px]"
           role="img"
           aria-label={t("Money in {amount} split by category", { amount: formatMoney(total.toFixed(2), currency) })}
         >
@@ -134,6 +135,7 @@ export function MoneyFlow({ flows, month, categories }: { flows: MonthFlows; mon
             </g>
           ))}
         </svg>
+        </div>
       </CardContent>
     </Card>
   );

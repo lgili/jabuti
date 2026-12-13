@@ -118,13 +118,13 @@ export function Transactions({
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative mr-auto">
+        <div className="relative max-sm:w-full sm:mr-auto">
           <Search className="text-muted-foreground absolute top-2 left-2.5 size-4" />
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("Search description or note")}
-            className="bg-card h-8 w-72 pl-8"
+            className="bg-card h-8 w-full pl-8 sm:w-72"
             aria-label={t("Search transactions")}
           />
         </div>
@@ -132,7 +132,7 @@ export function Transactions({
           value={filter.account_id ?? ANY}
           onValueChange={(v) => setFilter((f) => ({ ...f, account_id: v === ANY ? undefined : v }))}
         >
-          <SelectTrigger size="sm" className="w-44" aria-label={t("Account")}>
+          <SelectTrigger size="sm" className="w-[calc(50%-0.25rem)] sm:w-44" aria-label={t("Account")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -148,7 +148,7 @@ export function Transactions({
           value={filter.category ?? ANY}
           onValueChange={(v) => setFilter((f) => ({ ...f, category: v === ANY ? undefined : v }))}
         >
-          <SelectTrigger size="sm" className="w-44" aria-label={t("Category")}>
+          <SelectTrigger size="sm" className="w-[calc(50%-0.25rem)] sm:w-44" aria-label={t("Category")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -177,7 +177,7 @@ export function Transactions({
         </p>
       )}
       {notice && <p className="text-muted-foreground text-sm">{notice}</p>}
-      <Card className="divide-y py-0">
+      <Card className="gap-0 divide-y py-0">
         {page.rows.length === 0 && (
           <p className="text-muted-foreground px-6 py-6 text-sm">
             {filter.review ? t("Nothing to review. All caught up.") : t("No transactions match.")}
@@ -230,6 +230,7 @@ export function Transactions({
                   value={t.category_id}
                   onChange={(id) => setCategory(t, id)}
                   allowNone
+                  className="max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
                 />
                 </div>
                 <Amount
