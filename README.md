@@ -24,8 +24,9 @@ Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu co
 - **Investments, with returns that mean something.** Import your B3 statements: positions
   at weighted average cost, valued at the exchange's close, and a time-weighted return
   next to the CDI and the Ibovespa, so contributions don't count as profit.
-- **Income tax base (IR).** Assets on 31 December at cost, exempt and taxable income, and
-  sales per month with the R$ 20,000 stock exemption.
+- **Income tax (IR).** Assets on 31 December at cost, exempt and taxable income, and the
+  monthly tax on sales: day trades, the R$ 20,000 stock exemption, losses carried forward
+  and the DARF to pay, with its due date.
 - **Couples.** Each person has their own connections; see everything together or one
   person at a time.
 - **Your own AI, read-only.** A built-in [MCP](https://modelcontextprotocol.io) server
@@ -105,9 +106,14 @@ cost (the Brazilian rule), values it at the exchange's latest close and shows:
   below the index).
 - **Income**: dividends, JCP and fund income per month.
 - **What the tax return asks for**: assets on 31 December at cost, exempt and withheld
-  income, sales per month with the R$ 20,000 stock exemption.
+  income.
+- **Monthly tax on sales**: stocks 15% (exempt when the month's ordinary stock sales stay
+  under R$ 20,000), ETFs and BDRs 15%, day trades and real estate funds 20%. Each kind of
+  loss is carried forward against its own gains; a DARF under R$ 10 waits for the next one;
+  the due date is the last business day of the following month.
 
-It is a base to check, not the tax itself: day trades and carried losses are left to you.
+It is a base to check: tax withheld at source by the broker is not deducted, and options,
+futures and gold are left out.
 
 ![Returns next to the CDI and the Ibovespa](docs/screenshots/returns.png)
 
@@ -136,7 +142,6 @@ It opens the database read-only and checks the level on every call, so switching
 
 - iPhone app on the App Store and TestFlight
 - Self-hosted web version
-- Day trades and carried losses in the tax report
 
 ## Development
 

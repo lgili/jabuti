@@ -10,6 +10,9 @@
 //!   statement shows separately.
 //! - Selling more than the history holds means the history is incomplete: flagged as
 //!   `oversold`, never turned into an invented gain at zero cost.
+//! - Buying and selling the same ticker on the same day at the same broker is a day trade:
+//!   the matched shares are priced against that day's purchases and leave the average
+//!   cost of the position alone. Only the excess on either side is an ordinary trade.
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -19,6 +22,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::tax::{Losses, TaxMonth, monthly_tax, tax_group};
 use crate::{AssetClass, NaiveDate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -166,8 +170,9 @@ pub struct Sale {
     pub date: NaiveDate,
     pub quantity: Decimal,
     pub proceeds: Decimal,
-    /// Average cost of the shares sold.
+    /// Average cost of the shares sold (the same day's purchase price for a day trade).
     pub cost: Decimal,
+    pub day_trade: bool,
 }
 
 impl Sale {
@@ -183,25 +188,91 @@ fn amount(t: &Trade, qty: Decimal) -> Decimal {
     }
 }
 
-/// Every ticker's position (sold-out ones included, for their realized gain) and every
-/// sale. On the same day, acquisitions count before sales, or a day trade would sell at
-/// zero cost.
-pub fn ledger(trades: &[Trade]) -> (Vec<Position>, Vec<Sale>) {
-    let mut sorted: Vec<&Trade> = trades
-        .iter()
-        .filter(|t| !t.signed_qty.is_zero() && t.kind != TradeKind::Subscription)
-        .collect();
-    sorted.sort_by_key(|t| (t.date, t.signed_qty < Decimal::ZERO));
-    let mut book: BTreeMap<&str, Position> = BTreeMap::new();
+/// Takes each day trade out of `trades`: per day, ticker and broker, the shares both
+/// bought and sold. Returns its sales and the trades left over, where a partly matched
+/// side keeps only its excess (at its own average price that day).
+fn split_day_trades(trades: Vec<&Trade>) -> (Vec<Sale>, Vec<Trade>) {
+    type Side = (Decimal, Decimal, Option<Trade>); // quantity, amount, first trade
+    let mut days: BTreeMap<(NaiveDate, &str, &str), (Side, Side)> = BTreeMap::new();
+    let mut rest = Vec::new();
+    for t in trades {
+        if !matches!(t.kind, TradeKind::Buy | TradeKind::Sell) {
+            rest.push(t.clone());
+            continue;
+        }
+        let (buys, sells) = days.entry((t.date, &t.ticker, &t.broker)).or_default();
+        let side = if t.signed_qty > Decimal::ZERO {
+            buys
+        } else {
+            sells
+        };
+        let qty = t.signed_qty.abs();
+        side.0 += qty;
+        side.1 += amount(t, qty);
+        side.2.get_or_insert_with(|| t.clone());
+    }
     let mut sales = Vec::new();
-    for t in sorted {
-        let p = book.entry(&t.ticker).or_insert_with(|| Position {
-            ticker: t.ticker.clone(),
-            quantity: Decimal::ZERO,
-            cost: Decimal::ZERO,
-            realized: Decimal::ZERO,
-            oversold: Decimal::ZERO,
-        });
+    for ((date, ticker, _), (buys, sells)) in days {
+        let matched = buys.0.min(sells.0);
+        let (proceeds, cost) = if matched.is_zero() {
+            (Decimal::ZERO, Decimal::ZERO)
+        } else {
+            (sells.1 * matched / sells.0, buys.1 * matched / buys.0)
+        };
+        if !matched.is_zero() {
+            sales.push(Sale {
+                ticker: ticker.to_owned(),
+                date,
+                quantity: matched,
+                proceeds: proceeds.round_dp(2),
+                cost: cost.round_dp(2),
+                day_trade: true,
+            });
+        }
+        for ((qty, amt, first), (used, sign)) in [(buys, (cost, 1)), (sells, (proceeds, -1))] {
+            let (Some(mut t), left) = (first, qty - matched) else {
+                continue;
+            };
+            if left.is_zero() {
+                continue;
+            }
+            t.quantity = left;
+            t.signed_qty = left * Decimal::from(sign);
+            t.value = Some(amt - used);
+            t.price = Some(((amt - used) / left).round_dp(6));
+            rest.push(t);
+        }
+    }
+    (sales, rest)
+}
+
+fn position<'a>(book: &'a mut BTreeMap<String, Position>, ticker: &str) -> &'a mut Position {
+    book.entry(ticker.to_owned()).or_insert_with(|| Position {
+        ticker: ticker.to_owned(),
+        quantity: Decimal::ZERO,
+        cost: Decimal::ZERO,
+        realized: Decimal::ZERO,
+        oversold: Decimal::ZERO,
+    })
+}
+
+/// Every ticker's position (sold-out ones included, for their realized gain) and every
+/// sale, day trades included. On the same day, acquisitions count before sales.
+pub fn ledger(trades: &[Trade]) -> (Vec<Position>, Vec<Sale>) {
+    let (day_trades, mut sorted) = split_day_trades(
+        trades
+            .iter()
+            .filter(|t| !t.signed_qty.is_zero() && t.kind != TradeKind::Subscription)
+            .collect(),
+    );
+    sorted.sort_by_key(|t| (t.date, t.signed_qty < Decimal::ZERO));
+    let mut book: BTreeMap<String, Position> = BTreeMap::new();
+    for s in &day_trades {
+        position(&mut book, &s.ticker).realized += s.gain();
+    }
+    let mut sales = day_trades;
+    for t in &sorted {
+        let p = position(&mut book, &t.ticker);
         if matches!(t.kind, TradeKind::Split | TradeKind::ReverseSplit) {
             p.quantity += t.signed_qty; // same total cost, so the average rescales
             continue;
@@ -232,8 +303,10 @@ pub fn ledger(trades: &[Trade]) -> (Vec<Position>, Vec<Sale>) {
             quantity: sellable,
             proceeds: proceeds.round_dp(2),
             cost: cost.round_dp(2),
+            day_trade: false,
         });
     }
+    sales.sort_by_key(|s| s.date);
     let positions = book
         .into_values()
         .map(|p| Position {
@@ -261,28 +334,20 @@ pub struct IncomeLine {
     pub total: Decimal,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SalesMonth {
-    pub month: u32,
-    pub class: AssetClass,
-    /// Total sold (the stock exemption looks at this, not at the gain).
-    pub sales: Decimal,
-    pub gain: Decimal,
-    /// Stocks sold up to R$ 20,000 in the month: the gain is exempt (swing trade only).
-    pub exempt: bool,
-}
-
-/// The numbers a Brazilian income tax return needs for one year. Not the tax itself:
-/// day trades, carried losses and withholding are for the person (or their accountant).
+/// The numbers a Brazilian income tax return needs for one year, and each month's tax on
+/// sales (see [`crate::tax`]; withholding at source is for the person to deduct).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TaxYear {
     pub year: i32,
     pub holdings: Vec<YearEndHolding>,
     pub income: Vec<IncomeLine>,
-    pub months: Vec<SalesMonth>,
+    /// Months of this year with sales.
+    pub months: Vec<TaxMonth>,
+    /// Losses carried in from earlier years.
+    pub losses_before: Losses,
+    /// Tax under R$ 10 carried in from earlier years.
+    pub carried_before: Decimal,
 }
-
-const STOCK_EXEMPTION: Decimal = Decimal::from_parts(20_000, 0, 0, false, 0);
 
 pub fn tax_year(trades: &[Trade], year: i32, class_of: impl Fn(&str) -> AssetClass) -> TaxYear {
     let until: Vec<Trade> = trades
@@ -312,14 +377,11 @@ pub fn tax_year(trades: &[Trade], year: i32, class_of: impl Fn(&str) -> AssetCla
         }
     }
 
-    let mut months: BTreeMap<(u32, AssetClass), (Decimal, Decimal)> = BTreeMap::new();
-    for s in sales.iter().filter(|s| s.date.year() == year) {
-        let m = months
-            .entry((s.date.month(), class_of(&s.ticker)))
-            .or_default();
-        m.0 += s.proceeds;
-        m.1 += s.gain();
-    }
+    let (before, months): (Vec<TaxMonth>, Vec<TaxMonth>) =
+        monthly_tax(&sales, |t| tax_group(t, class_of(t)))
+            .into_iter()
+            .partition(|m| m.year < year);
+    let last = before.last();
 
     TaxYear {
         year,
@@ -332,16 +394,9 @@ pub fn tax_year(trades: &[Trade], year: i32, class_of: impl Fn(&str) -> AssetCla
                 total,
             })
             .collect(),
-        months: months
-            .into_iter()
-            .map(|((month, class), (sales, gain))| SalesMonth {
-                month,
-                class,
-                sales,
-                gain,
-                exempt: class == AssetClass::Stock && sales <= STOCK_EXEMPTION,
-            })
-            .collect(),
+        losses_before: last.map(|m| m.losses).unwrap_or_default(),
+        carried_before: last.map_or(Decimal::ZERO, |m| m.carried),
+        months,
     }
 }
 
@@ -506,6 +561,32 @@ mod tests {
     }
 
     #[test]
+    fn day_trades_use_that_days_price_and_leave_the_average_alone() {
+        use TradeKind::*;
+        let mut other_broker = t("2025-07-01", Buy, "PETR4", "10", Some("150"));
+        other_broker.broker = "Y".into();
+        let trades = [
+            t("2025-06-02", Buy, "PETR4", "100", Some("1000")), // average 10
+            t("2025-07-01", Buy, "PETR4", "50", Some("600")),   // 12 each
+            t("2025-07-01", Sell, "PETR4", "80", Some("1040")), // 13 each
+            other_broker, // same day, other broker: an ordinary purchase
+        ];
+        let (positions, sales) = ledger(&trades);
+        let day: Vec<_> = sales.iter().filter(|s| s.day_trade).collect();
+        // 50 matched: 650 - 600.
+        assert_eq!(
+            (day.len(), day[0].quantity, day[0].gain()),
+            (1, d("50"), d("50"))
+        );
+        // The other 30 sold against the average of 10, which the purchase at 15 raised
+        // (110 shares, 1150): 30 x 13 = 390 - 313.64.
+        let ordinary = sales.iter().find(|s| !s.day_trade).unwrap();
+        assert_eq!((ordinary.quantity, ordinary.gain()), (d("30"), d("76.36")));
+        let p = &positions[0];
+        assert_eq!((p.quantity, p.cost), (d("80"), d("836.36")));
+    }
+
+    #[test]
     fn subscription_rights_and_transfers_are_not_shares() {
         use TradeKind::*;
         let mut right = t("2025-01-05", Subscription, "GARE11", "7", None);
@@ -549,17 +630,11 @@ mod tests {
             ]
         );
         assert_eq!(y.income[0].total, d("42.50"));
-        let stock = y
-            .months
-            .iter()
-            .find(|m| m.class == AssetClass::Stock)
-            .unwrap();
-        assert_eq!((stock.gain, stock.exempt), (d("1000"), true));
-        let fii = y
-            .months
-            .iter()
-            .find(|m| m.class == AssetClass::Reit)
-            .unwrap();
-        assert_eq!((fii.gain, fii.exempt), (d("500"), false));
+        let march = &y.months[0];
+        assert_eq!(
+            (march.month, march.exempt, march.exempt_gain, march.fii),
+            (3, true, d("1000"), d("500"))
+        );
+        assert_eq!(march.tax, d("100")); // FII 500 x 20%
     }
 }

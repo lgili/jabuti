@@ -9,6 +9,7 @@ use chrono::{Datelike, Days, Local, NaiveDate, Weekday};
 use jabuti_core::b3::{
     Quote, TaxYear, Trade, cash_flow, ledger, monthly_income, period_return, tax_year,
 };
+use jabuti_core::tax::{monthly_tax, tax_group};
 use jabuti_core::{Account, AccountKind, AssetClass, Holding, Snapshot, stable_id};
 use jabuti_storage::Store;
 use rust_decimal::Decimal;
@@ -588,6 +589,16 @@ pub struct InvestmentReport {
     /// Tickers sold beyond what the statements show bought: a statement is missing.
     oversold: Vec<String>,
     performance: Option<Performance>,
+    /// The next DARF still to pay, for one person's view.
+    next_darf: Option<NextDarf>,
+}
+
+#[derive(Serialize)]
+pub struct NextDarf {
+    year: i32,
+    month: u32,
+    amount: Decimal,
+    due: NaiveDate,
 }
 
 #[tauri::command]
@@ -640,12 +651,26 @@ pub fn investment_report(
         })
         .collect();
     let income_total = income.iter().map(|m| m.total).sum();
-    let oversold = ledger(&trades)
-        .0
+    let (positions, sales) = ledger(&trades);
+    let oversold = positions
         .into_iter()
         .filter(|p| p.oversold > Decimal::ZERO)
         .map(|p| p.ticker)
         .collect();
+    // A DARF is per person: none for a view mixing several people's portfolios.
+    let one_person = owner.is_some() || b3_owners.len() <= 1;
+    let next_darf = one_person
+        .then(|| monthly_tax(&sales, |t| tax_group(t, prices.class(t))))
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.darf.map(|d| (m.year, m.month, d)))
+        .find(|(.., d)| d.due >= today)
+        .map(|(year, month, d)| NextDarf {
+            year,
+            month,
+            amount: d.amount,
+            due: d.due,
+        });
     Ok(InvestmentReport {
         years,
         owners: b3_owners.into_iter().collect(),
@@ -661,6 +686,7 @@ pub fn investment_report(
             &store.price_history_days().map_err(err)?,
             today,
         ),
+        next_darf,
     })
 }
 

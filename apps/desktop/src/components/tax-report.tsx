@@ -1,12 +1,11 @@
-import { TriangleAlert } from "lucide-react";
+import { Receipt, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { CLASS_LABEL } from "@/components/investments";
 import { Performance } from "@/components/performance";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { api, type InvestmentReport, type TaxYear, type TradeKind } from "@/lib/api";
+import { api, type InvestmentReport, type Losses, type TaxYear, type TradeKind } from "@/lib/api";
 import { formatFullDate, formatMoney, isNegative } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 
@@ -64,6 +63,124 @@ function Income({ report }: { report: InvestmentReport }) {
             );
           })}
         </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+const red = (v: string) => (isNegative(v) ? "text-red-600 dark:text-red-400" : "");
+const zero = (v: string) => Number(v) === 0;
+
+function Result({ value }: { value: string }) {
+  if (zero(value)) return <span className="text-muted-foreground">—</span>;
+  return <span className={red(value)}>{formatMoney(value, "BRL")}</span>;
+}
+
+function LossLine({ label, losses }: { label: string; losses: Losses }) {
+  const parts = [
+    [t("ordinary"), losses.ordinary],
+    [t("day trade"), losses.day_trade],
+    [t("real estate funds"), losses.fii],
+  ].filter(([, v]) => !zero(v));
+  if (parts.length === 0) return null;
+  return (
+    <p className="text-sm">
+      <span className="text-muted-foreground">{label}: </span>
+      {parts.map(([k, v]) => `${k} ${formatMoney(v, "BRL")}`).join(" · ")}
+    </p>
+  );
+}
+
+/** Each month's tax on sales: the results by kind, the losses still to offset and the DARF. */
+function TaxMonths({ tax }: { tax: TaxYear }) {
+  const last = tax.months.at(-1);
+  const unknown = [...new Set(tax.months.flatMap((m) => m.unknown))];
+  return (
+    <Section
+      title={t("Tax on sales, month by month")}
+      note={t(
+        "Stocks: 15%, exempt when the month's ordinary stock sales stay under R$ 20,000. ETFs and BDRs: 15%. Day trades and real estate funds: 20%. Each kind of loss offsets future gains of the same kind.",
+      )}
+    >
+      <LossLine label={t("Losses carried in from earlier years")} losses={tax.losses_before} />
+      {tax.months.length === 0 ? (
+        <p className="text-muted-foreground text-sm">{t("No sales in {year}.", { year: tax.year })}</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm whitespace-nowrap [&_td+td]:pl-4 [&_th+th]:pl-4">
+            <thead className="text-muted-foreground text-left text-xs">
+              <tr>
+                <th className="pb-2 font-medium">{t("Month")}</th>
+                <th className="pb-2 text-right font-medium">{t("Ordinary")}</th>
+                <th className="pb-2 text-right font-medium">{t("Day trade")}</th>
+                <th className="pb-2 text-right font-medium">{t("Real estate funds")}</th>
+                <th className="pb-2 text-right font-medium">{t("Tax")}</th>
+                <th className="pb-2 text-right font-medium">{t("DARF (code 6015)")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {tax.months.map((m) => (
+                <tr key={m.month} className="align-top">
+                  <td className="py-2 capitalize">{monthName(m.month)}</td>
+                  <td className="py-2 text-right tabular-nums">
+                    <Result value={m.ordinary} />
+                    {m.exempt && !zero(m.exempt_gain) && (
+                      <p className="text-muted-foreground text-xs">
+                        {t("+ {amount} exempt", { amount: formatMoney(m.exempt_gain, "BRL") })}
+                      </p>
+                    )}
+                  </td>
+                  <td className="py-2 text-right tabular-nums">
+                    <Result value={m.day_trade} />
+                  </td>
+                  <td className="py-2 text-right tabular-nums">
+                    <Result value={m.fii} />
+                  </td>
+                  <td className="py-2 text-right tabular-nums">{zero(m.tax) ? "—" : formatMoney(m.tax, "BRL")}</td>
+                  <td className="py-2 text-right tabular-nums">
+                    {m.darf ? (
+                      <>
+                        <span className="font-medium">{formatMoney(m.darf.amount, "BRL")}</span>
+                        <p className="text-muted-foreground text-xs">
+                          {t("due {date}", { date: formatFullDate(m.darf.due) })}
+                        </p>
+                      </>
+                    ) : !zero(m.carried) ? (
+                      <span className="text-muted-foreground text-xs">{t("under R$ 10: added to the next one")}</span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {last && <LossLine label={t("Losses still to offset after {month}", { month: monthName(last.month) })} losses={last.losses} />}
+      {unknown.length > 0 && (
+        <p className="text-muted-foreground text-sm">
+          {t("Not counted here: sales of {tickers} (fixed income, Treasury, or a ticker the exchange data doesn't know).", {
+            tickers: unknown.join(", "),
+          })}
+        </p>
+      )}
+    </Section>
+  );
+}
+
+function NextDarf({ darf }: { darf: NonNullable<InvestmentReport["next_darf"]> }) {
+  return (
+    <Card className="border-amber-500/50 py-4" role="status">
+      <CardContent className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <Receipt className="size-4 shrink-0 text-amber-600" aria-hidden />
+        <span className="flex-1">
+          {t("DARF for {month}: {amount}, code 6015, due {date}.", {
+            month: `${monthName(darf.month)} ${darf.year}`,
+            amount: formatMoney(darf.amount, "BRL"),
+            date: formatFullDate(darf.due),
+          })}
+        </span>
       </CardContent>
     </Card>
   );
@@ -150,47 +267,11 @@ function Tax({ tax, years, year, onYear }: { tax: TaxYear; years: number[]; year
           </div>
         </Section>
 
-        <Section
-          title={t("Sales per month")}
-          note={t("Stocks sold up to R$ 20,000 in a month have exempt gains; real estate funds and ETFs never do.")}
-        >
-          {tax.months.length === 0 ? (
-            <p className="text-muted-foreground text-sm">{t("No sales in {year}.", { year })}</p>
-          ) : (
-            <div className="overflow-x-auto">
-<table className="w-full text-sm whitespace-nowrap [&_td+td]:pl-4 [&_th+th]:pl-4">
-              <thead className="text-muted-foreground text-left text-xs">
-                <tr>
-                  <th className="pb-2 font-medium">{t("Month")}</th>
-                  <th className="pb-2 font-medium">{t("Type")}</th>
-                  <th className="pb-2 text-right font-medium">{t("Sold")}</th>
-                  <th className="pb-2 text-right font-medium">{t("Gain")}</th>
-                  <th className="pb-2 text-right font-medium" />
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {tax.months.map((m) => (
-                  <tr key={`${m.month}-${m.class}`}>
-                    <td className="py-2 capitalize">{monthName(m.month)}</td>
-                    <td className="text-muted-foreground py-2">{CLASS_LABEL[m.class]}</td>
-                    <td className="py-2 text-right tabular-nums">{formatMoney(m.sales, "BRL")}</td>
-                    <td className={`py-2 text-right tabular-nums ${isNegative(m.gain) ? "text-red-600 dark:text-red-400" : ""}`}>
-                      {formatMoney(m.gain, "BRL")}
-                    </td>
-                    <td className="py-2 text-right">
-                      <Badge variant={m.exempt ? "secondary" : "outline"}>{m.exempt ? t("Exempt") : t("Taxable")}</Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-</div>
-          )}
-        </Section>
+        <TaxMonths tax={tax} />
 
         <p className="text-muted-foreground border-t pt-4 text-xs">
           {t(
-            "A base to check, not the tax itself: day trades, losses carried from earlier months and tax withheld at source are not counted. When in doubt, ask an accountant.",
+            "A base to check: tax withheld at source by the broker (shown on the trade notes) is not deducted, and options, futures and gold are left out. When in doubt, ask an accountant.",
           )}
         </p>
       </CardContent>
@@ -223,6 +304,7 @@ export function InvestmentInsights({ owner, version }: { owner: string | null; v
           </CardContent>
         </Card>
       )}
+      {report.next_darf && <NextDarf darf={report.next_darf} />}
       {report.performance && <Performance performance={report.performance} />}
       <Income report={report} />
       {mixed ? (

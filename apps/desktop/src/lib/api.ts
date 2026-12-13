@@ -121,7 +121,32 @@ export interface TaxYear {
   /** What was held on 31 December, at cost. */
   holdings: { ticker: string; class: AssetClass; quantity: string; cost: string }[];
   income: { ticker: string; kind: TradeKind; total: string }[];
-  months: { month: number; class: AssetClass; sales: string; gain: string; exempt: boolean }[];
+  /** Months of the year with sales: the tax on them, losses carried and the DARF. */
+  months: TaxMonth[];
+  losses_before: Losses;
+  carried_before: string;
+}
+
+export interface Losses {
+  ordinary: string;
+  day_trade: string;
+  fii: string;
+}
+
+export interface TaxMonth {
+  year: number;
+  month: number;
+  stock_sales: string;
+  exempt: boolean;
+  exempt_gain: string;
+  ordinary: string;
+  day_trade: string;
+  fii: string;
+  losses: Losses;
+  tax: string;
+  darf: { amount: string; due: string } | null;
+  carried: string;
+  unknown: string[];
 }
 
 export interface ReturnPoint {
@@ -148,6 +173,7 @@ export interface InvestmentReport {
   income_total: string;
   quotes_date: string | null;
   oversold: string[];
+  next_darf: { year: number; month: number; amount: string; due: string } | null;
   performance: { points: ReturnPoint[]; windows: ReturnWindow[] } | null;
 }
 

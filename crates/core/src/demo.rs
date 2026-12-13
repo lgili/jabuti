@@ -290,8 +290,8 @@ pub fn b3_prices(today: NaiveDate) -> Vec<Quote> {
 }
 
 /// Two years of fake activity: a first buy of everything, then one purchase a month in
-/// turn, monthly fund income, quarterly dividends, and three sales (one exempt stock sale,
-/// one taxable fund sale, one recent).
+/// turn, monthly fund income, quarterly dividends, three sales (one exempt stock sale,
+/// one taxable fund sale, one recent) and one ETF day trade.
 pub fn b3_trades(today: NaiveDate) -> Vec<Trade> {
     let account = b3_account().id;
     let start = demo_start(today);
@@ -349,6 +349,14 @@ pub fn b3_trades(today: NaiveDate) -> Vec<Trade> {
                 );
             }
         }
+        if m == 21 {
+            // Bought and sold the same day, 2% up: a day trade, taxed at 20%.
+            let day = weekday(month + Days::new(5));
+            let cost = (Decimal::from(100) * demo_close(3, start, day)).round_dp(2);
+            push(day, TradeKind::Buy, 3, Decimal::from(100), cost);
+            let proceeds = (cost * Decimal::new(102, 2)).round_dp(2);
+            push(day, TradeKind::Sell, 3, Decimal::from(100), proceeds);
+        }
         let pay_day = weekday(month + Days::new(14));
         for (i, &(_, class, .., per_share)) in DEMO_TICKERS.iter().enumerate() {
             let per_share = Decimal::try_from(per_share).unwrap_or_default();
@@ -405,7 +413,22 @@ mod tests {
                 .count(),
             6
         );
-        assert_eq!(sales.len(), 3);
+        assert_eq!(sales.len(), 4);
+        assert_eq!(sales.iter().filter(|s| s.day_trade).count(), 1);
+        // The day trade shows in the tax report with its 20% DARF.
+        let class = |t: &str| {
+            DEMO_TICKERS
+                .iter()
+                .find(|d| d.0 == t)
+                .map_or(AssetClass::Other, |d| d.1)
+        };
+        let year = crate::b3::tax_year(&trades, 2026, class);
+        let day = year
+            .months
+            .iter()
+            .find(|m| !m.day_trade.is_zero())
+            .expect("a day-trade month");
+        assert!(day.day_trade > Decimal::ZERO && day.darf.is_some());
         assert!(trades.iter().all(|t| t.date < today));
         assert!(trades.iter().any(|t| t.kind == TradeKind::FiiIncome));
         let prices = b3_prices(today);
