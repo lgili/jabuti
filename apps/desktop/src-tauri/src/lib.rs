@@ -649,6 +649,15 @@ fn delete_rule(db: State<'_, Db>, id: Uuid) -> Result<(), String> {
     db.0.lock().map_err(err)?.delete_rule(id).map_err(err)
 }
 
+/// Undo for a rule the assistant proposed: removes it and un-files what it filed.
+#[tauri::command]
+fn undo_rule(db: State<'_, Db>, pattern: String, category_id: Uuid) -> Result<(), String> {
+    db.0.lock()
+        .map_err(err)?
+        .undo_rule(&pattern, category_id)
+        .map_err(err)
+}
+
 /// Links a Pluggy item to a person whose credentials are already saved. Adding an item that
 /// is already linked is a no-op (the widget returns the same id on re-authorization).
 // shortcut: deleting a bank in Meu Pluggy and connecting it again yields a new item and new
@@ -1263,6 +1272,7 @@ pub fn run() {
             set_category,
             add_rule,
             delete_rule,
+            undo_rule,
             set_budget,
             delete_budget,
             import_file,

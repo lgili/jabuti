@@ -1,11 +1,12 @@
-import { ArrowUp, Settings2, Sparkles } from "lucide-react";
+import { ArrowUp, Check, Settings2, Sparkles } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { PageHeader } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { type AiChat, type AiMessage, type AiProvider, api } from "@/lib/api";
+import { type AiChat, type AiMessage, type AiProposal, type AiProvider, api } from "@/lib/api";
+import { formatMoney } from "@/lib/format";
 import { t } from "@/lib/i18n";
 
 const DEFAULT_MODEL: Record<AiProvider, string> = { anthropic: "claude-opus-5-5", ollama: "qwen3" };
@@ -25,8 +26,97 @@ function text(m: AiMessage): string {
     .join("\n\n");
 }
 
+type Block = { type: string } & Record<string, unknown>;
+const blocks = (m: AiMessage): Block[] => (typeof m.content === "string" ? [] : m.content);
+
+/** Proposals the assistant made in a turn, read from the checked tool results. */
+function proposals(m: AiMessage, all: AiMessage[]): { id: string; proposal: AiProposal }[] {
+  const results = new Map<string, Block>();
+  for (const msg of all) for (const b of blocks(msg)) if (b.type === "tool_result") results.set(b.tool_use_id as string, b);
+  return blocks(m)
+    .filter((b) => b.type === "tool_use" && String(b.name).startsWith("propose_"))
+    .flatMap((b) => {
+      const r = results.get(b.id as string);
+      if (!r || r.is_error) return [];
+      try {
+        return [{ id: b.id as string, proposal: JSON.parse(r.content as string).proposal as AiProposal }];
+      } catch {
+        return [];
+      }
+    });
+}
+
+/** One suggestion: Apply or Dismiss, then Undo. */
+function ProposalCard({ proposal: p, onChanged }: { proposal: AiProposal; onChanged: () => void }) {
+  const [state, setState] = useState<"open" | "applied" | "dismissed">("open");
+  const [error, setError] = useState<string | null>(null);
+  const run = (action: Promise<unknown>, next: typeof state) =>
+    action
+      .then(() => {
+        setState(next);
+        setError(null);
+        onChanged();
+      })
+      .catch((e) => setError(t(String(e))));
+  const category = t(p.category);
+  const title =
+    p.kind === "budget"
+      ? t("Budget for {category}: {amount} a month", { category, amount: formatMoney(p.amount, p.currency) })
+      : t("Rule: descriptions with “{pattern}” go to {category}", { pattern: p.pattern, category });
+  const detail =
+    p.kind === "budget"
+      ? p.previous
+        ? t("Replaces the current {amount}.", { amount: formatMoney(p.previous, p.currency) })
+        : null
+      : t("Also files the uncategorized transactions that match.");
+  const apply = () => run(p.kind === "budget" ? api.setBudget(p.category_id, p.currency, p.amount) : api.addRule(p.pattern, p.category_id), "applied");
+  const undo = () =>
+    run(
+      p.kind === "rule"
+        ? api.undoRule(p.pattern, p.category_id)
+        : p.previous
+          ? api.setBudget(p.category_id, p.currency, p.previous)
+          : api.deleteBudget(p.category_id, p.currency),
+      "open",
+    );
+  if (state === "dismissed") return null;
+  return (
+    <div className="w-full max-w-[85%] space-y-2 rounded-2xl border p-4 text-sm">
+      <p className="font-medium">{title}</p>
+      {detail && <p className="text-muted-foreground">{detail}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {state === "open" ? (
+          <>
+            <Button size="sm" onClick={apply}>
+              {t("Apply")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setState("dismissed")}>
+              {t("Dismiss")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <span className="text-primary flex items-center gap-1 font-medium">
+              <Check className="size-4" aria-hidden />
+              {t("Applied")}
+            </span>
+            <Button size="sm" variant="ghost" onClick={undo}>
+              {t("Undo")}
+            </Button>
+          </>
+        )}
+      </div>
+      {error && (
+        <p className="text-red-600 dark:text-red-400" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Chat about your money with your own Claude key or a local Ollama. */
-export function AssistantPage() {
+export function AssistantPage({ onChanged }: { onChanged: () => void }) {
   const [chat, setChat] = useState<AiChat | null>(null);
   const [editing, setEditing] = useState(false);
   const [messages, setMessages] = useState<AiMessage[]>([]);
@@ -71,8 +161,8 @@ export function AssistantPage() {
   };
 
   if (!chat) return error ? <p className="text-sm text-red-600">{error}</p> : null;
-  // Only the user's own words and the assistant's text; tool results stay out of sight.
-  const shown = messages.filter((m) => text(m).trim());
+  // The user's words, the assistant's text and its proposals; tool results stay out of sight.
+  const shown = messages.filter((m) => text(m).trim() || (m.role === "assistant" && proposals(m, messages).length));
 
   return (
     <div className="space-y-6">
@@ -111,7 +201,7 @@ export function AssistantPage() {
             {shown.length === 0 && (
               <div className="space-y-3 py-6 text-center">
                 <Sparkles className="text-primary mx-auto size-6" aria-hidden />
-                <p className="text-muted-foreground text-sm">{t("Ask about your money. The assistant can only read, never change.")}</p>
+                <p className="text-muted-foreground text-sm">{t("Ask about your money. The assistant can suggest budgets and rules, but nothing changes until you tap Apply.")}</p>
                 <div className="flex flex-wrap justify-center gap-2">
                   {EXAMPLES.map((q) => (
                     <Button key={q} variant="outline" size="sm" disabled={busy} onClick={() => ask(q)}>
@@ -127,9 +217,12 @@ export function AssistantPage() {
                   {text(m)}
                 </p>
               ) : (
-                <p key={i} className="bg-muted w-fit max-w-[85%] rounded-2xl px-4 py-2 text-sm whitespace-pre-wrap">
-                  {text(m)}
-                </p>
+                <div key={i} className="space-y-2">
+                  {text(m).trim() && <p className="bg-muted w-fit max-w-[85%] rounded-2xl px-4 py-2 text-sm whitespace-pre-wrap">{text(m)}</p>}
+                  {proposals(m, messages).map(({ id, proposal }) => (
+                    <ProposalCard key={id} proposal={proposal} onChanged={onChanged} />
+                  ))}
+                </div>
               ),
             )}
             {busy && <p className="text-muted-foreground animate-pulse text-sm motion-reduce:animate-none">{t("Reading your data…")}</p>}

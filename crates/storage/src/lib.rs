@@ -660,6 +660,46 @@ impl Store {
         Ok(n + refiled)
     }
 
+    /// Takes back a rule just added (without applying it to the past): removes it and un-files
+    /// what it filed, then lets the other rules have another go at those.
+    pub fn undo_rule(&mut self, pattern: &str, category_id: Uuid) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let pattern = pattern.trim();
+        let Some(rule) = list_rules(&tx)?
+            .into_iter()
+            .rfind(|r| r.pattern == pattern && r.category_id == category_id)
+        else {
+            return Ok(());
+        };
+        let now = now_ms();
+        tx.execute(
+            "UPDATE rules SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![rule.id.to_string(), now],
+        )?;
+        let filed: Vec<(String, String)> = tx
+            .prepare(
+                "SELECT id, description FROM transactions
+                 WHERE deleted_at IS NULL AND category_source = 'rule' AND category_id = ?1",
+            )?
+            .query_map([category_id.to_string()], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<Result<_>>()?;
+        let only = std::slice::from_ref(&rule);
+        for (id, description) in filed {
+            if categorize(&description, only).is_some() {
+                tx.execute(
+                    "UPDATE transactions SET category_id = NULL, category_source = NULL, updated_at = ?2
+                     WHERE id = ?1",
+                    params![id, now],
+                )?;
+            }
+        }
+        categorize_uncategorized(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// How many already-categorized transactions a new rule would re-file if applied to the past
     /// (uncategorized ones are filed either way and counted too).
     pub fn preview_rule(&self, pattern: &str, category_id: Uuid) -> Result<usize> {
@@ -2155,6 +2195,59 @@ mod tests {
             .unwrap();
         store.delete_rule(rule.id).unwrap();
         assert!(store.list_rules().unwrap().iter().all(|r| r.id != rule.id));
+    }
+
+    #[test]
+    fn undoing_a_rule_unfiles_only_what_no_other_rule_covers() {
+        let mut store = Store::open_in_memory().unwrap();
+        let a = demo::accounts().remove(0);
+        store.upsert_account(&a).unwrap();
+        let ze = tx(&a, "Loja do Zé", "2026-12-03", "-45.00", false);
+        let bakery = tx(&a, "Xyzzy Comercio", "2026-12-04", "-12.00", false);
+        store
+            .import_transactions(&[ze.clone(), bakery.clone()])
+            .unwrap();
+        let id = |name: &str| {
+            store
+                .list_categories()
+                .unwrap()
+                .into_iter()
+                .find(|c| c.name == name)
+                .unwrap()
+                .id
+        };
+        let (shopping, food) = (id("Shopping"), id("Groceries"));
+        let category = |store: &Store, t: &Transaction| {
+            store
+                .transaction_rows()
+                .unwrap()
+                .into_iter()
+                .find(|r| r.transaction.id == t.id)
+                .unwrap()
+                .transaction
+                .category_id
+        };
+
+        store.add_rule("loja", shopping, false).unwrap();
+        store.add_rule("loja do ze", shopping, false).unwrap();
+        assert_eq!(store.add_rule("xyzzy", food, false).unwrap(), 1);
+
+        store.undo_rule("xyzzy", food).unwrap();
+        assert_eq!(category(&store, &bakery), None, "back to uncategorized");
+        assert!(
+            store
+                .list_rules()
+                .unwrap()
+                .iter()
+                .all(|r| r.pattern != "xyzzy")
+        );
+
+        store.undo_rule("loja do ze", shopping).unwrap();
+        assert_eq!(
+            category(&store, &ze),
+            Some(shopping),
+            "the older rule still files it"
+        );
     }
 
     #[test]

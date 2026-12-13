@@ -266,6 +266,11 @@ export interface AiChat {
   access: AiLevel;
 }
 
+/** A change the assistant suggested; the app applies it only when the user taps Apply. */
+export type AiProposal =
+  | { kind: "budget"; category_id: string; category: string; currency: string; amount: string; previous: string | null }
+  | { kind: "rule"; category_id: string; category: string; pattern: string };
+
 /** A Messages API turn; the app sends the whole conversation back on every question. */
 export interface AiMessage {
   role: "user" | "assistant";
@@ -434,6 +439,7 @@ export const api = {
   previewRule: (description: string, pattern: string | null, categoryId: string) =>
     invoke<RuleOffer | null>("preview_rule", { description, pattern, categoryId }),
   deleteRule: (id: string) => invoke<void>("delete_rule", { id }),
+  undoRule: (pattern: string, categoryId: string) => invoke<void>("undo_rule", { pattern, categoryId }),
   backupInfo: () => invoke<BackupInfo>("backup_info"),
   openBackups: () => invoke<void>("open_backups"),
   exportData: (format: "csv" | "json") => invoke<string>("export_data", { format }),

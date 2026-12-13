@@ -8,7 +8,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use chrono::{Local, NaiveDate};
+use jabuti_core::budgets::parse_amount;
+use jabuti_core::categories::{CategoryKind, normalize};
 use jabuti_mcp::Access;
+use jabuti_storage::Store;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, State};
@@ -98,7 +101,8 @@ pub fn ai_chat(db: State<'_, Db>) -> Result<AiChat, String> {
     Ok(AiChat {
         provider: provider.as_str(),
         model,
-        has_key: api_key()?.is_some(),
+        // No keychain (e.g. Linux without a secret service) still lets Ollama users in.
+        has_key: api_key().ok().flatten().is_some(),
         access: access.as_str(),
     })
 }
@@ -172,7 +176,9 @@ fn system(access: Access, today: NaiveDate) -> String {
     };
     format!(
         "You are the assistant inside Jabuti, a personal finance app. Answer the user's questions \
-         about their money with the tools; they are read-only, so you can't change anything. \
+         about their money with the tools. You can't change anything yourself: to suggest a monthly \
+         budget or a categorization rule, call propose_budget or propose_rule, and the user sees it \
+         with an Apply button. Propose only what they asked for or clearly agreed to. \
          Today is {today}. The user lets you read {level}. Amounts are in each account's currency \
          (usually BRL). Reply in the user's language, briefly, in plain text without Markdown. \
          Never invent numbers: if the tools can't answer, say so. You are not a licensed financial \
@@ -180,8 +186,9 @@ fn system(access: Access, today: NaiveDate) -> String {
     )
 }
 
-/// The MCP tools in the Messages API's shape.
+/// The MCP tools in the Messages API's shape, plus the in-app-only proposals.
 fn api_tools() -> Vec<Value> {
+    let category = json!({"type": "string", "description": "Category name as the tools show it, e.g. Groceries"});
     jabuti_mcp::tools()
         .as_array()
         .into_iter()
@@ -189,7 +196,85 @@ fn api_tools() -> Vec<Value> {
         .map(|t| {
             json!({"name": t["name"], "description": t["description"], "input_schema": t["inputSchema"]})
         })
+        .chain([
+            json!({
+                "name": "propose_budget",
+                "description": "Suggest a monthly spending limit for an expense category. Nothing changes until the user taps Apply.",
+                "input_schema": {"type": "object", "required": ["category", "amount"], "properties": {
+                    "category": category,
+                    "amount": {"type": "string", "description": "Monthly limit, e.g. 800 or 1200.50"},
+                    "currency": {"type": "string", "description": "3-letter code; defaults to BRL"},
+                }},
+            }),
+            json!({
+                "name": "propose_rule",
+                "description": "Suggest a rule: transactions whose description contains `pattern` (whole words, case and accents ignored) get `category`, from now on and for uncategorized ones. Nothing changes until the user taps Apply.",
+                "input_schema": {"type": "object", "required": ["pattern", "category"], "properties": {
+                    "pattern": {"type": "string", "description": "Words to match, e.g. \"uber trip\""},
+                    "category": category,
+                }},
+            }),
+        ])
         .collect()
+}
+
+/// Checks a proposal and fills in what the app needs to apply it; changes nothing.
+fn propose(db: &Path, name: &str, input: &Value) -> Result<Value, String> {
+    let store = Store::open_read_only(db).map_err(err)?;
+    let wanted = input["category"].as_str().unwrap_or("").trim();
+    let categories = store.list_categories().map_err(err)?;
+    let Some(category) = categories
+        .iter()
+        .find(|c| c.name.eq_ignore_ascii_case(wanted))
+    else {
+        let names: Vec<&str> = categories.iter().map(|c| c.name.as_str()).collect();
+        return Err(format!(
+            "No category named {wanted:?}. Categories: {}",
+            names.join(", ")
+        ));
+    };
+    let note = "Shown to the user with Apply and Dismiss buttons. Nothing has changed yet.";
+    match name {
+        "propose_budget" => {
+            if category.kind != CategoryKind::Expense {
+                return Err(format!("{} is not an expense category.", category.name));
+            }
+            let amount = input["amount"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| input["amount"].as_f64().map(|n| n.to_string()))
+                .and_then(|a| parse_amount(&a))
+                .filter(|a| a.is_sign_positive() && !a.is_zero())
+                .ok_or("amount must be a positive number")?;
+            let currency = input["currency"]
+                .as_str()
+                .unwrap_or("BRL")
+                .trim()
+                .to_uppercase();
+            if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_alphabetic()) {
+                return Err("currency must be a 3-letter code like BRL".into());
+            }
+            let previous = store
+                .list_budgets()
+                .map_err(err)?
+                .into_iter()
+                .find(|b| b.category_id == category.id && b.currency == currency)
+                .map(|b| b.amount);
+            Ok(json!({"note": note, "proposal": {
+                "kind": "budget", "category_id": category.id, "category": category.name,
+                "currency": currency, "amount": amount, "previous": previous,
+            }}))
+        }
+        _ => {
+            let pattern = input["pattern"].as_str().unwrap_or("").trim();
+            if normalize(pattern).is_empty() || pattern.chars().count() > 60 {
+                return Err("pattern must be a few words from the description".into());
+            }
+            Ok(json!({"note": note, "proposal": {
+                "kind": "rule", "category_id": category.id, "category": category.name, "pattern": pattern,
+            }}))
+        }
+    }
 }
 
 /// Models that take server-side fallbacks when a safety check declines a request.
@@ -280,8 +365,14 @@ fn converse(
             .flatten()
             .filter(|b| b["type"] == "tool_use")
             .map(|b| {
+                let name = b["name"].as_str().unwrap_or("");
+                let run = if name.starts_with("propose_") {
+                    propose(db, name, &b["input"])
+                } else {
+                    jabuti_mcp::call(db, name, &b["input"])
+                };
                 let (text, is_error) =
-                    match jabuti_mcp::call(db, b["name"].as_str().unwrap_or(""), &b["input"]) {
+                    match run {
                         Ok(v) => (v.to_string(), false),
                         Err(e) => (e, true),
                     };
@@ -384,9 +475,72 @@ mod tests {
     }
 
     #[test]
+    fn proposals_are_checked_and_change_nothing() {
+        let dir = std::env::temp_dir().join(format!("jabuti-ai-{}", jabuti_core::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("j.db");
+        let store = Store::open(&db).unwrap();
+        let rules = store.list_rules().unwrap().len();
+        drop(store);
+
+        let ok = propose(
+            &db,
+            "propose_budget",
+            &json!({"category": "groceries", "amount": "1.200,50"}),
+        )
+        .unwrap();
+        assert_eq!(ok["proposal"]["category"], "Groceries");
+        assert_eq!(ok["proposal"]["amount"], "1200.50");
+        assert_eq!(ok["proposal"]["currency"], "BRL");
+        assert!(ok["proposal"]["previous"].is_null());
+        assert!(
+            propose(
+                &db,
+                "propose_budget",
+                &json!({"category": "Groceries", "amount": "-5"})
+            )
+            .is_err()
+        );
+        assert!(
+            propose(
+                &db,
+                "propose_budget",
+                &json!({"category": "Salary", "amount": "5"})
+            )
+            .is_err()
+        );
+        let missing = propose(
+            &db,
+            "propose_budget",
+            &json!({"category": "Mercado", "amount": "5"}),
+        );
+        assert!(
+            missing.unwrap_err().contains("Groceries"),
+            "lists the real names"
+        );
+
+        let rule = propose(
+            &db,
+            "propose_rule",
+            &json!({"pattern": " uber ", "category": "Transport"}),
+        )
+        .unwrap();
+        assert_eq!(rule["proposal"]["pattern"], "uber");
+        assert!(
+            propose(
+                &db,
+                "propose_rule",
+                &json!({"pattern": "  ", "category": "Transport"})
+            )
+            .is_err()
+        );
+        assert_eq!(Store::open(&db).unwrap().list_rules().unwrap().len(), rules);
+    }
+
+    #[test]
     fn the_api_gets_every_mcp_tool_with_its_schema() {
         let tools = api_tools();
-        assert_eq!(tools.len(), 8);
+        assert_eq!(tools.len(), 10);
         assert!(tools.iter().all(|t| t["input_schema"]["type"] == "object"));
     }
 }

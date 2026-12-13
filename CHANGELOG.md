@@ -7,6 +7,13 @@
   used up, a subscription that got pricier, a charge far above what its category usually
   costs. Worked out on the device after each sync, each one shown once.
 
+**Assistant**
+- The in-app assistant can suggest a monthly budget or a categorization rule. Each shows
+  up as a card with Apply and Dismiss; nothing changes until you tap Apply, and Undo takes
+  it back. The MCP server for outside assistants stays read-only.
+- The assistant page opens without a system keychain (Ollama on Linux without a secret
+  service).
+
 ## [0.3.0]
 
 **Phone without a computer**

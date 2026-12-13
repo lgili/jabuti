@@ -151,7 +151,7 @@ export default function App() {
           {props && page === "subscriptions" && <SubscriptionsPage {...props} />}
           {props && page === "investments" && <InvestmentsPage {...props} />}
           {props && page === "accounts" && <AccountsPage {...props} />}
-          {page === "assistant" && <AssistantPage />}
+          {page === "assistant" && <AssistantPage onChanged={refresh} />}
           {props && page === "settings" && <SettingsPage {...props} />}
         </div>
       </main>
