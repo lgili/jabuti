@@ -251,6 +251,16 @@ CREATE TABLE sync_peers (
 ALTER TABLE price_history ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE rates ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
 "#,
+    r#"
+CREATE TABLE targets (
+    owner      TEXT NOT NULL,
+    ticker     TEXT NOT NULL,
+    weight     TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (owner, ticker)
+) STRICT;
+"#,
 ];
 
 /// Devices sync only when both run the same schema.
@@ -1089,6 +1099,44 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// The target mix for a view (`""` = everyone), in the order it was saved.
+    pub fn targets(&self, owner: &str) -> Result<Vec<jabuti_core::plan::Target>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ticker, weight FROM targets WHERE owner = ?1 AND deleted_at IS NULL
+             ORDER BY CAST(weight AS REAL) DESC, ticker",
+        )?;
+        stmt.query_map([owner], |r| {
+            Ok(jabuti_core::plan::Target {
+                ticker: r.get(0)?,
+                weight: parse(r, 1, Decimal::from_str)?,
+            })
+        })?
+        .collect()
+    }
+
+    /// Replaces a view's target mix; removed tickers become tombstones so the phone drops them.
+    pub fn set_targets(
+        &mut self,
+        owner: &str,
+        targets: &[jabuti_core::plan::Target],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let now = now_ms();
+        tx.execute(
+            "UPDATE targets SET deleted_at = ?2, updated_at = ?2 WHERE owner = ?1 AND deleted_at IS NULL",
+            params![owner, now],
+        )?;
+        for t in targets {
+            tx.execute(
+                "INSERT INTO targets (owner, ticker, weight, updated_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(owner, ticker) DO UPDATE SET
+                    weight = excluded.weight, updated_at = excluded.updated_at, deleted_at = NULL",
+                params![owner, t.ticker, t.weight.to_string(), now],
+            )?;
+        }
+        tx.commit()
     }
 
     pub fn delete_budget(&self, id: Uuid) -> Result<()> {
@@ -2205,6 +2253,30 @@ mod tests {
         assert!(store.list_budgets().unwrap().is_empty());
         store.set_budget(&b).unwrap();
         assert_eq!(store.list_budgets().unwrap(), vec![b]);
+    }
+
+    #[test]
+    fn targets_replace_per_view_and_come_back_after_removal() {
+        use jabuti_core::plan::Target;
+        let mut store = Store::open_in_memory().unwrap();
+        let t = |ticker: &str, w: &str| Target {
+            ticker: ticker.into(),
+            weight: w.parse().unwrap(),
+        };
+        store
+            .set_targets("Ana", &[t("BOVA11", "60"), t("HGLG11", "40")])
+            .unwrap();
+        store.set_targets("", &[t("IVVB11", "100")]).unwrap();
+        store
+            .set_targets("Ana", &[t("HGLG11", "30"), t("TAEE11", "70")])
+            .unwrap();
+        assert_eq!(
+            store.targets("Ana").unwrap(),
+            [t("TAEE11", "70"), t("HGLG11", "30")]
+        );
+        assert_eq!(store.targets("").unwrap(), [t("IVVB11", "100")]);
+        store.set_targets("Ana", &[t("BOVA11", "100")]).unwrap();
+        assert_eq!(store.targets("Ana").unwrap(), [t("BOVA11", "100")]);
     }
 
     #[test]

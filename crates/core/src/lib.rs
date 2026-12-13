@@ -18,6 +18,7 @@ pub mod demo;
 pub mod flows;
 pub mod history;
 pub mod investments;
+pub mod plan;
 pub mod recurring;
 pub mod tax;
 

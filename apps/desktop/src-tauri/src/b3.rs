@@ -9,6 +9,8 @@ use chrono::{Datelike, Days, Local, NaiveDate, Weekday};
 use jabuti_core::b3::{
     Quote, TaxYear, Trade, cash_flow, ledger, monthly_income, period_return, tax_year,
 };
+use jabuti_core::budgets::parse_amount;
+use jabuti_core::plan::{Plan, Target, plan};
 use jabuti_core::tax::{monthly_tax, tax_group};
 use jabuti_core::{Account, AccountKind, AssetClass, Holding, Snapshot, stable_id};
 use jabuti_storage::Store;
@@ -690,9 +692,128 @@ pub fn investment_report(
     })
 }
 
+/// What to buy with `amount` (as typed; empty = just show the mix) to move this view
+/// towards its target mix. Only what the exchange prices takes part.
+#[tauri::command]
+pub fn contribution_plan(
+    db: State<'_, Db>,
+    owner: Option<String>,
+    amount: String,
+) -> Result<Plan, String> {
+    let amount = if amount.trim().is_empty() {
+        Decimal::ZERO
+    } else {
+        parse_amount(&amount)
+            .filter(|a| *a >= Decimal::ZERO)
+            .ok_or("type an amount, e.g. 1000 or 1.500,00")?
+    };
+    let store = db.0.lock().map_err(err)?;
+    let owners = store.account_owners().map_err(err)?;
+    let prices = Prices::load(&store).map_err(err)?;
+    let targets = store.targets(owner.as_deref().unwrap_or("")).map_err(err)?;
+    Ok(contribution(
+        &store.list_holdings().map_err(err)?,
+        &owners,
+        owner.as_deref(),
+        &prices,
+        &targets,
+        amount,
+        Local::now().date_naive(),
+    ))
+}
+
+fn contribution(
+    holdings: &[Holding],
+    owners: &HashMap<Uuid, String>,
+    owner: Option<&str>,
+    prices: &Prices,
+    targets: &[Target],
+    amount: Decimal,
+    today: NaiveDate,
+) -> Plan {
+    let price = |t: &str| prices.at(t, today).map(|q| q.close);
+    let held: Vec<(String, Decimal)> = holdings
+        .iter()
+        .filter(|h| belongs(owners, h.account_id, owner))
+        .filter_map(|h| {
+            let code = h.code.as_deref()?;
+            price(code).map(|_| (code.to_string(), h.value))
+        })
+        .collect();
+    plan(&held, targets, amount, price)
+}
+
+#[tauri::command]
+pub fn set_targets(
+    db: State<'_, Db>,
+    owner: Option<String>,
+    targets: Vec<Target>,
+) -> Result<(), String> {
+    let mut clean: Vec<Target> = Vec::new();
+    for t in targets {
+        let ticker = t.ticker.trim().to_uppercase();
+        if ticker.is_empty()
+            || ticker.len() > 12
+            || !ticker.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            return Err(format!("\"{ticker}\" is not a ticker like BOVA11"));
+        }
+        if t.weight <= Decimal::ZERO {
+            return Err(format!("give {ticker} a share above 0%"));
+        }
+        if clean.iter().any(|c| c.ticker == ticker) {
+            return Err(format!("{ticker} is listed twice"));
+        }
+        clean.push(Target {
+            ticker,
+            weight: t.weight,
+        });
+    }
+    db.0.lock()
+        .map_err(err)?
+        .set_targets(owner.as_deref().unwrap_or(""), &clean)
+        .map_err(err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_contribution_buys_only_priced_targets_below_their_share() {
+        let mut store = Store::open_in_memory().unwrap();
+        let today = Local::now().date_naive();
+        load_demo(&mut store, today).unwrap();
+        let prices = Prices::load(&store).unwrap();
+        let t = |ticker: &str, w: i64| Target {
+            ticker: ticker.into(),
+            weight: Decimal::from(w),
+        };
+        let targets = [t("BOVA11", 50), t("HGLG11", 30), t("NOPE11", 20)];
+        let p = contribution(
+            &store.list_holdings().unwrap(),
+            &store.account_owners().unwrap(),
+            None,
+            &prices,
+            &targets,
+            Decimal::from(5000),
+            today,
+        );
+        let nope = p.lines.iter().find(|l| l.ticker == "NOPE11").unwrap();
+        assert_eq!((nope.price, nope.quantity), (None, Decimal::ZERO));
+        assert!(p.invested > Decimal::ZERO && p.invested + p.leftover == Decimal::from(5000));
+        // Tesouro and CDBs have no exchange price: not in the mix.
+        assert!(
+            p.lines
+                .iter()
+                .all(|l| l.price.is_some() || l.ticker == "NOPE11")
+        );
+        assert!(
+            p.lines
+                .iter()
+                .any(|l| l.ticker == "TAEE11" && l.target.is_zero())
+        );
+    }
 
     #[test]
     fn statement_plus_prices_becomes_a_valued_portfolio() {

@@ -177,6 +177,24 @@ export interface InvestmentReport {
   performance: { points: ReturnPoint[]; windows: ReturnWindow[] } | null;
 }
 
+export interface PlanLine {
+  ticker: string;
+  value: string;
+  /** Fractions: "0.25" = 25%. */
+  weight: string;
+  target: string;
+  price: string | null;
+  quantity: string;
+  buy: string;
+  weight_after: string;
+}
+
+export interface ContributionPlan {
+  lines: PlanLine[];
+  invested: string;
+  leftover: string;
+}
+
 export interface Holding {
   id: string;
   account_id: string;
@@ -391,6 +409,10 @@ export const api = {
   refreshQuotes: (force: boolean) => invoke<string | null>("refresh_quotes", { force }),
   investmentReport: (owner: string | null, year: number | null) =>
     invoke<InvestmentReport>("investment_report", { owner, year }),
+  contributionPlan: (owner: string | null, amount: string) =>
+    invoke<ContributionPlan>("contribution_plan", { owner, amount }),
+  setTargets: (owner: string | null, targets: { ticker: string; weight: string }[]) =>
+    invoke<void>("set_targets", { owner, targets }),
   importFile: (fileName: string, bytes: number[], csv: CsvTarget | null) =>
     invoke<ImportOutcome>("import_file", { fileName, bytes, csv }),
   setBudget: (categoryId: string, currency: string, amount: string) =>

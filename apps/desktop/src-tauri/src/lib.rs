@@ -1216,7 +1216,9 @@ pub fn run() {
             import_file,
             b3::import_b3,
             b3::refresh_quotes,
-            b3::investment_report
+            b3::investment_report,
+            b3::contribution_plan,
+            b3::set_targets
         ])
         .run(tauri::generate_context!())
         .expect("error while running Jabuti");

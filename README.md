@@ -24,6 +24,9 @@ Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu co
 - **Investments, with returns that mean something.** Import your B3 statements: positions
   at weighted average cost, valued at the exchange's close, and a time-weighted return
   next to the CDI and the Ibovespa, so contributions don't count as profit.
+- **What to buy this month.** Set the mix you want (e.g. BOVA11 50%, HGLG11 30%) and type
+  how much you'll invest: it goes to what is furthest below target, in whole shares,
+  without selling anything.
 - **Income tax (IR).** Assets on 31 December at cost, exempt and taxable income, and the
   monthly tax on sales: day trades, the R$ 20,000 stock exemption, losses carried forward
   and the DARF to pay, with its due date.

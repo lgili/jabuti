@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 
 import { Accounts } from "@/components/accounts";
 import { B3Import } from "@/components/b3-import";
+import { Contribution } from "@/components/contribution";
 import { Connections } from "@/components/connections";
 import { ImportStatement } from "@/components/import-statement";
 import { Investments } from "@/components/investments";
@@ -103,6 +104,7 @@ export function InvestmentsPage({ data, owner, onChanged }: Props) {
           )}
         </Empty>
       )}
+      <Contribution owner={owner} version={data} />
       <InvestmentInsights owner={owner} version={data} />
     </div>
   );
