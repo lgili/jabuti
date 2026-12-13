@@ -135,6 +135,8 @@ fn mac_names() -> (String, Option<String>) {
 fn device_name() -> String {
     if cfg!(target_os = "ios") {
         "iPhone".into()
+    } else if cfg!(target_os = "android") {
+        "Android".into()
     } else {
         mac_names().0
     }

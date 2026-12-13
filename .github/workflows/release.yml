@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag like v0.1.0 (matching apps/desktop/src-tauri/tauri.conf.json) to test on every
-# OS, build the macOS, Windows and Linux installers, smoke-test each one, and attach them to
+# OS, build the macOS, Windows, Linux and Android installers, smoke-test each one, and attach them to
 # a draft GitHub release you review before publishing. The release also carries the signed
 # update files and latest.json, which installed apps check at launch.
 # Run it by hand (Actions → Release → Run workflow) to get the same installers as build
@@ -211,4 +211,87 @@ jobs:
         with:
           name: jabuti-${{ matrix.name }}
           path: ${{ matrix.bundles }}
+          if-no-files-found: error
+
+  android:
+    needs: [test, release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - run: pnpm install --frozen-lockfile
+
+      # Android installs an update only when it is signed with the same key as the installed
+      # app, so a release needs the real one. A manual run without it signs with a throwaway
+      # key: the APK installs for testing but can't update a real install.
+      - name: Android signing
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          jks="$RUNNER_TEMP/jabuti.jks"
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$jks"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error::Set the ANDROID_KEYSTORE, ANDROID_KEY_PASSWORD and ANDROID_KEY_ALIAS secrets."
+            exit 1
+          else
+            echo "No Android key: signing with a throwaway one."
+            PASSWORD=throwaway ALIAS=jabuti
+            keytool -genkeypair -keystore "$jks" -alias "$ALIAS" -keyalg RSA -keysize 2048 \
+              -validity 30 -storepass "$PASSWORD" -keypass "$PASSWORD" -dname "CN=Jabuti test"
+          fi
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$jks" "$PASSWORD" "$ALIAS" \
+            > apps/desktop/src-tauri/gen/android/keystore.properties
+
+      # arm64 and armv7 for phones, x86_64 for the emulator below (and Chromebooks).
+      - name: Build APK
+        working-directory: apps/desktop
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          pnpm tauri android build --apk --target aarch64 --target armv7 --target x86_64
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk \
+            "$GITHUB_WORKSPACE/out/Jabuti_${version}_android.apk"
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Smoke test (Android emulator)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: bash .github/scripts/android-smoke.sh out/Jabuti_*_android.apk
+
+      - name: Attach to the draft release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" out/*.apk --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jabuti-android
+          path: out/*.apk
           if-no-files-found: error

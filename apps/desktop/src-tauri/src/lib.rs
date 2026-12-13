@@ -23,6 +23,8 @@ use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
 mod b3;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod secrets;
 mod sync;
 
 struct Db(Mutex<Store>);
@@ -1155,6 +1157,10 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
+            #[cfg(target_os = "android")]
+            keyring::set_default_credential_builder(Box::new(secrets::FileStore(
+                dir.join("secrets"),
+            )));
             let store = Store::open(dir.join("jabuti.db"))?;
             let backups = dir.join("backups");
             // A failed backup must not keep the app from opening; the next start tries again.
