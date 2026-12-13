@@ -1,6 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Check, Landmark } from "lucide-react";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,7 +31,16 @@ function Link({ href, children }: { href: string; children: string }) {
   );
 }
 
-function ConnectionRow({ c, onReauthorized }: { c: BankConnection; onReauthorized: () => void }) {
+function ConnectionRow({
+  c,
+  here,
+  onReauthorized,
+}: {
+  c: BankConnection;
+  /** This device holds the person's Pluggy access, so it can sync and re-authorize. */
+  here: boolean;
+  onReauthorized: () => void;
+}) {
   const [error, setError] = useState<string | null>(null);
   const renewIn = c.consent_expires_at ? daysUntil(c.consent_expires_at) : null;
   const renewSoon = renewIn !== null && renewIn <= RENEW_WARNING_DAYS;
@@ -55,6 +64,11 @@ function ConnectionRow({ c, onReauthorized }: { c: BankConnection; onReauthorize
         {(error ?? c.last_error) && (
           <p className="text-sm text-red-600 dark:text-red-400">{error ?? c.last_error}</p>
         )}
+        {!here && (
+          <p className="text-muted-foreground text-sm">
+            {t("Syncs on the device that has {owner}'s Pluggy access. To sync here too, add it under Connect bank.", { owner: c.owner })}
+          </p>
+        )}
         {!c.last_error && needsAttention(c) && (
           <p className="text-sm text-amber-700 dark:text-amber-400">
             {t("The bank stopped sending data. Totals use what it sent last; re-authorize to resume.")}
@@ -66,7 +80,7 @@ function ConnectionRow({ c, onReauthorized }: { c: BankConnection; onReauthorize
           <Badge variant="destructive">{renewIn < 0 ? t("Consent expired") : t("Consent ends in {days}d", { days: renewIn })}</Badge>
         )}
         {c.status && <Badge variant="secondary">{c.status}</Badge>}
-        {(renewSoon || needsAttention(c)) && (
+        {here && (renewSoon || needsAttention(c)) && (
           <Button size="sm" variant="outline" onClick={reauthorize}>
             {t("Re-authorize")}
           </Button>
@@ -137,7 +151,7 @@ function CredentialsForm({ owner, onSaved }: { owner: string; onSaved: () => voi
       <Button type="submit" size="sm" disabled={busy}>
         {busy ? t("Checking…") : t("Check and save")}
       </Button>
-      <p className="text-muted-foreground text-xs">{t("Stored in the macOS Keychain, never in Jabuti's database.")}</p>
+      <p className="text-muted-foreground text-xs">{t("Kept only on this device, never in Jabuti's database or its sync.")}</p>
     </form>
   );
 }
@@ -157,7 +171,7 @@ function ManualItem({ owner, onAdded }: { owner: string; onAdded: () => void }) 
     <details className="text-sm">
       <summary className="text-muted-foreground cursor-pointer">{t("I already have an item ID")}</summary>
       <form onSubmit={submit} className="mt-3 flex flex-wrap items-start gap-2">
-        <Input name="itemId" placeholder="00000000-0000-…" required className="w-80" {...RAW} />
+        <Input name="itemId" placeholder="00000000-0000-…" required className="w-full max-w-80" {...RAW} />
         <Button type="submit" size="sm" variant="outline">
           {t("Add")}
         </Button>
@@ -211,7 +225,7 @@ function ConnectWizard({ owners, onConnected }: { owners: string[]; onConnected:
               onChange={(e) => setName(e.target.value)}
               placeholder={t("e.g. Ana")}
               list="jabuti-owners"
-              className="w-60"
+              className="w-full max-w-60"
               autoFocus
             />
             <datalist id="jabuti-owners">
@@ -265,6 +279,16 @@ export function Connections({ connections, onChanged }: { connections: BankConne
   const [adding, setAdding] = useState(false);
   const [outcomes, setOutcomes] = useState<SyncOutcome[]>([]);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const owners = [...new Set(connections.map((c) => c.owner))];
+  const ownersKey = owners.join("\n");
+  // Owners whose Pluggy access is on this device; null until checked, so no hint flashes.
+  const [here, setHere] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    const list = ownersKey ? ownersKey.split("\n") : [];
+    Promise.all(list.map((o) => api.hasPluggyCredentials(o).then((has) => (has ? o : null)))).then((r) =>
+      setHere(new Set(r.filter((o): o is string => o !== null))),
+    );
+  }, [ownersKey, adding]);
 
   // Per-connection failures show on each row (last_error); this is for the call itself failing.
   const sync = () => {
@@ -282,7 +306,7 @@ export function Connections({ connections, onChanged }: { connections: BankConne
 
   return (
     <Card className="gap-0 py-0">
-      <CardHeader className="flex flex-row items-center justify-between gap-4 py-5">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4 py-5">
         <div>
           <CardTitle>{t("Bank connections")}</CardTitle>
           <CardDescription>{t("Open Finance via Pluggy. Banks refresh about once a day.")}</CardDescription>
@@ -300,7 +324,7 @@ export function Connections({ connections, onChanged }: { connections: BankConne
       </CardHeader>
       <div className="divide-y border-t">
         {connections.map((c) => (
-          <ConnectionRow key={c.id} c={c} onReauthorized={sync} />
+          <ConnectionRow key={c.id} c={c} here={here?.has(c.owner) ?? true} onReauthorized={sync} />
         ))}
         {syncError && <p className="px-6 py-3 text-sm text-red-600 dark:text-red-400">{syncError}</p>}
         {outcomes.some((o) => !o.error) && (
@@ -320,7 +344,7 @@ export function Connections({ connections, onChanged }: { connections: BankConne
         {adding && (
           <CardContent className="py-5">
             <ConnectWizard
-              owners={[...new Set(connections.map((c) => c.owner))]}
+              owners={owners}
               onConnected={() => {
                 setAdding(false);
                 onChanged();

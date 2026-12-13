@@ -413,7 +413,8 @@ export const api = {
     invoke<void>("save_pluggy_credentials", { owner, clientId, clientSecret }),
   pluggyConnectStart: (owner: string, itemId: string | null) =>
     invoke<ConnectStart>("pluggy_connect_start", { owner, itemId }),
-  syncAll: () => invoke<SyncOutcome[]>("sync_all"),
+  /** `staleOnly`: skip connections synced in the last few hours (the launch-time sync). */
+  syncAll: (staleOnly = false) => invoke<SyncOutcome[]>("sync_all", { staleOnly }),
   setCategory: (transactionId: string, categoryId: string | null) =>
     invoke<void>("set_category", { transactionId, categoryId }),
   addRule: (pattern: string, categoryId: string, applyToPast = false) =>

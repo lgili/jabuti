@@ -122,8 +122,10 @@ export const PT: Record<string, string> = {
     "crie uma aplicação e copie o Client ID e o Client Secret (o secret aparece uma vez só).",
   "Checking…": "Verificando…",
   "Check and save": "Verificar e salvar",
-  "Stored in the macOS Keychain, never in Jabuti's database.":
-    "Guardado no Keychain do macOS, nunca no banco de dados do Jabuti.",
+  "Kept only on this device, never in Jabuti's database or its sync.":
+    "Guardado s\u00f3 neste aparelho, nunca no banco de dados do Jabuti nem na sincroniza\u00e7\u00e3o.",
+  "Syncs on the device that has {owner}'s Pluggy access. To sync here too, add it under Connect bank.":
+    "Sincroniza no aparelho que tem o acesso Pluggy de {owner}. Para sincronizar aqui tamb\u00e9m, adicione em Conectar banco.",
   "I already have an item ID": "Já tenho um item ID",
   Add: "Adicionar",
   "Connect your banks": "Conecte seus bancos",

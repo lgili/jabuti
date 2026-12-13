@@ -122,8 +122,7 @@ export function AccountsPage({ data, onChanged }: Props) {
       {data.accounts.length > 0 && (
         <NetWorth netWorth={data.net_worth} history={data.history} changes={data.changes} />
       )}
-      {/* Banks connect on the Mac, which keeps their keys; the phone gets the result. */}
-      {!isPhone && <Connections connections={data.connections} onChanged={onChanged} />}
+      <Connections connections={data.connections} onChanged={onChanged} />
       {visible && (
         <Accounts
           accounts={data.accounts}

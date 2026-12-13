@@ -19,7 +19,7 @@ use jabuti_core::{
 use jabuti_storage::{Store, TransactionRow};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 mod ai;
@@ -803,14 +803,27 @@ async fn pluggy_connect_start(
     .map_err(err)?
 }
 
-/// Syncs every connection. Runs off the UI thread; the DB lock is held only while writing.
+/// Pluggy refreshes banks about once a day: a launch-time sync more often than this only costs.
+const SYNC_EVERY_MS: i64 = 6 * 3600 * 1000;
+
+/// Whether this device syncs `c` now. A connection whose person set up Pluggy on another
+/// device is that device's to sync (it arrives here through device sync), not an error.
+fn sync_due(c: &BankConnection, has_credentials: bool, stale_only: bool, now: i64) -> bool {
+    has_credentials && !(stale_only && c.last_synced_at.is_some_and(|t| now - t < SYNC_EVERY_MS))
+}
+
+/// Syncs the connections this device holds credentials for; with `stale_only`, only those
+/// not synced in the last few hours. Runs off the UI thread; the DB lock is held only while
+/// writing.
 #[tauri::command]
-async fn sync_all(app: AppHandle) -> Result<Vec<SyncOutcome>, String> {
+async fn sync_all(app: AppHandle, stale_only: bool) -> Result<Vec<SyncOutcome>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let db = app.state::<Db>();
         let connections = db.0.lock().map_err(err)?.list_connections().map_err(err)?;
-        Ok(connections
+        let now = now_ms();
+        let outcomes: Vec<SyncOutcome> = connections
             .iter()
+            .filter(|c| sync_due(c, load_credentials(&c.owner).is_ok(), stale_only, now))
             .map(|c| match sync_one(&db, c) {
                 Ok(outcome) => outcome,
                 Err(e) => {
@@ -829,7 +842,12 @@ async fn sync_all(app: AppHandle) -> Result<Vec<SyncOutcome>, String> {
                     }
                 }
             })
-            .collect())
+            .collect();
+        // The screen refreshes on this, as after a sync with another device.
+        if !outcomes.is_empty() {
+            let _ = app.emit("synced", ());
+        }
+        Ok(outcomes)
     })
     .await
     .map_err(err)?
@@ -1244,6 +1262,32 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_syncs_only_its_own_connections_and_not_too_often() {
+        let now = 100 * SYNC_EVERY_MS;
+        let c = |last: Option<i64>| BankConnection {
+            last_synced_at: last,
+            id: Uuid::nil(),
+            owner: "Ana".into(),
+            provider: "pluggy".into(),
+            item_id: "item".into(),
+            institution: None,
+            status: None,
+            consent_expires_at: None,
+            last_error: None,
+        };
+        let fresh = c(Some(now - SYNC_EVERY_MS + 1));
+        let old = c(Some(now - SYNC_EVERY_MS));
+        assert!(!sync_due(&old, false, false, now), "no credentials here");
+        assert!(
+            sync_due(&fresh, true, false, now),
+            "a button press always syncs"
+        );
+        assert!(!sync_due(&fresh, true, true, now));
+        assert!(sync_due(&old, true, true, now));
+        assert!(sync_due(&c(None), true, true, now));
+    }
 
     #[test]
     fn daily_backup_once_a_day_keeps_the_newest_30() {

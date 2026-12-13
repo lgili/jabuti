@@ -179,7 +179,8 @@ export function TabBar({ page, onNavigate, toReview }: { page: Page; onNavigate:
   return (
     <nav
       aria-label={t("Main")}
-      className="bg-sidebar/95 border-sidebar-border fixed inset-x-0 bottom-0 z-20 flex border-t pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+      // Out of the way while typing: above the keyboard it would cover the field being filled.
+      className="bg-sidebar/95 border-sidebar-border fixed inset-x-0 bottom-0 z-20 flex border-t pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden [body:has(input:focus)_&]:hidden [body:has(textarea:focus)_&]:hidden"
     >
       {items
         .filter(([id]) => TABS.includes(id))

@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+- The phone connects banks and syncs them by itself, no computer needed: bank logins open
+  in the phone's browser, and the app syncs when it opens (at most every 6 hours).
+- A bank set up on another device no longer shows a "no credentials" error; it says which
+  device syncs it.
+
 ## [0.2.0]
 
 First public release.

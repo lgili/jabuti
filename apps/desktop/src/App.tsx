@@ -67,11 +67,16 @@ export default function App() {
     };
   }, [refresh]);
   // The phone syncs with its Mac when it opens and whenever it comes back to the front;
-  // away from home that fails quietly.
+  // away from home that fails quietly. Then banks set up on the phone itself, if the Mac
+  // hasn't just brought them fresh.
   useEffect(() => {
     if (!isPhone) return;
     const run = () => {
-      api.syncWithMac().catch(() => {});
+      api
+        .syncWithMac()
+        .catch(() => {})
+        .then(() => api.syncAll(true))
+        .catch(() => {});
     };
     run();
     const onVisible = () => document.visibilityState === "visible" && run();

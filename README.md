@@ -86,8 +86,10 @@ between. On the computer, Settings → Pair phone shows a QR code; scan it in th
   through, and every session has its own keys.
 - Every change is logged per row; each side sends what the other hasn't seen yet. When the
   same row changed on both, the later edit wins. Deletions sync too.
-- Banks, statements and B3 imports are set up on the computer; the phone shows and edits the
-  result (categories, notes, budgets).
+- Banks connect on either device, and the phone syncs them on its own when it opens (at
+  most every 6 hours), so a phone alone is enough. Each device keeps its own copy of the
+  Pluggy keys; a bank is synced by the devices that have them, and the result reaches the
+  other through this sync. Statements and B3 imports are set up on the computer.
 - Both devices need the same Jabuti version; an older one is asked to update.
 
 The iPhone app isn't on the App Store yet. To put it on your own iPhone for free:
