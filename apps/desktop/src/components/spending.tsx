@@ -1,6 +1,7 @@
 import { Pencil } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
+import { CategoryIcon } from "@/components/category-icon";
 import { CategorySelect } from "@/components/category-select";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -64,6 +65,7 @@ function BudgetForm({
 function Row({
   line,
   name,
+  category,
   progress,
   maxSpent,
   editing,
@@ -74,6 +76,7 @@ function Row({
 }: {
   line: BudgetLine;
   name: string;
+  category?: Category;
   progress: number;
   maxSpent: number;
   editing: boolean;
@@ -89,8 +92,11 @@ function Row({
   const ahead = line.limit !== null && !over && ratio > progress;
 
   return (
-    <div className="grid grid-cols-[10rem_1fr_14rem] items-center gap-4 text-sm">
-      <span className={cn("truncate", !line.category_id && "text-muted-foreground")}>{name}</span>
+    <div className="grid grid-cols-[13rem_1fr_14rem] items-center gap-4 text-sm">
+      <span className={cn("flex min-w-0 items-center gap-3", !line.category_id && "text-muted-foreground")}>
+        <CategoryIcon category={category} className="size-8" />
+        <span className="truncate">{name}</span>
+      </span>
       <div className="bg-muted relative h-2 rounded-full">
         <div
           className={cn(
@@ -125,7 +131,7 @@ function Row({
               </p>
             )}
           </div>
-          {line.category_id && (
+          {line.category_id ? (
             <button
               type="button"
               onClick={onEdit}
@@ -134,6 +140,8 @@ function Row({
             >
               <Pencil className="size-3.5" />
             </button>
+          ) : (
+            <span className="w-3.5" aria-hidden />
           )}
         </div>
       )}
@@ -229,6 +237,7 @@ export function Spending({
                 key={key}
                 line={line}
                 name={line.category_id ? (name.get(line.category_id) ?? "?") : t("Uncategorized")}
+                category={categories.find((c) => c.id === line.category_id)}
                 progress={progress}
                 maxSpent={maxSpent}
                 editing={editing === key}

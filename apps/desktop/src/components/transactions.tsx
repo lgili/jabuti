@@ -17,11 +17,23 @@ import {
   type TransactionPage,
   type TransactionRow,
 } from "@/lib/api";
-import { formatDate } from "@/lib/format";
-import { t, t as tr, tName } from "@/lib/i18n";
+import { CategoryIcon } from "@/components/category-icon";
+import { locale, t, t as tr, tName } from "@/lib/i18n";
 
 // Radix Select can't use "" as a value.
 const ANY = "any";
+
+/** "Today", "Yesterday", or "wednesday, 10 december" for list headers. */
+function dayLabel(iso: string): string {
+  const local = (d: Date) => d.toLocaleDateString("en-CA");
+  const now = new Date();
+  if (iso === local(now)) return tr("Today");
+  now.setDate(now.getDate() - 1);
+  if (iso === local(now)) return tr("Yesterday");
+  return new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(
+    new Date(iso),
+  );
+}
 
 function NoteEditor({ row, onSaved }: { row: TransactionRow; onSaved: () => void }) {
   const save = (e: FormEvent<HTMLFormElement>) => {
@@ -84,6 +96,7 @@ export function Transactions({
   }, [filter, query, owner, categories, tick, onError]);
 
   if (!page) return null;
+  const categoryById = new Map(categories.map((c) => [c.id, c]));
   const accountName = new Map(accounts.map((a) => [a.id, `${a.institution} · ${tName(a.name)}`]));
   const changed = () => {
     setTick((n) => n + 1);
@@ -105,14 +118,13 @@ export function Transactions({
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-muted-foreground mr-auto text-sm font-medium">{t("Transactions")}</h2>
-        <div className="relative">
+        <div className="relative mr-auto">
           <Search className="text-muted-foreground absolute top-2 left-2.5 size-4" />
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("Search description or note")}
-            className="h-8 w-60 pl-8"
+            className="bg-card h-8 w-72 pl-8"
             aria-label={t("Search transactions")}
           />
         </div>
@@ -171,12 +183,18 @@ export function Transactions({
             {filter.review ? t("Nothing to review. All caught up.") : t("No transactions match.")}
           </p>
         )}
-        {page.rows.map((t) => {
+        {page.rows.map((t, i) => {
           const offered = offer?.id === t.id ? categories.find((c) => c.id === offer.categoryId) : undefined;
+          const newDay = i === 0 || page.rows[i - 1].date !== t.date;
           return (
             <Fragment key={t.id}>
+              {newDay && (
+                <h3 className="bg-muted/40 text-muted-foreground px-6 py-2 text-xs font-medium first-letter:uppercase">
+                  {dayLabel(t.date)}
+                </h3>
+              )}
               <div className="group flex items-center gap-4 px-6 py-3">
-                <span className="text-muted-foreground w-14 shrink-0 text-sm tabular-nums">{formatDate(t.date)}</span>
+                <CategoryIcon category={t.category_id ? categoryById.get(t.category_id) : undefined} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{t.description}</p>
                   <p className="text-muted-foreground truncate text-xs">

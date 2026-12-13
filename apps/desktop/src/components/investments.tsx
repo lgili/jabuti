@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import type { AssetClass, ClassTotal, Holding } from "@/lib/api";
-import { formatMoney, isNegative } from "@/lib/format";
+import { formatFullDate, formatMoney, formatPercent, isNegative } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 
 const CLASS_LABEL: Record<AssetClass, string> = {
@@ -28,8 +28,7 @@ function Gain({ h }: { h: Holding }) {
   return (
     <span className={down ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}>
       {down ? "" : "+"}
-      {formatMoney(h.gain, h.currency)} ({down ? "" : "+"}
-      {pct.toFixed(1)}%)
+      {formatMoney(h.gain, h.currency)} ({formatPercent(pct, true)})
     </span>
   );
 }
@@ -89,7 +88,7 @@ export function Investments({
                   <div className="h-2 rounded-full bg-[var(--chart-1)]" style={{ width: `${share}%` }} />
                 </div>
                 <span className="text-right tabular-nums">{formatMoney(c.value, currency)}</span>
-                <span className="text-muted-foreground text-right tabular-nums">{share.toFixed(1)}%</span>
+                <span className="text-muted-foreground text-right tabular-nums">{formatPercent(share)}</span>
               </div>
             );
           })}
@@ -105,7 +104,7 @@ export function Investments({
                 <p className="text-muted-foreground text-xs">
                   {h.quantity && t("{n} units", { n: Number(h.quantity).toLocaleString(locale) })}
                   {h.quantity && h.due_date && " · "}
-                  {h.due_date && t("matures {date}", { date: h.due_date })}
+                  {h.due_date && t("matures {date}", { date: formatFullDate(h.due_date) })}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-4">

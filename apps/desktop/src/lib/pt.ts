@@ -254,4 +254,57 @@ export const PT: Record<string, string> = {
   "Add this to your assistant's MCP settings (in Claude Desktop: Settings → Developer → Edit config):":
     "Adicione isto às configurações MCP do seu assistente (no Claude Desktop: Settings → Developer → Edit config):",
   "Copy configuration": "Copiar configuração",
+
+  // Navigation and pages
+  Home: "Início",
+  Budget: "Orçamento",
+  Main: "Principal",
+  Settings: "Configurações",
+  Today: "Hoje",
+  Yesterday: "Ontem",
+  "Connect your bank": "Conecte seu banco",
+  "Open Finance through Meu Pluggy, free. Balances and transactions update every day.":
+    "Open Finance pelo Meu Pluggy, de graça. Saldos e transações atualizam todo dia.",
+  "Import a statement": "Importe um extrato",
+  "An OFX or CSV file exported from your bank's app or website.": "Um arquivo OFX ou CSV exportado do app ou site do seu banco.",
+  "Try it with demo data": "Experimente com dados de demonstração",
+  "Fake accounts and a year of history, to see everything Jabuti does.":
+    "Contas fictícias e um ano de histórico, para ver tudo o que o Jabuti faz.",
+  "Welcome to Jabuti": "Boas-vindas ao Jabuti",
+  "Your money and investments in one place, on your computer. Start in one of three ways:":
+    "Seu dinheiro e seus investimentos num lugar só, no seu computador. Comece de um destes jeitos:",
+  "{n} accounts": "{n} contas",
+  "Spent in {month}": "Gasto em {month}",
+  "No budget set": "Sem orçamento definido",
+  "Next card bill": "Próxima fatura",
+  "No open bill": "Nenhuma fatura aberta",
+  "{n} charges that repeat": "{n} cobranças que se repetem",
+  "Spending in {month}": "Gastos de {month}",
+  "Recent transactions": "Transações recentes",
+  "See all": "Ver todas",
+  "No transactions yet.": "Nenhuma transação ainda.",
+  "Everything that came in and went out, newest first.": "Tudo o que entrou e saiu, das mais recentes para as mais antigas.",
+  "What you spent this month in each category, against the limits you set.":
+    "Quanto você gastou neste mês em cada categoria, comparado aos limites que definiu.",
+  "Charges that repeat every month or year, found in your history. Price rises are flagged.":
+    "Cobranças que se repetem todo mês ou ano, encontradas no seu histórico. Aumentos de preço ficam marcados.",
+  "No subscriptions found yet": "Nenhuma assinatura encontrada ainda",
+  "Jabuti spots them once the same charge shows up for three months in a row (or two years).":
+    "O Jabuti encontra quando a mesma cobrança aparece três meses seguidos (ou dois anos).",
+  "Positions as your institutions report them.": "Posições como suas instituições informam.",
+  "No investments yet": "Nenhum investimento ainda",
+  "Investments show up here when the institution that holds them is connected through Meu Pluggy. B3 import is coming.":
+    "Os investimentos aparecem aqui quando a instituição onde estão é conectada pelo Meu Pluggy. A importação da B3 está chegando.",
+  "Your banks, cards and balances.": "Seus bancos, cartões e saldos.",
+  Appearance: "Aparência",
+  Theme: "Tema",
+  "System follows macOS: light by day, dark at night.": "Sistema segue o macOS: claro de dia, escuro à noite.",
+  System: "Sistema",
+  Light: "Claro",
+  Dark: "Escuro",
+  Language: "Idioma",
+  "Numbers and dates follow the language too.": "Números e datas também seguem o idioma.",
+  Categorization: "Categorização",
+  "Net worth over time": "Evolução do patrimônio",
+  "/month": "/mês",
 };

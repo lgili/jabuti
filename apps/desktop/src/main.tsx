@@ -3,12 +3,9 @@ import ReactDOM from "react-dom/client";
 
 import App from "./App";
 import "./index.css";
+import { initTheme } from "./lib/theme";
 
-// Follow the OS light/dark setting (shadcn themes switch on the `dark` class).
-const dark = window.matchMedia("(prefers-color-scheme: dark)");
-const applyTheme = () => document.documentElement.classList.toggle("dark", dark.matches);
-applyTheme();
-dark.addEventListener("change", applyTheme);
+initTheme();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

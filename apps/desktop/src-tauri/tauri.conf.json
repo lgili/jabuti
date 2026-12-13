@@ -18,7 +18,9 @@
         "minWidth": 900,
         "minHeight": 600,
         "label": "main",
-        "create": false
+        "create": false,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
     ],
     "security": {

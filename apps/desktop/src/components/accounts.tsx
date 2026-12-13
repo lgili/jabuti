@@ -1,4 +1,4 @@
-import { EyeOff, Pencil } from "lucide-react";
+import { CreditCard, EyeOff, Landmark, type LucideIcon, Pencil, PiggyBank, TrendingUp, Wallet } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { Amount } from "@/components/amount";
@@ -15,6 +15,14 @@ import { t, tName } from "@/lib/i18n";
 // Radix Select can't use "" as a value.
 const SHARED = "__shared";
 
+const KIND_ICON: Record<AccountKind, LucideIcon> = {
+  checking: Landmark,
+  savings: PiggyBank,
+  credit_card: CreditCard,
+  investment: TrendingUp,
+  cash: Wallet,
+};
+
 const KIND_LABEL: Record<AccountKind, string> = {
   checking: t("Checking"),
   savings: t("Savings"),
@@ -24,7 +32,7 @@ const KIND_LABEL: Record<AccountKind, string> = {
 };
 
 function Balance({ a, bill }: { a: Account; bill?: CardBill }) {
-  if (!bill) return <Amount value={a.balance} currency={a.currency} className="w-36 text-right font-medium" />;
+  if (!bill) return <Amount value={a.balance} currency={a.currency} tone="balance" className="w-36 text-right font-medium" />;
   return (
     <div className="text-right">
       <p className="font-medium tabular-nums">
@@ -58,6 +66,7 @@ function Row({
   onChanged: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const KindIcon = KIND_ICON[a.kind];
   const [error, setError] = useState<string | null>(null);
   const save = (name: string | null, hidden: boolean) =>
     api
@@ -76,6 +85,9 @@ function Row({
   return (
     <div>
     <div className="group flex items-center justify-between gap-4 px-6 py-4">
+      <span className="bg-accent text-primary flex size-9 shrink-0 items-center justify-center rounded-full">
+        <KindIcon className="size-4" aria-hidden />
+      </span>
       <div className="min-w-0 flex-1">
         {editing ? (
           <form onSubmit={rename} className="flex items-center gap-2">

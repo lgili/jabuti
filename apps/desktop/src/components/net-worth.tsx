@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import type { Change, NetWorthPoint } from "@/lib/api";
-import { formatCompactMoney, formatMoney, isNegative } from "@/lib/format";
+import { formatCompactMoney, formatMoney, formatPercent, isNegative } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -54,12 +54,15 @@ export function NetWorth({
   history,
   changes,
   stale = [],
+  hideTotal = false,
 }: {
   netWorth: Record<string, string>;
   history: NetWorthPoint[];
   changes: Change[];
   /** Banks whose last sync failed or stalled: the total may be out of date. */
   stale?: string[];
+  /** When the total already shows elsewhere on the page: only the chart and the change. */
+  hideTotal?: boolean;
 }) {
   const currencies = Object.keys(netWorth);
   const [currency, setCurrency] = useState(currencies.includes("BRL") ? "BRL" : currencies[0]);
@@ -81,8 +84,10 @@ export function NetWorth({
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <CardDescription>{t("Net worth")}</CardDescription>
-          <p className="text-5xl font-semibold tracking-tight tabular-nums">{formatMoney(netWorth[currency], currency)}</p>
+          <CardDescription>{hideTotal ? t("Net worth over time") : t("Net worth")}</CardDescription>
+          {!hideTotal && (
+            <p className="text-5xl font-semibold tracking-tight tabular-nums">{formatMoney(netWorth[currency], currency)}</p>
+          )}
           {stale.length > 0 && (
             <p className="text-sm text-amber-700 dark:text-amber-400">
               {t("May be out of date: {banks} stopped updating.", { banks: stale.join(", ") })}
@@ -98,7 +103,7 @@ export function NetWorth({
               {down ? <TrendingDown className="size-4" /> : <TrendingUp className="size-4" />}
               {down ? "" : "+"}
               {formatMoney(change.delta, currency)}
-              {pct !== null && ` (${down ? "" : "+"}${pct.toFixed(1)}%)`}
+              {pct !== null && ` (${formatPercent(pct, true)})`}
               <span className="text-muted-foreground"> · {rangeLabel}</span>
             </p>
           )}

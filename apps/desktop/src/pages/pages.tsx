@@ -1,0 +1,203 @@
+import { Monitor, Moon, Repeat, Sun, TrendingUp } from "lucide-react";
+import { type ReactNode, useState } from "react";
+
+import { Accounts } from "@/components/accounts";
+import { Connections } from "@/components/connections";
+import { ImportStatement } from "@/components/import-statement";
+import { Investments } from "@/components/investments";
+import { NetWorth } from "@/components/net-worth";
+import { Rules } from "@/components/rules";
+import type { Page } from "@/components/shell";
+import { PageHeader } from "@/components/shell";
+import { Spending } from "@/components/spending";
+import { Subscriptions } from "@/components/subscriptions";
+import { Transactions } from "@/components/transactions";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { YourData } from "@/components/your-data";
+import type { Dashboard } from "@/lib/api";
+import { lang, setLang, t } from "@/lib/i18n";
+import { getTheme, setTheme, type ThemePref } from "@/lib/theme";
+
+function Empty({ icon: Icon, title, children }: { icon: typeof Repeat; title: string; children: ReactNode }) {
+  return (
+    <Card className="items-center gap-3 px-6 py-14 text-center">
+      <span className="bg-accent text-primary flex size-11 items-center justify-center rounded-full">
+        <Icon className="size-5" aria-hidden />
+      </span>
+      <h2 className="font-semibold">{title}</h2>
+      <p className="text-muted-foreground max-w-md text-sm">{children}</p>
+    </Card>
+  );
+}
+
+interface Props {
+  data: Dashboard;
+  owner: string | null;
+  onChanged: () => void;
+  onError: (e: string) => void;
+  onNavigate: (p: Page) => void;
+}
+
+export function TransactionsPage({ data, owner, onChanged, onError }: Props) {
+  return (
+    <div className="space-y-6">
+      <PageHeader title={t("Transactions")} description={t("Everything that came in and went out, newest first.")} />
+      <Transactions accounts={data.accounts} categories={data.categories} owner={owner} onChanged={onChanged} onError={onError} />
+    </div>
+  );
+}
+
+export function BudgetPage({ data, onChanged }: Props) {
+  return (
+    <div className="space-y-6">
+      <PageHeader title={t("Budget")} description={t("What you spent this month in each category, against the limits you set.")} />
+      <Spending
+        month={data.month}
+        spending={data.spending}
+        total={data.spending_total}
+        budgetTotal={data.budget_total}
+        categories={data.categories}
+        onChanged={onChanged}
+      />
+    </div>
+  );
+}
+
+export function SubscriptionsPage({ data }: Props) {
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t("Subscriptions")}
+        description={t("Charges that repeat every month or year, found in your history. Price rises are flagged.")}
+      />
+      {data.recurring.length > 0 ? (
+        <Subscriptions recurring={data.recurring} totals={data.recurring_total} accounts={data.accounts} />
+      ) : (
+        <Empty icon={Repeat} title={t("No subscriptions found yet")}>
+          {t("Jabuti spots them once the same charge shows up for three months in a row (or two years).")}
+        </Empty>
+      )}
+    </div>
+  );
+}
+
+export function InvestmentsPage({ data }: Props) {
+  return (
+    <div className="space-y-6">
+      <PageHeader title={t("Investments")} description={t("Positions as your institutions report them.")} />
+      {data.holdings.length > 0 ? (
+        <Investments holdings={data.holdings} allocation={data.allocation} totals={data.investments_total} />
+      ) : (
+        <Empty icon={TrendingUp} title={t("No investments yet")}>
+          {t("Investments show up here when the institution that holds them is connected through Meu Pluggy. B3 import is coming.")}
+        </Empty>
+      )}
+    </div>
+  );
+}
+
+export function AccountsPage({ data, onChanged }: Props) {
+  const visible = data.accounts.length > 0 || data.hidden_accounts.length > 0;
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t("Accounts")}
+        description={t("Your banks, cards and balances.")}
+        actions={<ImportStatement accounts={data.accounts} onImported={onChanged} />}
+      />
+      {data.accounts.length > 0 && (
+        <NetWorth netWorth={data.net_worth} history={data.history} changes={data.changes} />
+      )}
+      <Connections connections={data.connections} onChanged={onChanged} />
+      {visible && (
+        <Accounts
+          accounts={data.accounts}
+          hidden={data.hidden_accounts}
+          bills={data.bills}
+          cards={data.cards}
+          owners={data.owners}
+          people={data.people}
+          onChanged={onChanged}
+        />
+      )}
+    </div>
+  );
+}
+
+function Choice<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string, ReactNode?][]; onChange: (v: T) => void; label: string }) {
+  return (
+    <div className="bg-muted inline-flex rounded-lg p-1" role="group" aria-label={label}>
+      {options.map(([v, text, icon]) => (
+        <Button
+          key={v}
+          size="sm"
+          variant="ghost"
+          aria-pressed={value === v}
+          className={value === v ? "bg-card hover:bg-card shadow-sm" : "text-muted-foreground"}
+          onClick={() => onChange(v)}
+        >
+          {icon}
+          {text}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+function Setting({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-5">
+      <div className="space-y-0.5">
+        <p className="font-medium">{title}</p>
+        <p className="text-muted-foreground text-sm">{description}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export function SettingsPage({ data, onChanged }: Props) {
+  const [theme, setThemeState] = useState<ThemePref>(getTheme());
+  return (
+    <div className="space-y-8">
+      <PageHeader title={t("Settings")} />
+      <section className="space-y-3">
+        <h2 className="text-muted-foreground text-sm font-medium">{t("Appearance")}</h2>
+        <Card className="divide-y py-0">
+          <Setting title={t("Theme")} description={t("System follows macOS: light by day, dark at night.")}>
+            <Choice
+              label={t("Theme")}
+              value={theme}
+              onChange={(v) => {
+                setTheme(v);
+                setThemeState(v);
+              }}
+              options={[
+                ["system", t("System"), <Monitor />],
+                ["light", t("Light"), <Sun />],
+                ["dark", t("Dark"), <Moon />],
+              ]}
+            />
+          </Setting>
+          <Setting title={t("Language")} description={t("Numbers and dates follow the language too.")}>
+            <Choice
+              label={t("Language")}
+              value={lang}
+              onChange={setLang}
+              options={[
+                ["pt", "Português"],
+                ["en", "English"],
+              ]}
+            />
+          </Setting>
+        </Card>
+      </section>
+      <section className="space-y-3">
+        <h2 className="text-muted-foreground text-sm font-medium">{t("Categorization")}</h2>
+        <Rules rules={data.rules} categories={data.categories} onChanged={onChanged} />
+      </section>
+      <YourData />
+    </div>
+  );
+}

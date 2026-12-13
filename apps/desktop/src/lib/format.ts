@@ -64,3 +64,20 @@ export function formatMonth(iso: string): string {
     timeZone: "UTC",
   }).format(date);
 }
+
+/** "24,0%" in Portuguese, "24.0%" in English; `signed` adds "+" to gains. Display ratios only. */
+export function formatPercent(value: number, signed = false): string {
+  return new Intl.NumberFormat(locale, {
+    style: "percent",
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+    signDisplay: signed ? "exceptZero" : "auto",
+  }).format(value / 100);
+}
+
+/** "15 mai. 2035": a date with its year. */
+export function formatFullDate(isoDate: string): string {
+  return new Intl.DateTimeFormat(locale, { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(
+    new Date(isoDate),
+  );
+}
