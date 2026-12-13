@@ -121,6 +121,8 @@ export interface TransactionRow extends Transaction {
 }
 
 export interface TransactionFilter {
+  /** A person, "shared", or the whole household when absent. */
+  owner?: string;
   query?: string;
   account_id?: string;
   /** A category id, or "none" for uncategorized. */
@@ -168,6 +170,9 @@ export interface Recurring {
 }
 
 export interface Dashboard {
+  /** Account id -> owner; shared accounts are absent. */
+  owners: Record<string, string>;
+  people: string[];
   cards: CardOutlook[];
   recurring: Recurring[];
   recurring_total: Record<string, string>;
@@ -218,7 +223,9 @@ export interface ConnectStart {
 }
 
 export const api = {
-  dashboard: () => invoke<Dashboard>("dashboard"),
+  /** `owner`: a person, "shared", or null for the whole household. */
+  dashboard: (owner: string | null = null) => invoke<Dashboard>("dashboard", { owner }),
+  setAccountOwner: (id: string, owner: string | null) => invoke<void>("set_account_owner", { id, owner }),
   loadDemoData: () => invoke<void>("load_demo_data"),
   addConnection: (owner: string, itemId: string) => invoke<void>("add_connection", { owner, itemId }),
   setAccountPrefs: (id: string, name: string | null, hidden: boolean) =>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { Accounts } from "@/components/accounts";
+import { HouseholdSwitch } from "@/components/household-switch";
 import { Subscriptions } from "@/components/subscriptions";
 import { YourData } from "@/components/your-data";
 import { Connections, needsAttention } from "@/components/connections";
@@ -17,10 +18,11 @@ import { api, type Dashboard } from "@/lib/api";
 export default function App() {
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [owner, setOwner] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
-    api.dashboard().then(setData).catch((e) => setError(String(e)));
-  }, []);
+    api.dashboard(owner).then(setData).catch((e) => setError(String(e)));
+  }, [owner]);
 
   useEffect(refresh, [refresh]);
 
@@ -31,6 +33,7 @@ export default function App() {
       <header className="flex items-baseline gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">🐢 Jabuti</h1>
         <p className="text-muted-foreground text-sm">Your money, on your device.</p>
+        {data && data.people.length >= 2 && <HouseholdSwitch people={data.people} value={owner} onChange={setOwner} />}
       </header>
 
       {error && (
@@ -69,7 +72,7 @@ export default function App() {
 
       {data && <Connections connections={data.connections} onChanged={refresh} />}
 
-      {data && data.accounts.length === 0 && data.hidden_accounts.length === 0 && (
+      {data && owner === null && data.accounts.length === 0 && data.hidden_accounts.length === 0 && (
         <Card>
           <CardHeader>
             <CardTitle>No accounts yet</CardTitle>
@@ -98,6 +101,8 @@ export default function App() {
             hidden={data.hidden_accounts}
             bills={data.bills}
             cards={data.cards}
+            owners={data.owners}
+            people={data.people}
             onChanged={refresh}
           />
         </section>
@@ -107,6 +112,7 @@ export default function App() {
         <Transactions
           accounts={data.accounts}
           categories={data.categories}
+          owner={owner}
           onChanged={refresh}
           onError={setError}
         />

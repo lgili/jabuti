@@ -47,11 +47,13 @@ function NoteEditor({ row, onSaved }: { row: TransactionRow; onSaved: () => void
 export function Transactions({
   accounts,
   categories,
+  owner,
   onChanged,
   onError,
 }: {
   accounts: Account[];
   categories: Category[];
+  owner: string | null;
   onChanged: () => void;
   onError: (e: string) => void;
 }) {
@@ -69,7 +71,7 @@ export function Transactions({
     const t = setTimeout(
       () =>
         api
-          .searchTransactions({ ...filter, query: query || undefined })
+          .searchTransactions({ ...filter, query: query || undefined, owner: owner ?? undefined })
           .then((p) => live && setPage(p))
           .catch((e) => onError(String(e))),
       query ? 200 : 0,
@@ -78,7 +80,7 @@ export function Transactions({
       live = false;
       clearTimeout(t);
     };
-  }, [filter, query, categories, tick, onError]);
+  }, [filter, query, owner, categories, tick, onError]);
 
   if (!page) return null;
   const accountName = new Map(accounts.map((a) => [a.id, `${a.institution} · ${a.name}`]));

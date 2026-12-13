@@ -50,6 +50,10 @@ struct Dashboard {
     spending_total: BTreeMap<String, Decimal>,
     /// Currency -> sum of the monthly limits.
     budget_total: BTreeMap<String, Decimal>,
+    /// Account id -> who it belongs to (shared accounts are absent).
+    owners: BTreeMap<Uuid, String>,
+    /// Everyone in the household: who connected a bank or owns an account.
+    people: Vec<String>,
     /// Per card: recent bills and installments already booked for the coming months.
     cards: Vec<CardOutlook>,
     /// Subscriptions and bills still running, priciest first.
@@ -121,13 +125,26 @@ fn keychain(owner: &str) -> Result<keyring::Entry, String> {
 }
 
 #[tauri::command]
-fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
+fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, String> {
     let mut store = db.0.lock().map_err(err)?;
     let today = Local::now().date_naive();
     // Opening the app (or refreshing after a sync) is what builds the daily history.
     store.record_snapshots(today).map_err(err)?;
-    let history = net_worth_history(&store.list_snapshots().map_err(err)?);
-    let accounts = store.list_accounts().map_err(err)?;
+    let owners = store.account_owners().map_err(err)?;
+    let view = owner.as_deref();
+    let mut accounts = store.list_accounts().map_err(err)?;
+    accounts.retain(|a| belongs(&owners, a.id, view));
+    let mut snapshots = store.list_snapshots().map_err(err)?;
+    snapshots.retain(|s| accounts.iter().any(|a| a.id == s.account_id));
+    let history = net_worth_history(&snapshots);
+    let connections = store.list_connections().map_err(err)?;
+    let mut people: Vec<String> = connections
+        .iter()
+        .map(|c| c.owner.clone())
+        .chain(owners.values().cloned())
+        .collect();
+    people.sort();
+    people.dedup();
     let categories = store.list_categories().map_err(err)?;
     let month = today.with_day(1).unwrap_or(today);
     let next = month.checked_add_months(Months::new(1)).unwrap_or(month);
@@ -146,12 +163,14 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
             .entry(b.currency.clone())
             .or_insert(Decimal::ZERO) += b.amount;
     }
-    let holdings = store.list_holdings().map_err(err)?;
+    let mut holdings = store.list_holdings().map_err(err)?;
+    holdings.retain(|h| accounts.iter().any(|a| a.id == h.account_id));
     let spending_only: Vec<Transaction> = store
         .transaction_rows()
         .map_err(err)?
         .into_iter()
         .map(|r| r.transaction)
+        .filter(|t| accounts.iter().any(|a| a.id == t.account_id))
         .filter(|t| {
             t.category_id.is_none_or(|c| {
                 categories
@@ -166,6 +185,8 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
         m
     });
     Ok(Dashboard {
+        owners: owners.into_iter().collect(),
+        people,
         cards: card_outlooks(&store, &accounts, today)?,
         recurring,
         recurring_total,
@@ -173,7 +194,7 @@ fn dashboard(db: State<'_, Db>) -> Result<Dashboard, String> {
         changes: changes(&history, today),
         history,
         accounts,
-        connections: store.list_connections().map_err(err)?,
+        connections,
         spending,
         spending_total,
         budget_total,
@@ -335,8 +356,31 @@ fn add_rule(
         .map_err(err)
 }
 
+/// The "Shared" choice of the household view (accounts nobody owns alone).
+const SHARED_VIEW: &str = "shared";
+
+/// Whether an account shows in the household view `view` (`None`: everyone).
+fn belongs(owners: &HashMap<Uuid, String>, account: Uuid, view: Option<&str>) -> bool {
+    match view {
+        None => true,
+        Some(SHARED_VIEW) => !owners.contains_key(&account),
+        Some(person) => owners.get(&account).is_some_and(|o| o == person),
+    }
+}
+
+#[tauri::command]
+fn set_account_owner(db: State<'_, Db>, id: Uuid, owner: Option<String>) -> Result<(), String> {
+    let owner = owner.as_deref().map(str::trim).filter(|o| !o.is_empty());
+    db.0.lock()
+        .map_err(err)?
+        .set_account_owner(id, owner)
+        .map_err(err)
+}
+
 #[derive(Deserialize, Default)]
 struct TransactionFilter {
+    /// Household view: a person, "shared", or everyone when absent.
+    owner: Option<String>,
     /// Words to find in the description or the note (accents and case ignored).
     query: Option<String>,
     account_id: Option<Uuid>,
@@ -399,8 +443,12 @@ fn search_transactions(
     db: State<'_, Db>,
     filter: Option<TransactionFilter>,
 ) -> Result<TransactionPage, String> {
-    let all = db.0.lock().map_err(err)?.transaction_rows().map_err(err)?;
-    Ok(filter_transactions(all, &filter.unwrap_or_default()))
+    let filter = filter.unwrap_or_default();
+    let store = db.0.lock().map_err(err)?;
+    let owners = store.account_owners().map_err(err)?;
+    let mut all = store.transaction_rows().map_err(err)?;
+    all.retain(|r| belongs(&owners, r.transaction.account_id, filter.owner.as_deref()));
+    Ok(filter_transactions(all, &filter))
 }
 
 #[tauri::command]
@@ -686,6 +734,9 @@ fn sync_one(db: &Db, c: &BankConnection) -> Result<(Option<String>, usize, usize
     for a in &inv_accounts {
         store.upsert_account(a).map_err(err)?;
     }
+    store
+        .assign_owner(inv_accounts.iter().map(|a| a.id), &c.owner)
+        .map_err(err)?;
     let ids: Vec<Uuid> = inv_accounts.iter().map(|a| a.id).collect();
     store.replace_holdings(&ids, &holdings).map_err(err)?;
     Ok((updated.institution, accounts.len(), txs.len(), skipped))
@@ -947,6 +998,7 @@ pub fn run() {
             add_connection,
             set_account_prefs,
             preview_rule,
+            set_account_owner,
             search_transactions,
             confirm_category,
             set_note,
@@ -1035,6 +1087,27 @@ mod tests {
         };
         let page = filter_transactions(all.clone(), &f);
         assert_eq!((page.total, page.to_review), (1, 1));
+    }
+
+    #[test]
+    fn household_view_splits_accounts_by_owner() {
+        let (luiz, ana, joint) = (
+            jabuti_core::new_id(),
+            jabuti_core::new_id(),
+            jabuti_core::new_id(),
+        );
+        let owners = HashMap::from([(luiz, "Luiz".to_owned()), (ana, "Ana".to_owned())]);
+        let shown = |view| {
+            [luiz, ana, joint]
+                .into_iter()
+                .filter(|&a| belongs(&owners, a, view))
+                .count()
+        };
+        assert_eq!(shown(None), 3);
+        assert_eq!(shown(Some("Ana")), 1);
+        assert!(
+            belongs(&owners, joint, Some(SHARED_VIEW)) && !belongs(&owners, ana, Some(SHARED_VIEW))
+        );
     }
 
     #[test]

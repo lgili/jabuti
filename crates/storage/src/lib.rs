@@ -178,6 +178,9 @@ CREATE TABLE bill_history (
 INSERT INTO bill_history (account_id, due_date, total, minimum, updated_at)
     SELECT account_id, due_date, total, minimum, updated_at FROM card_bills WHERE deleted_at IS NULL;
 "#,
+    r#"
+ALTER TABLE account_prefs ADD COLUMN owner TEXT;
+"#,
 ];
 
 /// A transaction with what only the person adds or the app infers about it.
@@ -345,6 +348,34 @@ impl Store {
         }
         categorize_uncategorized(&tx)?;
         tx.commit()
+    }
+
+    /// Whose account it is (`None`: shared by the household). A person's choice: syncs keep it.
+    pub fn set_account_owner(&self, id: Uuid, owner: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO account_prefs (account_id, owner, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(account_id) DO UPDATE SET owner = excluded.owner,
+                updated_at = excluded.updated_at, deleted_at = NULL",
+            params![id.to_string(), owner.unwrap_or(SHARED), now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Gives accounts nobody decided on to `owner` (the person who connected their bank).
+    pub fn assign_owner(&self, ids: impl IntoIterator<Item = Uuid>, owner: &str) -> Result<()> {
+        assign_owner(&self.conn, ids, owner)
+    }
+
+    /// Account id -> owner, for accounts that have one (shared accounts are left out).
+    pub fn account_owners(&self) -> Result<std::collections::HashMap<Uuid, String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT account_id, owner FROM account_prefs
+             WHERE deleted_at IS NULL AND owner IS NOT NULL AND owner <> ?1",
+        )?;
+        stmt.query_map([SHARED], |row| {
+            Ok((parse(row, 0, Uuid::parse_str)?, row.get(1)?))
+        })?
+        .collect()
     }
 
     /// `name: None` goes back to the bank's name.
@@ -755,6 +786,7 @@ impl Store {
         let now = now_ms();
         for a in accounts {
             upsert_account(&tx, a)?;
+            assign_owner(&tx, [a.id], &connection.owner)?;
             let from = since.map_or_else(|| "0000-01-01".to_owned(), |d| d.to_string());
             tx.execute(
                 "UPDATE transactions SET deleted_at = ?3, updated_at = ?3
@@ -798,6 +830,21 @@ fn insert_rule(c: &Connection, r: &Rule) -> Result<()> {
 }
 
 /// Runs the rules over uncategorized transactions; returns how many got a category.
+/// Marker for "shared" in account_prefs.owner (NULL means "not decided yet").
+const SHARED: &str = "(shared)";
+
+/// The person who connected the bank owns its accounts, unless someone already decided.
+fn assign_owner(c: &Connection, ids: impl IntoIterator<Item = Uuid>, owner: &str) -> Result<()> {
+    for id in ids {
+        c.execute(
+            "INSERT INTO account_prefs (account_id, owner, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(account_id) DO UPDATE SET owner = COALESCE(account_prefs.owner, excluded.owner)",
+            params![id.to_string(), owner, now_ms()],
+        )?;
+    }
+    Ok(())
+}
+
 /// Transactions whose category `rule` would decide once added (it is the longest matching rule)
 /// and that would change; excludes manual choices and household transfers. Writes when `write`.
 fn refile_for(c: &Connection, rule: &Rule, write: bool) -> Result<usize> {
@@ -1174,6 +1221,28 @@ mod tests {
             .unwrap();
         assert!(store.list_accounts().unwrap().is_empty());
         assert_eq!(store.list_hidden_accounts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn synced_accounts_belong_to_who_connected_unless_changed() {
+        let mut store = Store::open_in_memory().unwrap();
+        let (c, mut accts) = (connection(), demo::accounts());
+        let (a, b) = (accts.remove(0), accts.remove(0));
+        store
+            .apply_sync(&c, &[a.clone(), b.clone()], &[], None)
+            .unwrap();
+        let owners = store.account_owners().unwrap();
+        assert_eq!(owners.get(&a.id).map(String::as_str), Some("Ana"));
+        store.set_account_owner(b.id, None).unwrap(); // shared
+        store
+            .set_account_prefs(a.id, Some("Conta da Ana"), false)
+            .unwrap(); // rename keeps owner
+        store
+            .apply_sync(&c, &[a.clone(), b.clone()], &[], None)
+            .unwrap();
+        let owners = store.account_owners().unwrap();
+        assert_eq!(owners.get(&a.id).map(String::as_str), Some("Ana"));
+        assert!(!owners.contains_key(&b.id));
     }
 
     #[test]

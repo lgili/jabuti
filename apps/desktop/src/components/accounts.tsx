@@ -7,8 +7,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { type Account, type AccountKind, api, type CardBill, type CardOutlook as Outlook } from "@/lib/api";
 import { formatDate, formatMoney } from "@/lib/format";
+
+// Radix Select can't use "" as a value.
+const SHARED = "__shared";
 
 const KIND_LABEL: Record<AccountKind, string> = {
   checking: "Checking",
@@ -37,11 +41,15 @@ function Row({
   a,
   bill,
   outlook,
+  owner,
+  people,
   onChanged,
 }: {
   a: Account;
   bill?: CardBill;
   outlook?: Outlook;
+  owner?: string;
+  people: string[];
   onChanged: () => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -89,6 +97,29 @@ function Row({
             <EyeOff />
           </Button>
         </div>
+        {people.length > 0 && (
+          <Select
+            value={owner ?? SHARED}
+            onValueChange={(v) =>
+              api
+                .setAccountOwner(a.id, v === SHARED ? null : v)
+                .then(onChanged)
+                .catch((e) => setError(String(e)))
+            }
+          >
+            <SelectTrigger size="sm" className="w-28" aria-label={`Whose is ${a.name}`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {people.map((p) => (
+                <SelectItem key={p} value={p}>
+                  {p}
+                </SelectItem>
+              ))}
+              <SelectItem value={SHARED}>Shared</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
         <Badge variant="secondary">{KIND_LABEL[a.kind]}</Badge>
         <Balance a={a} bill={bill} />
       </div>
@@ -103,12 +134,16 @@ export function Accounts({
   hidden,
   bills,
   cards,
+  owners,
+  people,
   onChanged,
 }: {
   accounts: Account[];
   hidden: Account[];
   bills: CardBill[];
   cards: Outlook[];
+  owners: Record<string, string>;
+  people: string[];
   onChanged: () => void;
 }) {
   const [showHidden, setShowHidden] = useState(false);
@@ -120,6 +155,8 @@ export function Accounts({
           a={a}
           bill={bills.find((b) => b.account_id === a.id)}
           outlook={cards.find((c) => c.account_id === a.id)}
+          owner={owners[a.id]}
+          people={people}
           onChanged={onChanged}
         />
       ))}
