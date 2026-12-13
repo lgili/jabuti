@@ -25,13 +25,21 @@ pub struct NetWorthPoint {
 
 /// Net worth per currency on every day that has a snapshot. An account without a snapshot
 /// on some day counts with its last known balance (accounts are not snapshotted daily
-/// unless the app runs), and only from its first snapshot on.
+/// unless the app runs). Before its first snapshot it counts with that first balance:
+/// an account connected today existed before, and starting it at zero would chart its
+/// whole balance as a gain or loss on the day it was connected. Accounts whose real start
+/// is known (a B3 portfolio before its first purchase) record a zero snapshot there.
 pub fn net_worth_history(snapshots: &[Snapshot]) -> Vec<NetWorthPoint> {
     let mut by_date: BTreeMap<NaiveDate, Vec<&Snapshot>> = BTreeMap::new();
     for s in snapshots {
         by_date.entry(s.date).or_default().push(s);
     }
     let mut latest: BTreeMap<Uuid, (&str, Decimal)> = BTreeMap::new();
+    for s in by_date.values().flatten() {
+        latest
+            .entry(s.account_id)
+            .or_insert((&s.currency, s.balance));
+    }
     let mut out = Vec::new();
     for (date, day) in by_date {
         for s in day {
@@ -111,12 +119,12 @@ mod tests {
     }
 
     #[test]
-    fn carries_forward_missing_days_and_starts_accounts_late() {
+    fn carries_balances_forward_and_first_balances_back() {
         let (a, b) = (crate::new_id(), crate::new_id());
         let history = net_worth_history(&[
             snap(a, "2026-12-01", "100.10"),
             snap(a, "2026-12-03", "150.00"),
-            snap(b, "2026-12-02", "-20.05"), // card opened on the 2nd
+            snap(b, "2026-12-02", "-20.05"), // card connected on the 2nd
         ]);
         let totals: Vec<_> = history
             .iter()
@@ -125,7 +133,7 @@ mod tests {
         assert_eq!(
             totals,
             [
-                ("2026-12-01", "100.10"),
+                ("2026-12-01", "80.05"),
                 ("2026-12-02", "80.05"),
                 ("2026-12-03", "129.95")
             ]

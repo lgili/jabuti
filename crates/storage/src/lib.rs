@@ -213,6 +213,15 @@ CREATE TABLE quotes (
     updated_at INTEGER NOT NULL
 ) STRICT;
 "#,
+    r#"
+CREATE TABLE price_history (
+    code  TEXT NOT NULL,
+    date  TEXT NOT NULL,
+    close TEXT NOT NULL,
+    class TEXT NOT NULL,
+    PRIMARY KEY (code, date)
+) STRICT;
+"#,
 ];
 
 /// A transaction with what only the person adds or the app infers about it.
@@ -762,6 +771,52 @@ impl Store {
             }
         }
         tx.commit()
+    }
+
+    /// A whole day of closes (one exchange file), kept to value portfolios in the past.
+    pub fn add_price_history(&mut self, quotes: &[Quote]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO price_history (code, date, close, class) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for q in quotes {
+                stmt.execute(params![
+                    q.code,
+                    q.date.to_string(),
+                    q.close.to_string(),
+                    q.class.as_str()
+                ])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// Days that have a price file stored.
+    pub fn price_history_days(&self) -> Result<Vec<NaiveDate>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT date FROM price_history ORDER BY date")?;
+        stmt.query_map([], |row| parse(row, 0, NaiveDate::from_str))?
+            .collect()
+    }
+
+    /// Past closes of tickers that appear in some trade, oldest first.
+    pub fn traded_price_history(&self) -> Result<Vec<Quote>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT code, date, close, class FROM price_history
+             WHERE code IN (SELECT DISTINCT ticker FROM trades WHERE deleted_at IS NULL)
+             ORDER BY date",
+        )?;
+        stmt.query_map([], |row| {
+            Ok(Quote {
+                code: row.get(0)?,
+                date: parse(row, 1, NaiveDate::from_str)?,
+                close: parse(row, 2, Decimal::from_str)?,
+                class: parse(row, 3, AssetClass::from_str)?,
+            })
+        })?
+        .collect()
     }
 
     pub fn list_quotes(&self) -> Result<Vec<Quote>> {

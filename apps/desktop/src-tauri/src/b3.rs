@@ -92,17 +92,48 @@ pub fn import_b3(
     Ok(out)
 }
 
-/// Recomputes every B3 portfolio from its trades at the latest prices (cost when the
-/// exchange has no price, e.g. Treasury bonds bought through a broker).
-// shortcut: history starts on the day of the first import (no backfill from old prices);
-// rebuild past balances from trades x historical closes if people ask for it.
+/// Closes per ticker over time: today's file plus the month-ends kept in history.
+struct Prices(HashMap<String, Vec<Quote>>);
+
+impl Prices {
+    fn load(store: &Store) -> jabuti_storage::Result<Self> {
+        let mut map: HashMap<String, Vec<Quote>> = HashMap::new();
+        for q in store
+            .traded_price_history()?
+            .into_iter()
+            .chain(store.list_quotes()?)
+        {
+            map.entry(q.code.clone()).or_default().push(q);
+        }
+        for v in map.values_mut() {
+            v.sort_by_key(|q| q.date);
+        }
+        Ok(Self(map))
+    }
+
+    /// The latest close on or before `day`. A ticker that left the exchange (renamed,
+    /// merged) keeps its last close.
+    fn at(&self, code: &str, day: NaiveDate) -> Option<&Quote> {
+        let v = self.0.get(code)?;
+        v[..v.partition_point(|q| q.date <= day)].last()
+    }
+
+    /// The exchange's own classification; tickers it never listed (bonds) are other.
+    fn class(&self, code: &str) -> AssetClass {
+        self.0
+            .get(code)
+            .and_then(|v| v.last())
+            .map_or(AssetClass::Other, |q| q.class)
+    }
+}
+
+/// Recomputes every B3 portfolio from its trades: today's holdings and balance at the
+/// latest close, plus one balance per stored month-end so the net worth chart has the
+/// real past (cost when the exchange has no price, e.g. Treasury bonds via a broker).
 pub fn revalue(store: &mut Store, today: NaiveDate) -> jabuti_storage::Result<()> {
     let trades = store.list_trades()?;
-    let quotes: HashMap<String, Quote> = store
-        .list_quotes()?
-        .into_iter()
-        .map(|q| (q.code.clone(), q))
-        .collect();
+    let prices = Prices::load(store)?;
+    let days = store.price_history_days()?;
     let mut by_account: BTreeMap<Uuid, Vec<Trade>> = BTreeMap::new();
     for t in trades {
         by_account.entry(t.account_id).or_default().push(t);
@@ -113,54 +144,98 @@ pub fn revalue(store: &mut Store, today: NaiveDate) -> jabuti_storage::Result<()
         let Some(mut account) = known.iter().find(|a| a.id == account_id).cloned() else {
             continue;
         };
+        let value_on = |day: NaiveDate, qty: Decimal, cost: Decimal, code: &str| {
+            prices
+                .at(code, day)
+                .map_or(cost, |q| (q.close * qty).round_dp(2))
+        };
         let (positions, _) = ledger(&trades);
         let holdings: Vec<Holding> = positions
             .into_iter()
             .filter(|p| p.quantity > Decimal::ZERO)
-            .map(|p| {
-                let quote = quotes.get(&p.ticker);
-                Holding {
-                    id: stable_id(&format!("b3:holding:{account_id}:{}", p.ticker)),
-                    account_id,
-                    name: p.ticker.clone(),
-                    class: class_of(&quotes, &p.ticker),
-                    quantity: Some(p.quantity),
-                    value: quote.map_or(p.cost, |q| (q.close * p.quantity).round_dp(2)),
-                    cost: Some(p.cost),
-                    currency: "BRL".into(),
-                    due_date: None,
-                    code: Some(p.ticker),
-                }
+            .map(|p| Holding {
+                id: stable_id(&format!("b3:holding:{account_id}:{}", p.ticker)),
+                account_id,
+                name: p.ticker.clone(),
+                class: prices.class(&p.ticker),
+                quantity: Some(p.quantity),
+                value: value_on(today, p.quantity, p.cost, &p.ticker),
+                cost: Some(p.cost),
+                currency: "BRL".into(),
+                due_date: None,
+                code: Some(p.ticker),
             })
             .collect();
         store.replace_holdings(&[account_id], &holdings)?;
         account.balance = holdings.iter().map(|h| h.value).sum();
         store.upsert_account(&account)?;
-        store.upsert_snapshots(&[Snapshot {
+
+        let first = first_position(&trades).unwrap_or(today);
+        let mut snapshots: Vec<Snapshot> = days
+            .iter()
+            .filter(|d| **d >= first && **d < today)
+            .map(|&day| {
+                let until: Vec<Trade> = trades.iter().filter(|t| t.date <= day).cloned().collect();
+                let balance = ledger(&until)
+                    .0
+                    .iter()
+                    .filter(|p| p.quantity > Decimal::ZERO)
+                    .map(|p| value_on(day, p.quantity, p.cost, &p.ticker))
+                    .sum();
+                Snapshot {
+                    account_id,
+                    date: day,
+                    currency: account.currency.clone(),
+                    balance,
+                }
+            })
+            .collect();
+        if let Some(before) = first.pred_opt().filter(|_| first < today) {
+            // Nothing was held before the first purchase (see `net_worth_history`).
+            snapshots.insert(
+                0,
+                Snapshot {
+                    account_id,
+                    date: before,
+                    currency: account.currency.clone(),
+                    balance: Decimal::ZERO,
+                },
+            );
+        }
+        snapshots.push(Snapshot {
             account_id,
             date: today,
             currency: account.currency.clone(),
             balance: account.balance,
-        }])?;
+        });
+        store.upsert_snapshots(&snapshots)?;
     }
     Ok(())
 }
 
-/// The exchange's own classification; tickers it never listed (bonds, delisted) are other.
-fn class_of(quotes: &HashMap<String, Quote>, ticker: &str) -> AssetClass {
-    quotes.get(ticker).map_or(AssetClass::Other, |q| q.class)
+/// The first day shares were held: statements often list income from before the first
+/// purchase they show, and a portfolio worth zero is not history.
+fn first_position(trades: &[Trade]) -> Option<NaiveDate> {
+    trades
+        .iter()
+        .filter(|t| t.signed_qty > Decimal::ZERO && t.kind.changes_quantity())
+        .map(|t| t.date)
+        .min()
 }
 
-/// Downloads the latest daily price file B3 has published (it appears in the evening, so
-/// before that the previous trading day's is used).
-fn fetch_quotes(today: NaiveDate) -> Result<Vec<Quote>, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(60)))
         .http_status_as_error(false)
         .build()
-        .into();
+        .into()
+}
+
+/// The newest daily price file B3 published on or before `day` (holidays and weekends
+/// have none; today's appears in the evening).
+fn fetch_file(agent: &ureq::Agent, day: NaiveDate) -> Result<Vec<Quote>, String> {
     for back in 0..8 {
-        let day = today - Days::new(back);
+        let day = day - Days::new(back);
         if matches!(day.weekday(), Weekday::Sat | Weekday::Sun) {
             continue;
         }
@@ -170,7 +245,7 @@ fn fetch_quotes(today: NaiveDate) -> Result<Vec<Quote>, String> {
         );
         let mut res = agent.get(&url).call().map_err(err)?;
         if res.status() == 404 {
-            continue; // holiday, or today's file is not out yet
+            continue;
         }
         if !res.status().is_success() {
             return Err(format!("B3 price file: HTTP {}", res.status()));
@@ -183,11 +258,36 @@ fn fetch_quotes(today: NaiveDate) -> Result<Vec<Quote>, String> {
             .map_err(err)?;
         return jabuti_import::cotahist::parse_zip(&bytes).map_err(err);
     }
-    Err("B3 has no price file for the last week".into())
+    Err(format!("B3 has no price file for the week before {day}"))
 }
 
-/// Fetches prices if there are B3 trades and the last check is older than 6 hours (or
-/// `force`), then revalues. Returns the date of the prices in use.
+/// Month-ends from the first trade until last month that have no price file stored yet.
+fn missing_month_ends(store: &Store, today: NaiveDate) -> Result<Vec<NaiveDate>, String> {
+    let Some(first) = first_position(&store.list_trades().map_err(err)?) else {
+        return Ok(Vec::new());
+    };
+    let have: BTreeSet<(i32, u32)> = store
+        .price_history_days()
+        .map_err(err)?
+        .iter()
+        .map(|d| (d.year(), d.month()))
+        .collect();
+    let this_month = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
+    let mut month = NaiveDate::from_ymd_opt(first.year(), first.month(), 1).unwrap_or(first);
+    let mut out = Vec::new();
+    while month < this_month {
+        let next = month + chrono::Months::new(1);
+        if !have.contains(&(month.year(), month.month())) {
+            out.push(next - Days::new(1));
+        }
+        month = next;
+    }
+    Ok(out)
+}
+
+/// Fetches today's prices (at most every 6 hours unless `force`) and, once, the
+/// month-end prices the history still lacks; then revalues. Returns the date of the
+/// prices in use.
 #[tauri::command]
 pub async fn refresh_quotes(app: AppHandle, force: bool) -> Result<Option<NaiveDate>, String> {
     tauri::async_runtime::spawn_blocking(move || refresh(&app.state::<Db>(), force))
@@ -196,7 +296,8 @@ pub async fn refresh_quotes(app: AppHandle, force: bool) -> Result<Option<NaiveD
 }
 
 pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
-    {
+    let today = Local::now().date_naive();
+    let (stale, months) = {
         let store = db.0.lock().map_err(err)?;
         if store.list_trades().map_err(err)?.is_empty() {
             return Ok(None);
@@ -206,17 +307,31 @@ pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
             .map_err(err)?
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
-        if !force && now_ms() - checked < 6 * 3600 * 1000 {
-            return latest_quote(&store);
-        }
+        let stale = force || now_ms() - checked >= 6 * 3600 * 1000;
+        (stale, missing_month_ends(&store, today)?)
+    };
+    if !stale && months.is_empty() {
+        return latest_quote(&*db.0.lock().map_err(err)?);
     }
-    let today = Local::now().date_naive();
-    let quotes = fetch_quotes(today)?; // network, without holding the lock
+    // Network without holding the lock; each file is stored as soon as it arrives, so an
+    // interrupted backfill resumes where it stopped.
+    let agent = agent();
+    if stale {
+        let quotes = fetch_file(&agent, today)?;
+        let mut store = db.0.lock().map_err(err)?;
+        store.upsert_quotes(&quotes).map_err(err)?;
+        store
+            .set_setting(QUOTES_CHECKED, &now_ms().to_string())
+            .map_err(err)?;
+    }
+    for month_end in months {
+        let quotes = fetch_file(&agent, month_end)?;
+        db.0.lock()
+            .map_err(err)?
+            .add_price_history(&quotes)
+            .map_err(err)?;
+    }
     let mut store = db.0.lock().map_err(err)?;
-    store.upsert_quotes(&quotes).map_err(err)?;
-    store
-        .set_setting(QUOTES_CHECKED, &now_ms().to_string())
-        .map_err(err)?;
     revalue(&mut store, today).map_err(err)?;
     latest_quote(&store)
 }
@@ -264,12 +379,7 @@ pub fn investment_report(
         .into_iter()
         .filter(|t| belongs(&owners, t.account_id, owner.as_deref()))
         .collect();
-    let quotes: HashMap<String, Quote> = store
-        .list_quotes()
-        .map_err(err)?
-        .into_iter()
-        .map(|q| (q.code.clone(), q))
-        .collect();
+    let prices = Prices::load(&store).map_err(err)?;
     let mut years: Vec<i32> = trades
         .iter()
         .map(|t| t.date.year())
@@ -289,7 +399,7 @@ pub fn investment_report(
         .or(years.first().copied());
     let tax = year
         .filter(|_| !trades.is_empty())
-        .map(|y| tax_year(&trades, y, |t| class_of(&quotes, t)));
+        .map(|y| tax_year(&trades, y, |t| prices.class(t)));
 
     let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today)
         - chrono::Months::new(11);
@@ -314,7 +424,7 @@ pub fn investment_report(
         tax,
         income,
         income_total,
-        quotes_date: quotes.values().map(|q| q.date).max(),
+        quotes_date: latest_quote(&store)?,
         oversold,
     })
 }
@@ -351,5 +461,81 @@ mod tests {
         assert_eq!(h.class, AssetClass::Etf);
         let balance = store.list_accounts().unwrap()[0].balance;
         assert_eq!(balance.to_string(), "976.02");
+    }
+
+    #[test]
+    fn month_end_prices_give_the_portfolio_a_past() {
+        use jabuti_core::b3::TradeKind;
+        let mut store = Store::open_in_memory().unwrap();
+        let account = account_for(None);
+        store.upsert_account(&account).unwrap();
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let buy = |date, code: &str, qty: i64, value: i64| Trade {
+            id: jabuti_core::new_id(),
+            account_id: account.id,
+            date,
+            kind: TradeKind::Buy,
+            ticker: code.into(),
+            broker: "XP".into(),
+            quantity: Decimal::from(qty),
+            signed_qty: Decimal::from(qty),
+            price: None,
+            value: Some(Decimal::from(value)),
+        };
+        store
+            .import_trades(&[
+                buy(d(2025, 1, 10), "ITSA4", 100, 1000),
+                buy(d(2025, 2, 20), "RBRR11", 10, 900),
+            ])
+            .unwrap();
+        let q = |code: &str, date, close: &str, class| Quote {
+            code: code.into(),
+            date,
+            close: close.parse().unwrap(),
+            class,
+        };
+        let today = d(2025, 4, 15);
+        assert_eq!(
+            missing_month_ends(&store, today).unwrap(),
+            [d(2025, 1, 31), d(2025, 2, 28), d(2025, 3, 31)]
+        );
+        store
+            .add_price_history(&[q("ITSA4", d(2025, 1, 31), "11", AssetClass::Stock)])
+            .unwrap();
+        store
+            .add_price_history(&[
+                q("ITSA4", d(2025, 2, 28), "12", AssetClass::Stock),
+                q("RBRR11", d(2025, 2, 28), "95", AssetClass::Reit),
+            ])
+            .unwrap();
+        // RBRR11 left the exchange: today's file no longer lists it.
+        store
+            .upsert_quotes(&[q("ITSA4", d(2025, 4, 14), "13", AssetClass::Stock)])
+            .unwrap();
+        assert_eq!(missing_month_ends(&store, today).unwrap(), [d(2025, 3, 31)]);
+        revalue(&mut store, today).unwrap();
+
+        let balances: Vec<(NaiveDate, String)> = store
+            .list_snapshots()
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.date, s.balance.to_string()))
+            .collect();
+        assert_eq!(
+            balances,
+            [
+                (d(2025, 1, 9), "0".into()),     // the day before the first purchase
+                (d(2025, 1, 31), "1100".into()), // 100 x 11, before RBRR11 was bought
+                (d(2025, 2, 28), "2150".into()), // 100 x 12 + 10 x 95
+                (today, "2250".into()),          // ITSA4 at 13, RBRR11 at its last close
+            ]
+        );
+        let rbrr = store
+            .list_holdings()
+            .unwrap()
+            .into_iter()
+            .find(|h| h.name == "RBRR11")
+            .unwrap();
+        assert_eq!(rbrr.class, AssetClass::Reit);
     }
 }
