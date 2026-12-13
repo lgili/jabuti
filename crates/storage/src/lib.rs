@@ -584,6 +584,12 @@ impl Store {
         tx.commit()
     }
 
+    /// Forgets every downloaded price and rate (they can be fetched again).
+    pub fn clear_market_data(&self) -> Result<()> {
+        self.conn
+            .execute_batch("DELETE FROM quotes; DELETE FROM price_history; DELETE FROM rates;")
+    }
+
     pub fn delete_rule(&self, id: Uuid) -> Result<()> {
         self.conn.execute(
             "UPDATE rules SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",

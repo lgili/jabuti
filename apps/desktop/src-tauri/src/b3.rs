@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::{Db, MonthTotal, belongs, clear_demo, err, now_ms};
 
-const QUOTES_CHECKED: &str = "quotes_checked_at";
+pub const QUOTES_CHECKED: &str = "quotes_checked_at";
 /// The Ibovespa, as the ETF that tracks it (it is in the exchange's price file).
 const IBOV_PROXY: &str = "BOVA11";
 const CDI: &str = "cdi";
@@ -304,6 +304,21 @@ fn missing_month_ends(store: &Store, today: NaiveDate) -> Result<Vec<NaiveDate>,
     Ok(out)
 }
 
+/// The demo B3 portfolio with its made-up prices and CDI, valued like a real one.
+pub fn load_demo(store: &mut Store, today: NaiveDate) -> jabuti_storage::Result<()> {
+    use jabuti_core::demo;
+    store.upsert_account(&demo::b3_account())?;
+    store.import_trades(&demo::b3_trades(today))?;
+    let prices = demo::b3_prices(today);
+    let last = prices.iter().map(|q| q.date).max();
+    let (latest, history): (Vec<Quote>, Vec<Quote>) =
+        prices.into_iter().partition(|q| Some(q.date) == last);
+    store.add_price_history(&history)?;
+    store.upsert_quotes(&latest)?;
+    store.add_rates(CDI, &demo::cdi(today))?;
+    revalue(store, today)
+}
+
 /// Fetches today's prices (at most every 6 hours unless `force`) and, once, the
 /// month-end prices the history still lacks; then revalues. Returns the date of the
 /// prices in use.
@@ -318,8 +333,14 @@ pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
     let today = Local::now().date_naive();
     let (stale, months) = {
         let store = db.0.lock().map_err(err)?;
-        if store.list_trades().map_err(err)?.is_empty() {
+        let trades = store.list_trades().map_err(err)?;
+        if trades.is_empty() {
             return Ok(None);
+        }
+        // Demo prices are made up; real ones would mix with them.
+        let demo = jabuti_core::demo::b3_account().id;
+        if trades.iter().all(|t| t.account_id == demo) {
+            return latest_quote(&store);
         }
         let checked: i64 = store
             .setting(QUOTES_CHECKED)

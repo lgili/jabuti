@@ -1,53 +1,108 @@
 //! Fake data for demo mode and screenshots. Never real people or real balances.
 
-use chrono::{Days, NaiveDate};
+use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
+use rust_decimal::Decimal;
 
+use crate::b3::{Quote, Trade, TradeKind};
 use crate::{Account, AccountKind, AssetClass, Holding, Snapshot, Transaction, new_id, stable_id};
 
-/// A month of fake activity on the demo checking account and card, dated relative to `today`.
+/// Four months of fake activity on the demo checking account and card, dated relative to
+/// `today`: salary, rent and bills every month, subscriptions (one got pricier), and
+/// everyday spending that varies.
 pub fn transactions(accounts: &[Account], today: NaiveDate) -> Vec<Transaction> {
     let find = |kind| accounts.iter().find(|a| a.kind == kind);
     let (Some(checking), Some(card)) = (find(AccountKind::Checking), find(AccountKind::CreditCard))
     else {
         return Vec::new();
     };
+    let this_month = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
+    // (account, day of month, description, amount, wobble)
     #[rustfmt::skip]
-    let rows: &[(&Account, u64, &str, &str, bool)] = &[
-        (checking, 1, "Pix enviado - Maria Souza", "-150.00", false),
-        (checking, 2, "Supermercado Pão de Açúcar", "-387.42", false),
-        (checking, 4, "Enel Distribuição SP", "-212.80", false),
-        (checking, 5, "Pagamento de fatura", "-1500.00", false),
-        (checking, 6, "Aluguel apartamento", "-2800.00", false),
-        (checking, 9, "Salário ACME LTDA", "8500.00", false),
-        (checking, 12, "Rendimentos poupança", "61.37", false),
-        (card, 0, "Loja do Zé", "-45.00", true),
-        (card, 1, "IFD*IFOOD CLUB", "-68.90", false),
-        (card, 2, "UBER *TRIP", "-23.45", false),
-        (card, 3, "NETFLIX.COM", "-55.90", false),
-        (card, 5, "Pagamento de fatura", "1500.00", false),
-        (card, 7, "Drogasil 1234", "-89.10", false),
-        (card, 8, "Amazon Marketplace", "-249.00", false),
-        (card, 10, "Posto Shell", "-250.00", false),
-        (card, 13, "Cinema Kinoplex", "-64.00", false),
-        (card, 15, "IFD*IFOOD CLUB", "-92.40", false),
+    let monthly: &[(&Account, u64, &str, f64, f64)] = &[
+        (checking, 5, "Salário ACME LTDA", 8500.0, 0.0),
+        (checking, 6, "Aluguel apartamento", -2800.0, 0.0),
+        (checking, 8, "Pagamento de fatura", -1650.0, 0.12),
+        (card, 8, "Pagamento de fatura", 1650.0, 0.12),
+        (checking, 10, "Enel Distribuição SP", -212.8, 0.15),
+        (checking, 12, "Vivo Fibra", -129.99, 0.0),
+        (checking, 12, "Rendimentos poupança", 61.37, 0.05),
+        (card, 3, "NETFLIX.COM", -55.9, 0.0),
+        (card, 7, "Spotify", -21.9, 0.0),
+        (card, 15, "Smart Fit", -119.9, 0.0),
+        (card, 22, "Amazon Marketplace", -249.0, 0.5),
     ];
-    rows.iter()
-        .map(
-            |&(account, days_ago, description, amount, pending)| Transaction {
-                id: new_id(),
-                account_id: account.id,
-                date: today - Days::new(days_ago),
-                description: description.into(),
-                amount: amount.parse().expect("valid demo decimal"),
-                currency: account.currency.clone(),
-                pending,
-                category_id: None,
-                provider_category: None,
-                counterpart: None,
-                installment: None,
-            },
-        )
+    // (account, every n days, first one n days ago, description, amount, wobble)
+    #[rustfmt::skip]
+    let routine: &[(&Account, u64, u64, &str, f64, f64)] = &[
+        (checking, 7, 2, "Supermercado Pão de Açúcar", -387.42, 0.25),
+        (card, 4, 1, "IFD*IFOOD CLUB", -68.9, 0.35),
+        (card, 3, 2, "UBER *TRIP", -23.45, 0.4),
+        (card, 14, 10, "Posto Shell", -250.0, 0.1),
+        (card, 21, 13, "Cinema Kinoplex", -64.0, 0.0),
+        (card, 17, 6, "Drogasil 1234", -89.1, 0.4),
+    ];
+    let mut rows: Vec<(&Account, NaiveDate, String, f64)> = Vec::new();
+    for m in 0..4u32 {
+        let month = this_month - Months::new(m);
+        for (k, &(account, day, description, amount, wobble)) in monthly.iter().enumerate() {
+            let date = month + Days::new(day - 1);
+            let mut amount = amount * (1.0 + wobble * ((m * 7 + k as u32) as f64).sin());
+            if description == "NETFLIX.COM" && m > 0 {
+                amount = -44.9; // the price went up this month
+            }
+            rows.push((account, date, description.into(), amount));
+        }
+    }
+    for (k, &(account, every, first, description, amount, wobble)) in routine.iter().enumerate() {
+        for n in 0..(120 / every) {
+            // Irregular on purpose: everyday spending must not look like a subscription.
+            let date = today - Days::new(first + n * every + (n * n + k as u64) % 3);
+            let amount = amount * (1.0 + wobble * ((n * n) as f64 * 0.7 + k as f64 * 1.3).sin());
+            rows.push((account, date, description.into(), amount));
+        }
+    }
+    rows.push((
+        checking,
+        today - Days::new(1),
+        "Pix enviado - Maria Souza".into(),
+        -150.0,
+    ));
+    rows.push((card, today, "Loja do Zé".into(), -45.0));
+    rows.into_iter()
+        .filter(|(_, date, ..)| *date <= today)
+        .map(|(account, date, description, amount)| Transaction {
+            id: new_id(),
+            account_id: account.id,
+            date,
+            pending: date == today,
+            description,
+            amount: format!("{amount:.2}").parse().expect("formatted decimal"),
+            currency: account.currency.clone(),
+            category_id: None,
+            provider_category: None,
+            counterpart: None,
+            installment: None,
+        })
         .collect()
+}
+
+/// The demo card's open bill, due on the next 14th.
+pub fn bills(accounts: &[Account], today: NaiveDate) -> Vec<crate::CardBill> {
+    let Some(card) = accounts.iter().find(|a| a.kind == AccountKind::CreditCard) else {
+        return Vec::new();
+    };
+    let this_month = NaiveDate::from_ymd_opt(today.year(), today.month(), 14).unwrap_or(today);
+    let due = if this_month > today {
+        this_month
+    } else {
+        this_month + Months::new(1)
+    };
+    vec![crate::CardBill {
+        account_id: card.id,
+        due_date: due,
+        total: -card.balance,
+        minimum: Some((-card.balance * Decimal::new(15, 2)).round_dp(2)),
+    }]
 }
 
 /// Stable ids, so demo data can be found and removed once real data arrives.
@@ -81,7 +136,7 @@ pub fn accounts() -> Vec<Account> {
             "XP",
             AccountKind::Investment,
             "BRL",
-            "85320.10",
+            "37102.30",
         ),
         a(
             "Conta global",
@@ -143,13 +198,9 @@ pub fn holdings(accounts: &[Account]) -> Vec<Holding> {
     };
     let dec = |s: &str| s.parse().expect("valid demo decimal");
     #[rustfmt::skip]
-    let rows: [DemoHolding; 6] = [
+    let rows: [DemoHolding; 2] = [
         ("Tesouro IPCA+ 2035", None, AssetClass::Treasury, None, "20512.30", Some("18200.00"), Some("2035-05-15")),
         ("CDB Banco Inter 110% CDI", None, AssetClass::FixedIncome, None, "16590.00", Some("15000.00"), Some("2027-08-02")),
-        ("iShares Ibovespa", Some("BOVA11"), AssetClass::Etf, Some("120"), "15840.00", Some("14650.00"), None),
-        ("Itaúsa PN", Some("ITSA4"), AssetClass::Stock, Some("1500"), "15375.00", Some("13980.00"), None),
-        ("XP Malls FII", Some("XPML11"), AssetClass::Reit, Some("80"), "8812.80", Some("9120.00"), None),
-        ("CSHG Logística FII", Some("HGLG11"), AssetClass::Reit, Some("50"), "8190.00", Some("7950.00"), None),
     ];
     rows.iter()
         .map(|&(name, code, class, quantity, value, cost, due)| Holding {
@@ -168,6 +219,164 @@ pub fn holdings(accounts: &[Account]) -> Vec<Holding> {
         .collect()
 }
 
+/// The demo B3 portfolio; its holdings and history come from `b3_trades` and `b3_prices`.
+pub fn b3_account() -> Account {
+    Account {
+        id: stable_id("demo:account:B3:B3 portfolio"),
+        name: "B3 portfolio".into(),
+        institution: "B3".into(),
+        kind: AccountKind::Investment,
+        currency: "BRL".into(),
+        balance: Decimal::ZERO,
+    }
+}
+
+/// (ticker, class, price two years ago, growth over the two years, wobble, income per share)
+const DEMO_TICKERS: [(&str, AssetClass, f64, f64, f64, f64); 6] = [
+    ("ITSA4", AssetClass::Stock, 9.4, 0.18, 0.05, 0.12),
+    ("BBAS3", AssetClass::Stock, 26.0, -0.08, 0.07, 0.55),
+    ("TAEE11", AssetClass::Stock, 33.5, 0.10, 0.03, 0.95),
+    ("BOVA11", AssetClass::Etf, 118.0, 0.12, 0.06, 0.0),
+    ("HGLG11", AssetClass::Reit, 158.0, 0.03, 0.04, 1.10),
+    ("XPML11", AssetClass::Reit, 108.0, -0.02, 0.05, 0.92),
+];
+
+fn demo_start(today: NaiveDate) -> NaiveDate {
+    let month = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
+    month - Months::new(24)
+}
+
+/// Back to Friday when `d` falls on a weekend.
+fn weekday(d: NaiveDate) -> NaiveDate {
+    match d.weekday() {
+        Weekday::Sat => d - Days::new(1),
+        Weekday::Sun => d - Days::new(2),
+        _ => d,
+    }
+}
+
+/// A smooth fake price curve per ticker.
+fn demo_close(i: usize, start: NaiveDate, day: NaiveDate) -> Decimal {
+    let (_, _, base, growth, wobble, _) = DEMO_TICKERS[i];
+    let t = (day - start).num_days() as f64 / 730.0;
+    let k = i as f64;
+    let noise =
+        (t * 9.0 + k).sin() + 0.5 * (t * 37.0 + 2.0 * k).sin() + 0.3 * (t * 113.0 + 3.0 * k).sin();
+    let v = base * (1.0 + growth * t) * (1.0 + wobble * noise);
+    format!("{v:.2}").parse().expect("formatted decimal")
+}
+
+/// Daily closes (weekdays) over the last two years for the demo tickers.
+pub fn b3_prices(today: NaiveDate) -> Vec<Quote> {
+    let start = demo_start(today);
+    let days: Vec<NaiveDate> = start
+        .iter_days()
+        .take_while(|d| *d <= today)
+        .filter(|d| !matches!(d.weekday(), Weekday::Sat | Weekday::Sun))
+        .collect();
+    days.iter()
+        .flat_map(|&day| {
+            DEMO_TICKERS
+                .iter()
+                .enumerate()
+                .map(move |(i, &(code, class, ..))| Quote {
+                    code: code.into(),
+                    date: day,
+                    close: demo_close(i, start, day),
+                    class,
+                })
+        })
+        .collect()
+}
+
+/// Two years of fake activity: a first buy of everything, then one purchase a month in
+/// turn, monthly fund income, quarterly dividends, and three sales (one exempt stock sale,
+/// one taxable fund sale, one recent).
+pub fn b3_trades(today: NaiveDate) -> Vec<Trade> {
+    let account = b3_account().id;
+    let start = demo_start(today);
+    let mut held = [Decimal::ZERO; 6];
+    let mut out = Vec::new();
+    let mut push = |date: NaiveDate, kind, i: usize, qty: Decimal, value: Decimal| {
+        if date >= today {
+            return;
+        }
+        let signed = match kind {
+            TradeKind::Buy => qty,
+            TradeKind::Sell => -qty,
+            _ => Decimal::ZERO,
+        };
+        out.push(Trade {
+            id: stable_id(&format!("demo:trade:{}", out.len())),
+            account_id: account,
+            date,
+            kind,
+            ticker: DEMO_TICKERS[i].0.into(),
+            broker: "XP Investimentos".into(),
+            quantity: qty,
+            signed_qty: signed,
+            price: (!kind.is_income()).then(|| (value / qty).round_dp(2)),
+            value: Some(value),
+        });
+    };
+    for m in 0..24u32 {
+        let month = start + Months::new(m);
+        let buy_day = weekday(month + Days::new(9));
+        let buys: Vec<(usize, f64)> = if m == 0 {
+            (0..6).map(|i| (i, 5000.0)).collect()
+        } else {
+            vec![((m as usize) % 6, 2500.0)]
+        };
+        for (i, budget) in buys {
+            let price = demo_close(i, start, buy_day);
+            let qty =
+                Decimal::from((budget / price.to_string().parse::<f64>().unwrap_or(1.0)) as i64);
+            held[i] += qty;
+            push(buy_day, TradeKind::Buy, i, qty, (qty * price).round_dp(2));
+        }
+        // (month, ticker, share of the position sold)
+        for &(when, i, part) in &[(9u32, 1usize, 2i64), (19, 5, 3), (22, 0, 4)] {
+            if m == when {
+                let day = weekday(month + Days::new(20));
+                let qty = (held[i] / Decimal::from(part)).floor();
+                held[i] -= qty;
+                push(
+                    day,
+                    TradeKind::Sell,
+                    i,
+                    qty,
+                    (qty * demo_close(i, start, day)).round_dp(2),
+                );
+            }
+        }
+        let pay_day = weekday(month + Days::new(14));
+        for (i, &(_, class, .., per_share)) in DEMO_TICKERS.iter().enumerate() {
+            let per_share = Decimal::try_from(per_share).unwrap_or_default();
+            let kind = match class {
+                AssetClass::Reit => TradeKind::FiiIncome,
+                _ if m % 3 != 2 || per_share.is_zero() => continue,
+                _ if i == 0 => TradeKind::Jcp,
+                _ => TradeKind::Dividend,
+            };
+            if held[i] > Decimal::ZERO {
+                push(pay_day, kind, i, held[i], (held[i] * per_share).round_dp(2));
+            }
+        }
+    }
+    out
+}
+
+/// Daily CDI (percent per day) for the demo period: about 13% a year.
+pub fn cdi(today: NaiveDate) -> Vec<(NaiveDate, Decimal)> {
+    let rate: Decimal = "0.049".parse().expect("valid demo decimal");
+    demo_start(today)
+        .iter_days()
+        .take_while(|d| *d < today)
+        .filter(|d| !matches!(d.weekday(), Weekday::Sat | Weekday::Sun))
+        .map(|d| (d, rate))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +390,51 @@ mod tests {
             .unwrap();
         let sum: rust_decimal::Decimal = holdings(&accounts).iter().map(|h| h.value).sum();
         assert_eq!(sum, investment.balance);
+    }
+
+    #[test]
+    fn demo_b3_portfolio_holds_what_it_bought_and_sells_only_what_it_has() {
+        let today: NaiveDate = "2026-12-12".parse().unwrap();
+        let trades = b3_trades(today);
+        let (positions, sales) = crate::b3::ledger(&trades);
+        assert!(positions.iter().all(|p| p.oversold.is_zero()));
+        assert_eq!(
+            positions
+                .iter()
+                .filter(|p| p.quantity > Decimal::ZERO)
+                .count(),
+            6
+        );
+        assert_eq!(sales.len(), 3);
+        assert!(trades.iter().all(|t| t.date < today));
+        assert!(trades.iter().any(|t| t.kind == TradeKind::FiiIncome));
+        let prices = b3_prices(today);
+        assert!(prices.iter().all(|q| q.date <= today));
+        assert!(prices.iter().filter(|q| q.code == "BOVA11").count() > 500);
+    }
+
+    #[test]
+    fn demo_subscriptions_are_the_real_ones() {
+        let accounts = accounts();
+        let today: NaiveDate = "2026-12-12".parse().unwrap();
+        let mut names: Vec<String> =
+            crate::recurring::detect(&transactions(&accounts, today), today)
+                .into_iter()
+                .map(|r| r.name)
+                .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "Aluguel apartamento",
+                "Enel Distribuição SP",
+                "NETFLIX.COM",
+                "Pagamento de fatura",
+                "Smart Fit",
+                "Spotify",
+                "Vivo Fibra"
+            ]
+        );
     }
 
     #[test]

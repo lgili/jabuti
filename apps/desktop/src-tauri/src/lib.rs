@@ -272,6 +272,9 @@ fn load_demo_data(db: State<'_, Db>) -> Result<(), String> {
     store
         .upsert_snapshots(&demo::snapshots(&accounts, today))
         .map_err(err)?;
+    store
+        .upsert_bills(&demo::bills(&accounts, today))
+        .map_err(err)?;
     let investment: Vec<Uuid> = accounts
         .iter()
         .filter(|a| a.kind == jabuti_core::AccountKind::Investment)
@@ -280,7 +283,7 @@ fn load_demo_data(db: State<'_, Db>) -> Result<(), String> {
     store
         .replace_holdings(&investment, &demo::holdings(&accounts))
         .map_err(err)?;
-    Ok(())
+    b3::load_demo(&mut store, today).map_err(err)
 }
 
 /// Imports an OFX or CSV statement. Re-importing the same file changes nothing.
@@ -695,7 +698,19 @@ fn set_account_prefs(
 
 /// Real data replaces the demo: mixing both would make every total wrong.
 fn clear_demo(store: &mut Store) -> Result<(), String> {
-    let ids: Vec<Uuid> = jabuti_core::demo::accounts().iter().map(|a| a.id).collect();
+    let b3 = demo::b3_account().id;
+    if store
+        .list_accounts()
+        .map_err(err)?
+        .iter()
+        .any(|a| a.id == b3)
+    {
+        // The demo's prices are made up: real holdings must never be valued with them.
+        store.clear_market_data().map_err(err)?;
+        store.set_setting(b3::QUOTES_CHECKED, "0").map_err(err)?;
+    }
+    let mut ids: Vec<Uuid> = demo::accounts().iter().map(|a| a.id).collect();
+    ids.push(b3);
     store.delete_accounts(&ids).map_err(err)
 }
 
@@ -1314,7 +1329,21 @@ mod tests {
         for a in jabuti_core::demo::accounts() {
             store.upsert_account(&a).unwrap();
         }
+        let today = Local::now().date_naive();
+        b3::load_demo(&mut store, today).unwrap();
+        let demo_b3 = store
+            .list_accounts()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.institution == "B3")
+            .unwrap();
+        assert!(demo_b3.balance > rust_decimal::Decimal::ZERO);
+        assert!(!store.list_quotes().unwrap().is_empty());
         import_statement(&mut store, "extrato.ofx", OFX, None).unwrap();
+        // The made-up prices go with the demo.
+        assert!(store.list_quotes().unwrap().is_empty());
+        assert!(store.price_history_days().unwrap().is_empty());
+        assert!(store.list_trades().unwrap().is_empty());
         let names: Vec<_> = store
             .list_accounts()
             .unwrap()

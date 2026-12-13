@@ -138,10 +138,14 @@ export function Overview({
 }) {
   const [recent, setRecent] = useState<TransactionRow[]>([]);
   useEffect(() => {
+    let current = true; // a slower, older answer must not overwrite a newer one
     api
       .searchTransactions({ owner: owner ?? undefined })
-      .then((p) => setRecent(p.rows.slice(0, 7)))
-      .catch(() => setRecent([]));
+      .then((p) => current && setRecent(p.rows.slice(0, 7)))
+      .catch(() => current && setRecent([]));
+    return () => {
+      current = false;
+    };
   }, [owner, data]);
 
   if (owner === null && data.accounts.length === 0 && data.hidden_accounts.length === 0)
