@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.0]
 
 **Alerts**
 - Optional notifications (Settings → Alerts): a card bill due in 3 days, a budget at 80% or
@@ -11,6 +11,7 @@
 - The in-app assistant can suggest a monthly budget or a categorization rule. Each shows
   up as a card with Apply and Dismiss; nothing changes until you tap Apply, and Undo takes
   it back. The MCP server for outside assistants stays read-only.
+- The conversation, and each card's Undo, stay when you switch pages.
 - The assistant page opens without a system keychain (Ollama on Linux without a secret
   service).
 
