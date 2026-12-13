@@ -1751,6 +1751,8 @@ mod tests {
         let ro = Store::open_read_only(&path).unwrap();
         assert_eq!(ro.setting("ai_access").unwrap().as_deref(), Some("details"));
         assert!(ro.set_setting("ai_access", "off").is_err());
+        // Windows can't delete a file that is still open.
+        drop((ro, rw));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
