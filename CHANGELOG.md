@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0]
 
 **Screener (Mac, Windows, Linux)**
 - A new Screener page scores every Brazilian stock trading over R$ 1 million a day on
@@ -9,7 +9,7 @@
 - Open a stock to see why: ROIC, Piotroski, EV/EBIT, FCF yield, Altman Z'', net debt /
   EBITDA, 12-month return and more, each marked better or worse than its peers. Distress
   sends a stock to the bottom; debt above 4× EBITDA costs a point.
-- Data comes from the CVM's open data and B3's daily price files (about 30 MB, downloaded
+- Data comes from the CVM's open data and B3's daily price files (about 55 MB, downloaded
   only when you ask) and stays in a file next to the database; it isn't synced.
 - Stocks you hold are marked "In your portfolio".
 - More of Quantfólio's engine: interest coverage, shareholder yield (dividends plus
