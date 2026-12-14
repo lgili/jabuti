@@ -4,16 +4,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate};
-use jabuti_core::screener::{Company, PricePoint, Row, magic_agreement, screen};
+use jabuti_core::screener::{Company, PricePoint, Row, diversifiers, magic_agreement, screen};
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::b3::{download, fetch_day};
-use crate::err;
+use crate::{Db, err};
 
 const CVM: &str = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC";
 
@@ -32,7 +33,13 @@ pub struct Screen {
     rows: Vec<Row>,
     /// How closely the Magic Formula's ranking follows the score's (-1 to 1).
     magic_agreement: Option<f64>,
+    /// Tickers of stocks not held that would spread the portfolio, best first.
+    ideas: Vec<String>,
 }
+
+/// The last scoring, so the contribution card can ask again without redoing the 500
+/// resamples. Keyed by the download date; a refresh replaces it.
+static SCORED: Mutex<Option<(NaiveDate, Vec<Row>)>> = Mutex::new(None);
 
 /// The scored list from the saved data; `refresh` downloads it again first (about 30 MB).
 #[tauri::command]
@@ -52,12 +59,39 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
         } else {
             read(&path)
         };
-        let rows = cache
-            .as_ref()
-            .map_or_else(Vec::new, |c| screen(&c.companies, &c.prices));
+        let Some(cache) = cache else {
+            return Ok(Screen {
+                fetched: None,
+                rows: Vec::new(),
+                magic_agreement: None,
+                ideas: Vec::new(),
+            });
+        };
+        let rows = {
+            let mut memo = SCORED.lock().map_err(err)?;
+            match memo.as_ref() {
+                Some((date, rows)) if *date == cache.fetched && !refresh => rows.clone(),
+                _ => {
+                    let rows = screen(&cache.companies, &cache.prices);
+                    *memo = Some((cache.fetched, rows.clone()));
+                    rows
+                }
+            }
+        };
+        let held: Vec<(String, f64)> = app
+            .state::<Db>()
+            .0
+            .lock()
+            .map_err(err)?
+            .list_holdings()
+            .map_err(err)?
+            .into_iter()
+            .filter_map(|h| Some((h.code?, h.value.to_f64()?)))
+            .collect();
         Ok(Screen {
-            fetched: cache.map(|c| c.fetched),
+            fetched: Some(cache.fetched),
             magic_agreement: magic_agreement(&rows),
+            ideas: diversifiers(&rows, &held, 4),
             rows,
         })
     })

@@ -1,10 +1,11 @@
-import { Plus, X } from "lucide-react";
+import { BadgeCheck, Plus, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { FLAG } from "@/components/screener";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { api, type ContributionPlan, type PlanLine } from "@/lib/api";
+import { api, type ContributionPlan, type PlanLine, type ScreenerRow } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -96,7 +97,26 @@ function TargetsForm({ initial, onSave, onCancel }: { initial: Row[]; onSave: (r
   );
 }
 
-function PlanTable({ plan, split }: { plan: ContributionPlan; split: boolean }) {
+/** The screener's verdict on a stock line: its score, the conviction mark and any red flag. */
+function Score({ r }: { r: ScreenerRow | undefined }) {
+  if (!r) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className="inline-flex flex-col items-end gap-0.5">
+      <span className="flex items-center gap-1 tabular-nums" title={t("Scores above {n}% of the list", { n: Math.round(r.percentile) })}>
+        {r.conviction && <BadgeCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" role="img" aria-label={t("High conviction")} />}
+        {Math.round(r.percentile)}
+      </span>
+      {r.flags.map((f) => (
+        <span key={f.key} className="text-xs text-red-600 dark:text-red-400">
+          {FLAG[f.key][0]}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function PlanTable({ plan, split, scores }: { plan: ContributionPlan; split: boolean; scores: Map<string, ScreenerRow> }) {
+  const scored = plan.lines.some((l) => scores.has(l.ticker));
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -105,6 +125,7 @@ function PlanTable({ plan, split }: { plan: ContributionPlan; split: boolean }) 
             <th className="py-2 text-left font-normal">{t("Asset")}</th>
             <th className="py-2 text-right font-normal">{t("Now")}</th>
             <th className="py-2 text-right font-normal">{t("Target")}</th>
+            {scored && <th className="py-2 text-right font-normal">{t("Screener score")}</th>}
             {split && <th className="py-2 text-right font-normal">{t("Buy")}</th>}
             {split && <th className="hidden py-2 text-right font-normal sm:table-cell">{t("After")}</th>}
           </tr>
@@ -117,6 +138,11 @@ function PlanTable({ plan, split }: { plan: ContributionPlan; split: boolean }) 
                 <td className="py-2 font-mono font-medium">{l.ticker}</td>
                 <td className="py-2 text-right tabular-nums">{pct(l.weight)}</td>
                 <td className="text-muted-foreground py-2 text-right tabular-nums">{target ? pct(l.target) : "—"}</td>
+                {scored && (
+                  <td className="py-2 text-right">
+                    <Score r={scores.get(l.ticker)} />
+                  </td>
+                )}
                 {split && (
                   <td className="py-2 text-right tabular-nums">
                     {Number(l.quantity) > 0 ? (
@@ -150,6 +176,7 @@ export function Contribution({ owner, version }: { owner: string | null; version
   const [split, setSplit] = useState(false);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [scores, setScores] = useState(new Map<string, ScreenerRow>());
 
   const load = (value: string) =>
     api
@@ -165,6 +192,13 @@ export function Contribution({ owner, version }: { owner: string | null; version
     setSplit(false);
     load("");
   }, [owner, version]);
+  // The screener's scores for the stocks, if its data was downloaded; nothing otherwise.
+  useEffect(() => {
+    api
+      .screener()
+      .then((s) => setScores(new Map(s.rows.flatMap((r) => r.tickers.map((c) => [c, r] as const)))))
+      .catch(() => {});
+  }, []);
 
   if (!plan || plan.lines.length === 0) return null; // nothing on the exchange yet
   const targets = plan.lines.filter((l) => Number(l.target) > 0);
@@ -227,7 +261,7 @@ export function Contribution({ owner, version }: { owner: string | null; version
               />
               <Button type="submit">{t("Split")}</Button>
             </form>
-            <PlanTable plan={plan} split={split} />
+            <PlanTable plan={plan} split={split} scores={scores} />
             {split && (
               <p className="text-muted-foreground text-sm">
                 {t("Buying {invested}; {leftover} left over, not enough for one more share of what is below target.", {

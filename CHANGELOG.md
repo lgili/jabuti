@@ -18,6 +18,9 @@
   mark shows the stocks whose low end still beats the median.
 - Magic Formula: sort by Greenblatt's ranking (earnings yield and return on capital) and
   see how closely it agrees with the multifactor score.
+- Tied to your portfolio: the monthly contribution shows each stock's screener score and
+  red flags, and the screener suggests up to four stocks you don't hold, from the sectors
+  you hold least of (high conviction first, no red flags, at most two per sector).
 
 ## [0.4.0]
 

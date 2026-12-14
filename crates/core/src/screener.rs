@@ -5,7 +5,7 @@
 //!
 //! Ratios here are statistics, so they use `f64`; money elsewhere in Jabuti stays decimal.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -769,6 +769,46 @@ fn magic_ranks(raw: &[&BTreeMap<&'static str, f64>]) -> Vec<Option<usize>> {
     out
 }
 
+/// Up to `n` stocks the person doesn't hold that would spread the portfolio: high
+/// conviction first, then the sectors they hold least of, then score; never one with a red
+/// flag, and at most two per sector. `held` is (code, value). Ported from quantfolio's
+/// `candidate_diversifiers`, without its market-signal tilt.
+pub fn diversifiers(rows: &[Row], held: &[(String, f64)], n: usize) -> Vec<String> {
+    let value = |r: &Row| -> f64 {
+        held.iter()
+            .filter(|(h, _)| r.tickers.contains(h))
+            .map(|(_, v)| v)
+            .sum()
+    };
+    // Amount held per sector: the same order as the share of the portfolio.
+    let mut sector: HashMap<&str, f64> = HashMap::new();
+    for r in rows {
+        *sector.entry(&r.sector).or_default() += value(r);
+    }
+    let owns = |r: &Row| r.tickers.iter().any(|t| held.iter().any(|(h, _)| h == t));
+    let mut picks: Vec<&Row> = rows
+        .iter()
+        .filter(|r| !owns(r) && r.flags.is_empty())
+        .collect();
+    picks.sort_by(|a, b| {
+        b.conviction
+            .cmp(&a.conviction)
+            .then(sector[a.sector.as_str()].total_cmp(&sector[b.sector.as_str()]))
+            .then(b.score.total_cmp(&a.score))
+    });
+    let mut per: HashMap<&str, usize> = HashMap::new();
+    picks
+        .into_iter()
+        .filter(|r| {
+            let c = per.entry(&r.sector).or_default();
+            *c += 1;
+            *c <= 2
+        })
+        .take(n)
+        .map(|r| r.ticker.clone())
+        .collect()
+}
+
 /// Spearman correlation between the score's rank and the Magic Formula's: well above
 /// zero means two independent methods broadly agree. `None` with fewer than 3 in common.
 pub fn magic_agreement(rows: &[Row]) -> Option<f64> {
@@ -1036,6 +1076,34 @@ mod tests {
             "a clear best keeps its lead in every resample"
         );
         assert!(!rows.last().unwrap().conviction);
+    }
+
+    #[test]
+    fn diversifiers_skip_what_is_held_flagged_or_crowded() {
+        let companies: Vec<Company> = (0..8)
+            .map(|i| company(i, "Energia", 60.0 + i as f64 * 30.0, 1000.0))
+            .collect();
+        let prices = companies
+            .iter()
+            .map(|c| (c.listings[0].code.clone(), months(10.0)))
+            .collect();
+        let mut rows = screen(&companies, &prices);
+        for (i, r) in rows.iter_mut().enumerate() {
+            r.sector = ["A", "A", "A", "B", "B", "B", "C", "C"][i].into();
+            r.conviction = [1, 2, 3, 6].contains(&i);
+            r.flags.clear();
+        }
+        rows[6].flags.push(Flag {
+            key: "debt",
+            severity: Severity::Penalty,
+        });
+        let held = [(rows[0].ticker.clone(), 500.0)];
+        let t = |i: usize| rows[i].ticker.clone();
+        // Conviction first (B before A: A is already held); then score; B's third is cut.
+        assert_eq!(
+            diversifiers(&rows, &held, 5),
+            vec![t(3), t(1), t(2), t(4), t(7)]
+        );
     }
 
     #[test]

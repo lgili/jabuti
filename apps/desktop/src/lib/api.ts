@@ -303,6 +303,8 @@ export interface Screen {
   rows: ScreenerRow[];
   /** Spearman correlation between the score's ranking and the Magic Formula's. */
   magic_agreement: number | null;
+  /** Tickers not held that would spread the portfolio, best first. */
+  ideas: string[];
 }
 
 /** A change the assistant suggested; the app applies it only when the user taps Apply. */

@@ -97,6 +97,9 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Screener score": "Nota no screener",
+  "Ideas to diversify": "Ideias para diversificar",
+  "Stocks you don't hold: high conviction first, from the sectors you hold least of, at most two per sector and none with a red flag. A place to start studying.": "Ações que você não tem: alta convicção primeiro, dos setores em que você tem menos, no máximo duas por setor e nenhuma com alerta. Um ponto de partida para estudar.",
   "Interest coverage (EBIT / financial expenses)": "Cobertura de juros (EBIT / despesas financeiras)",
   "Shareholder yield (dividends + buybacks)": "Retorno ao acionista (dividendos + recompras)",
   "Earnings quality": "Qualidade do lucro",

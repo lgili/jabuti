@@ -10,7 +10,13 @@ import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -63,7 +69,10 @@ const METRIC: Record<string, [string, "pct" | "x" | "score" | "num"]> = {
   volatility: [t("Volatility (annualized)"), "pct"],
 };
 
-const FLAG: Record<ScreenerRow["flags"][number]["key"], [string, string]> = {
+export const FLAG: Record<
+  ScreenerRow["flags"][number]["key"],
+  [string, string]
+> = {
   distress: [
     t("Distress"),
     t(
@@ -271,6 +280,15 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
     );
   }
   const shown = showAll ? rows : rows.slice(0, LIMIT);
+  const ideas = (screen?.ideas ?? []).flatMap(
+    (code) => screen?.rows.find((r) => r.ticker === code) ?? [],
+  );
+  const look = (r: ScreenerRow) => {
+    setQuery(r.ticker);
+    setSector(ALL);
+    setOnlyConviction(false);
+    setOpen(r.ticker);
+  };
 
   return (
     <div className="space-y-6">
@@ -327,6 +345,48 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
               "Numbers to study, not a recommendation. Scores describe past filings and prices; they don't predict returns. Only stocks trading over R$ 1 million a day are listed.",
             )}
           </p>
+          {ideas.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">
+                  {t("Ideas to diversify")}
+                </CardTitle>
+                <CardDescription>
+                  {t(
+                    "Stocks you don't hold: high conviction first, from the sectors you hold least of, at most two per sector and none with a red flag. A place to start studying.",
+                  )}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                {ideas.map((r) => (
+                  <button
+                    key={r.ticker}
+                    type="button"
+                    onClick={() => look(r)}
+                    className="hover:bg-muted min-w-0 rounded-lg border p-3 text-left"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span className="font-mono font-medium">{r.ticker}</span>
+                      {r.conviction && (
+                        <BadgeCheck
+                          className="size-4 text-emerald-600 dark:text-emerald-400"
+                          role="img"
+                          aria-label={t("High conviction")}
+                        />
+                      )}
+                      <span className="ml-auto font-semibold tabular-nums">
+                        {Math.round(r.percentile)}
+                      </span>
+                    </span>
+                    <span className="block truncate text-sm">{r.name}</span>
+                    <span className="text-muted-foreground block truncate text-xs">
+                      {r.sector}
+                    </span>
+                  </button>
+                ))}
+              </CardContent>
+            </Card>
+          )}
           <div className="flex flex-wrap gap-2">
             <div className="relative min-w-56 flex-1">
               <Search
