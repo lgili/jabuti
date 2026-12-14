@@ -1,4 +1,10 @@
-import { ChevronDown, Download, RefreshCw, Search } from "lucide-react";
+import {
+  BadgeCheck,
+  ChevronDown,
+  Download,
+  RefreshCw,
+  Search,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/shell";
@@ -6,9 +12,25 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { api, type Holding, type Screen, type ScreenerFactor, type ScreenerRow } from "@/lib/api";
-import { formatCompactMoney, formatFullDate, formatPercent } from "@/lib/format";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  api,
+  type Holding,
+  type Screen,
+  type ScreenerFactor,
+  type ScreenerRow,
+} from "@/lib/api";
+import {
+  formatCompactMoney,
+  formatFullDate,
+  formatPercent,
+} from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -26,11 +48,13 @@ const METRIC: Record<string, [string, "pct" | "x" | "score" | "num"]> = {
   piotroski_f: [t("Piotroski F-Score"), "score"],
   accruals: [t("Profit not backed by cash (accruals)"), "pct"],
   gross_margin: [t("Gross margin"), "pct"],
+  interest_coverage: [t("Interest coverage (EBIT / financial expenses)"), "x"],
   ev_ebit: ["EV / EBIT", "x"],
   fcf_yield: [t("Free cash flow yield"), "pct"],
   price_to_book: [t("Price / book"), "x"],
-  dividend_yield: [t("Dividend yield"), "pct"],
+  shareholder_yield: [t("Shareholder yield (dividends + buybacks)"), "pct"],
   altman_z: ["Altman Z''", "num"],
+  beneish_m: ["Beneish M-Score", "num"],
   net_debt_ebitda: [t("Net debt / EBITDA"), "x"],
   momentum_12_1: [t("12-month return, skipping the last month"), "pct"],
   dist_above_10m_avg: [t("Price vs its 10-month average"), "pct"],
@@ -40,8 +64,22 @@ const METRIC: Record<string, [string, "pct" | "x" | "score" | "num"]> = {
 };
 
 const FLAG: Record<ScreenerRow["flags"][number]["key"], [string, string]> = {
-  distress: [t("Distress"), t("Altman Z'' below 1.1, a sign of financial distress: sent to the bottom of the list.")],
-  over_leverage: [t("High debt"), t("Net debt above 4× EBITDA: one point off the score.")],
+  distress: [
+    t("Distress"),
+    t(
+      "Altman Z'' below 1.1, a sign of financial distress: sent to the bottom of the list.",
+    ),
+  ],
+  manipulation: [
+    t("Earnings quality"),
+    t(
+      "Beneish M-Score above −1.78: the accounts resemble those of companies that inflated earnings. One point off the score.",
+    ),
+  ],
+  over_leverage: [
+    t("High debt"),
+    t("Net debt above 4× EBITDA: one point off the score."),
+  ],
 };
 
 const ALL = "__all";
@@ -50,16 +88,25 @@ const LIMIT = 50;
 function metricValue(key: string, v: number | null): string {
   if (v === null) return "—";
   const kind = METRIC[key]?.[1] ?? "num";
-  if (kind === "pct") return formatPercent(v * 100, key.includes("growth") || key.startsWith("momentum") || key.startsWith("dist"));
-  if (kind === "x") return `${v.toLocaleString(locale, { maximumFractionDigits: 1 })}×`;
+  if (kind === "pct")
+    return formatPercent(
+      v * 100,
+      key.includes("growth") ||
+        key.startsWith("momentum") ||
+        key.startsWith("dist"),
+    );
+  if (kind === "x")
+    return `${v.toLocaleString(locale, { maximumFractionDigits: 1 })}×`;
   if (kind === "score") return `${v}/9`;
   return v.toLocaleString(locale, { maximumFractionDigits: 2 });
 }
 
 function peers(z: number | null): [string, string] {
   if (z === null) return [t("no data"), "text-muted-foreground"];
-  if (z >= 0.5) return [t("better than peers"), "text-emerald-700 dark:text-emerald-400"];
-  if (z <= -0.5) return [t("worse than peers"), "text-red-600 dark:text-red-400"];
+  if (z >= 0.5)
+    return [t("better than peers"), "text-emerald-700 dark:text-emerald-400"];
+  if (z <= -0.5)
+    return [t("worse than peers"), "text-red-600 dark:text-red-400"];
   return [t("in line with peers"), "text-muted-foreground"];
 }
 
@@ -68,10 +115,18 @@ function ZBar({ z, label }: { z: number; label: string }) {
   const width = (Math.min(Math.abs(z), 3) / 3) * 50;
   const text = `${label}: ${z.toLocaleString(locale, { maximumFractionDigits: 1, signDisplay: "exceptZero" })}`;
   return (
-    <div className="bg-muted relative h-2 w-full rounded-full" role="img" aria-label={text} title={text}>
+    <div
+      className="bg-muted relative h-2 w-full rounded-full"
+      role="img"
+      aria-label={text}
+      title={text}
+    >
       <div className="bg-border absolute inset-y-0 left-1/2 w-px" />
       <div
-        className={cn("absolute inset-y-0 rounded-full", z >= 0 ? "left-1/2 bg-emerald-500" : "right-1/2 bg-red-500")}
+        className={cn(
+          "absolute inset-y-0 rounded-full",
+          z >= 0 ? "left-1/2 bg-emerald-500" : "right-1/2 bg-red-500",
+        )}
         style={{ width: `${width}%` }}
       />
     </div>
@@ -81,14 +136,37 @@ function ZBar({ z, label }: { z: number; label: string }) {
 function Details({ r }: { r: ScreenerRow }) {
   const sorted = [...r.factors].sort((a, b) => b.z - a.z);
   const strong = sorted.filter((f) => f.z >= 0.5).slice(0, 2);
-  const weak = sorted.filter((f) => f.z <= -0.5).reverse().slice(0, 2);
+  const weak = sorted
+    .filter((f) => f.z <= -0.5)
+    .reverse()
+    .slice(0, 2);
   return (
     <div className="bg-muted/40 space-y-4 px-4 py-4 text-sm">
       <p>
-        {strong.length > 0 && t("Stands out in {list}.", { list: strong.map((f) => FACTOR[f.key]).join(", ") }) + " "}
-        {weak.length > 0 && t("Falls behind in {list}.", { list: weak.map((f) => FACTOR[f.key]).join(", ") })}
-        {strong.length === 0 && weak.length === 0 && t("Close to the middle of its sector in every factor.")}
+        {strong.length > 0 &&
+          t("Stands out in {list}.", {
+            list: strong.map((f) => FACTOR[f.key]).join(", "),
+          }) + " "}
+        {weak.length > 0 &&
+          t("Falls behind in {list}.", {
+            list: weak.map((f) => FACTOR[f.key]).join(", "),
+          })}
+        {strong.length === 0 &&
+          weak.length === 0 &&
+          t("Close to the middle of its sector in every factor.")}
       </p>
+      {r.conviction && (
+        <p>
+          {t(
+            "High conviction: rescoring 500 resamples of the list, even the low end of its score stays above the median.",
+          )}
+        </p>
+      )}
+      {r.magic_rank !== null && (
+        <p className="text-muted-foreground">
+          {t("Magic Formula rank: {n}.", { n: r.magic_rank })}
+        </p>
+      )}
       {r.flags.map((f) => (
         <p key={f.key} className="text-red-600 dark:text-red-400">
           {FLAG[f.key][1]}
@@ -99,7 +177,9 @@ function Details({ r }: { r: ScreenerRow }) {
           <div key={f.key} className="space-y-1.5">
             <p className="font-medium">
               {FACTOR[f.key]}{" "}
-              <span className="text-muted-foreground font-normal">· {t("weight {n}", { n: formatPercent(f.weight * 100) })}</span>
+              <span className="text-muted-foreground font-normal">
+                · {t("weight {n}", { n: formatPercent(f.weight * 100) })}
+              </span>
             </p>
             {r.metrics
               .filter((m) => m.factor === f.key)
@@ -107,9 +187,13 @@ function Details({ r }: { r: ScreenerRow }) {
                 const [text, tone] = peers(m.z);
                 return (
                   <div key={m.key} className="flex justify-between gap-3">
-                    <span className="text-muted-foreground">{METRIC[m.key]?.[0] ?? m.key}</span>
+                    <span className="text-muted-foreground">
+                      {METRIC[m.key]?.[0] ?? m.key}
+                    </span>
                     <span className="text-right whitespace-nowrap">
-                      <span className="tabular-nums">{metricValue(m.key, m.value)}</span>{" "}
+                      <span className="tabular-nums">
+                        {metricValue(m.key, m.value)}
+                      </span>{" "}
                       <span className={cn("text-xs", tone)}>{text}</span>
                     </span>
                   </div>
@@ -119,12 +203,15 @@ function Details({ r }: { r: ScreenerRow }) {
         ))}
       </div>
       <p className="text-muted-foreground text-xs">
-        {t("Balance sheet of {period} (filed with the CVM on {received}); price of {date}; average traded per day {traded}.", {
-          period: formatFullDate(r.period_end),
-          received: formatFullDate(r.received),
-          date: formatFullDate(r.price_date),
-          traded: formatCompactMoney(r.traded_avg, "BRL"),
-        })}
+        {t(
+          "Balance sheet of {period} (filed with the CVM on {received}); price of {date}; average traded per day {traded}.",
+          {
+            period: formatFullDate(r.period_end),
+            received: formatFullDate(r.received),
+            date: formatFullDate(r.price_date),
+            traded: formatCompactMoney(r.traded_avg, "BRL"),
+          },
+        )}
       </p>
     </div>
   );
@@ -138,9 +225,14 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
   const [sector, setSector] = useState(ALL);
   const [open, setOpen] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [order, setOrder] = useState<"score" | "magic">("score");
+  const [onlyConviction, setOnlyConviction] = useState(false);
 
   useEffect(() => {
-    api.screener().then(setScreen).catch((e) => setError(t(String(e))));
+    api
+      .screener()
+      .then(setScreen)
+      .catch((e) => setError(t(String(e))));
   }, []);
   const download = () => {
     setBusy(true);
@@ -152,26 +244,53 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
       .finally(() => setBusy(false));
   };
 
-  const held = useMemo(() => new Set(holdings.map((h) => h.code).filter(Boolean)), [holdings]);
-  const sectors = useMemo(() => [...new Set(screen?.rows.map((r) => r.sector))].sort((a, b) => a.localeCompare(b, locale)), [screen]);
+  const held = useMemo(
+    () => new Set(holdings.map((h) => h.code).filter(Boolean)),
+    [holdings],
+  );
+  const sectors = useMemo(
+    () =>
+      [...new Set(screen?.rows.map((r) => r.sector))].sort((a, b) =>
+        a.localeCompare(b, locale),
+      ),
+    [screen],
+  );
   const q = query.trim().toLowerCase();
   const rows = (screen?.rows ?? []).filter(
     (r) =>
       (sector === ALL || r.sector === sector) &&
-      (!q || r.name.toLowerCase().includes(q) || r.tickers.some((c) => c.toLowerCase().includes(q))),
+      (!onlyConviction || r.conviction) &&
+      (!q ||
+        r.name.toLowerCase().includes(q) ||
+        r.tickers.some((c) => c.toLowerCase().includes(q))),
   );
+  if (order === "magic") {
+    // Companies the formula can't rank (banks, insurers) go last.
+    rows.sort(
+      (a, b) => (a.magic_rank ?? Infinity) - (b.magic_rank ?? Infinity),
+    );
+  }
   const shown = showAll ? rows : rows.slice(0, LIMIT);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t("Screener")}
-        description={t("Brazilian stocks scored against companies in the same sector, from filings at the CVM and prices at B3.")}
+        description={t(
+          "Brazilian stocks scored against companies in the same sector, from filings at the CVM and prices at B3.",
+        )}
         actions={
           screen?.fetched && (
-            <Button variant="ghost" size="sm" onClick={download} disabled={busy}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={download}
+              disabled={busy}
+            >
               <RefreshCw className={cn(busy && "animate-spin")} />
-              {busy ? t("Downloading…") : t("Updated {date}", { date: formatFullDate(screen.fetched) })}
+              {busy
+                ? t("Downloading…")
+                : t("Updated {date}", { date: formatFullDate(screen.fetched) })}
             </Button>
           )
         }
@@ -184,9 +303,15 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
       {screen && !screen.fetched && (
         <Card>
           <CardContent className="space-y-4">
-            <p>{t("The screener reads public data: every listed company's annual statements and a year of B3 prices.")}</p>
+            <p>
+              {t(
+                "The screener reads public data: every listed company's annual statements and a year of B3 prices.",
+              )}
+            </p>
             <p className="text-muted-foreground text-sm">
-              {t("The first download is about 30 MB and takes a minute. Nothing about you is sent.")}
+              {t(
+                "The first download is about 30 MB and takes a minute. Nothing about you is sent.",
+              )}
             </p>
             <Button onClick={download} disabled={busy}>
               {busy ? <RefreshCw className="animate-spin" /> : <Download />}
@@ -204,7 +329,10 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
           </p>
           <div className="flex flex-wrap gap-2">
             <div className="relative min-w-56 flex-1">
-              <Search className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" aria-hidden />
+              <Search
+                className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2"
+                aria-hidden
+              />
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -227,6 +355,68 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
               </SelectContent>
             </Select>
           </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <div
+              className="bg-muted flex gap-1 rounded-lg p-1"
+              role="group"
+              aria-label={t("Order")}
+            >
+              {(
+                [
+                  ["score", t("Multifactor score")],
+                  ["magic", t("Magic Formula")],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={order === id}
+                  onClick={() => setOrder(id)}
+                  className={cn(
+                    "rounded-md px-3 py-1.5 text-sm",
+                    order === id
+                      ? "bg-background font-medium shadow-sm"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              aria-pressed={onlyConviction}
+              onClick={() => setOnlyConviction((v) => !v)}
+              className={cn(
+                "flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm",
+                onlyConviction
+                  ? "border-emerald-500/60 bg-emerald-500/10 font-medium"
+                  : "text-muted-foreground",
+              )}
+            >
+              <BadgeCheck
+                className="size-4 text-emerald-600 dark:text-emerald-400"
+                aria-hidden
+              />
+              {t("High conviction only")}
+            </button>
+          </div>
+          {order === "magic" && (
+            <p className="text-muted-foreground text-xs">
+              {t(
+                "Greenblatt's Magic Formula ranks only by earnings yield (EBIT / EV) and return on capital, with no sector comparison.",
+              )}{" "}
+              {screen.magic_agreement !== null &&
+                t(
+                  "It agrees with the multifactor score at {n} (1 = same order, 0 = unrelated).",
+                  {
+                    n: screen.magic_agreement.toLocaleString(locale, {
+                      maximumFractionDigits: 2,
+                    }),
+                  },
+                )}
+            </p>
+          )}
           <Card className="py-0">
             <div className="divide-y">
               <div className="text-muted-foreground hidden grid-cols-[3rem_minmax(0,1fr)_4rem_repeat(6,4.5rem)_1.5rem] items-end gap-3 px-4 py-2 text-xs lg:grid">
@@ -234,7 +424,11 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
                 <span>{t("Company")}</span>
                 <span className="text-right">{t("Score")}</span>
                 {(Object.keys(FACTOR) as ScreenerFactor[]).map((f) => (
-                  <span key={f} className="truncate text-center" title={FACTOR[f]}>
+                  <span
+                    key={f}
+                    className="truncate text-center"
+                    title={FACTOR[f]}
+                  >
                     {FACTOR[f]}
                   </span>
                 ))}
@@ -250,23 +444,57 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
                       aria-expanded={isOpen}
                       className="hover:bg-muted/50 focus-visible:ring-ring grid w-full grid-cols-[3rem_minmax(0,1fr)_4rem_1.5rem] items-center gap-3 px-4 py-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset lg:grid-cols-[3rem_minmax(0,1fr)_4rem_repeat(6,4.5rem)_1.5rem]"
                     >
-                      <span className="text-muted-foreground tabular-nums">{r.rank}</span>
+                      <span className="text-muted-foreground tabular-nums">
+                        {order === "magic" ? (r.magic_rank ?? "—") : r.rank}
+                      </span>
                       <span className="min-w-0">
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="font-mono font-medium">{r.ticker}</span>
+                          <span className="font-mono font-medium">
+                            {r.ticker}
+                          </span>
+                          {r.conviction && (
+                            <span
+                              title={t("High conviction")}
+                              className="shrink-0"
+                            >
+                              <BadgeCheck
+                                className="size-4 text-emerald-600 dark:text-emerald-400"
+                                role="img"
+                                aria-label={t("High conviction")}
+                              />
+                            </span>
+                          )}
                           <span className="min-w-0 truncate">{r.name}</span>
-                          {r.tickers.some((c) => held.has(c)) && <Badge variant="secondary">{t("In your portfolio")}</Badge>}
-                          {r.flags.map((f) => (
-                            <Badge key={f.key} variant="outline" className="border-red-500/50 text-red-600 dark:text-red-400">
-                              {FLAG[f.key][0]}
-                            </Badge>
-                          ))}
                         </span>
                         <span className="text-muted-foreground block truncate text-xs">
                           {r.sector} · {formatCompactMoney(r.market_cap, "BRL")}
                         </span>
+                        {(r.flags.length > 0 ||
+                          r.tickers.some((c) => held.has(c))) && (
+                          <span className="mt-1 flex flex-wrap gap-1">
+                            {r.tickers.some((c) => held.has(c)) && (
+                              <Badge variant="secondary">
+                                {t("In your portfolio")}
+                              </Badge>
+                            )}
+                            {r.flags.map((f) => (
+                              <Badge
+                                key={f.key}
+                                variant="outline"
+                                className="border-red-500/50 text-red-600 dark:text-red-400"
+                              >
+                                {FLAG[f.key][0]}
+                              </Badge>
+                            ))}
+                          </span>
+                        )}
                       </span>
-                      <span className="text-right font-semibold tabular-nums" title={t("Scores above {n}% of the list", { n: Math.round(r.percentile) })}>
+                      <span
+                        className="text-right font-semibold tabular-nums"
+                        title={t("Scores above {n}% of the list", {
+                          n: Math.round(r.percentile),
+                        })}
+                      >
                         {Math.round(r.percentile)}
                       </span>
                       {r.factors.map((f) => (
@@ -274,20 +502,32 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
                           <ZBar z={f.z} label={FACTOR[f.key]} />
                         </span>
                       ))}
-                      <ChevronDown className={cn("text-muted-foreground size-4 transition-transform", isOpen && "rotate-180")} aria-hidden />
+                      <ChevronDown
+                        className={cn(
+                          "text-muted-foreground size-4 transition-transform",
+                          isOpen && "rotate-180",
+                        )}
+                        aria-hidden
+                      />
                     </button>
                     {isOpen && <Details r={r} />}
                   </div>
                 );
               })}
-              {rows.length === 0 && <p className="text-muted-foreground px-4 py-6 text-sm">{t("No company matches.")}</p>}
+              {rows.length === 0 && (
+                <p className="text-muted-foreground px-4 py-6 text-sm">
+                  {t("No company matches.")}
+                </p>
+              )}
               {rows.length > LIMIT && (
                 <button
                   type="button"
                   onClick={() => setShowAll((v) => !v)}
                   className="text-muted-foreground w-full px-4 py-3 text-left text-sm hover:underline"
                 >
-                  {showAll ? t("Show fewer") : t("Show all {n}", { n: rows.length })}
+                  {showAll
+                    ? t("Show fewer")
+                    : t("Show all {n}", { n: rows.length })}
                 </button>
               )}
             </div>

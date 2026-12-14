@@ -12,6 +12,12 @@
 - Data comes from the CVM's open data and B3's daily price files (about 30 MB, downloaded
   only when you ask) and stays in a file next to the database; it isn't synced.
 - Stocks you hold are marked "In your portfolio".
+- More of Quantfólio's engine: interest coverage, shareholder yield (dividends plus
+  buybacks) and the Beneish M-Score, which flags accounts that look like inflated earnings.
+- High conviction: each score is recomputed over 500 resamples of the list, and a check
+  mark shows the stocks whose low end still beats the median.
+- Magic Formula: sort by Greenblatt's ranking (earnings yield and return on capital) and
+  see how closely it agrees with the multifactor score.
 
 ## [0.4.0]
 

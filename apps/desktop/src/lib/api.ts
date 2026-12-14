@@ -282,18 +282,27 @@ export interface ScreenerRow {
   period_end: string;
   received: string;
   score: number;
+  /** 10th-90th percentile of the score when the list is resampled. */
+  score_low: number;
+  score_high: number;
+  /** Even the low end of the band beats the median score. */
+  conviction: boolean;
   rank: number;
+  /** Greenblatt's Magic Formula rank, null without the numbers it needs. */
+  magic_rank: number | null;
   /** 0-100: share of the list this company scores above. */
   percentile: number;
   factors: { key: ScreenerFactor; weight: number; z: number }[];
   /** Ratios as fractions; `z` oriented so higher is better, null when there was no data. */
   metrics: { key: string; factor: ScreenerFactor; value: number | null; z: number | null }[];
-  flags: { key: "distress" | "over_leverage"; severity: "veto" | "penalty" }[];
+  flags: { key: "distress" | "manipulation" | "over_leverage"; severity: "veto" | "penalty" }[];
 }
 
 export interface Screen {
   fetched: string | null;
   rows: ScreenerRow[];
+  /** Spearman correlation between the score's ranking and the Magic Formula's. */
+  magic_agreement: number | null;
 }
 
 /** A change the assistant suggested; the app applies it only when the user taps Apply. */

@@ -34,6 +34,15 @@ pub struct Financials {
     pub dividends_paid: Option<f64>,
     /// Shares outstanding (treasury shares excluded).
     pub shares: Option<f64>,
+    pub receivables: Option<f64>,
+    /// Property, plant and equipment, net.
+    pub ppe: Option<f64>,
+    /// Selling, general and administrative expenses (positive).
+    pub sga: Option<f64>,
+    /// Financial expenses (positive).
+    pub interest_expense: Option<f64>,
+    /// Positive: spent buying back the company's own shares.
+    pub buybacks: Option<f64>,
 }
 
 /// One company's latest annual filing (DFP), with the year before it.
@@ -107,6 +116,7 @@ const FACTORS: &[FactorSpec] = &[
             ("piotroski_f", Higher),
             ("accruals", Lower),
             ("gross_margin", Higher),
+            ("interest_coverage", Higher),
         ],
     },
     FactorSpec {
@@ -116,13 +126,17 @@ const FACTORS: &[FactorSpec] = &[
             ("ev_ebit", Lower),
             ("fcf_yield", Higher),
             ("price_to_book", Lower),
-            ("dividend_yield", Higher),
+            ("shareholder_yield", Higher),
         ],
     },
     FactorSpec {
         key: "risk",
         weight: 0.20,
-        metrics: &[("altman_z", Higher), ("net_debt_ebitda", Lower)],
+        metrics: &[
+            ("altman_z", Higher),
+            ("beneish_m", Lower),
+            ("net_debt_ebitda", Lower),
+        ],
     },
     FactorSpec {
         key: "momentum",
@@ -150,6 +164,8 @@ const MAD_TO_STD: f64 = 1.4826;
 pub const MIN_TRADED: f64 = 1_000_000.0;
 /// Score points taken per penalty flag (composite units, as in Quantfólio).
 const PENALTY: f64 = 1.0;
+/// Resamplings of the list behind each score's uncertainty band.
+const BOOTSTRAP: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -197,8 +213,16 @@ pub struct Row {
     pub period_end: NaiveDate,
     pub received: NaiveDate,
     pub score: f64,
+    /// The 10th-90th percentile of the score when the list is resampled.
+    pub score_low: f64,
+    pub score_high: f64,
+    /// Even the low end of the band beats the median score: not a fluke of the sample.
+    pub conviction: bool,
     /// 1 = best.
     pub rank: usize,
+    /// Greenblatt's Magic Formula rank (earnings yield + return on capital), as a cross
+    /// check; `None` without the numbers it needs.
+    pub magic_rank: Option<usize>,
     /// 0-100: share of the list this company scores above.
     pub percentile: f64,
     pub factors: Vec<FactorScore>,
@@ -266,6 +290,37 @@ pub fn altman_z(f: &Financials) -> f64 {
         + 1.05 * div(g(f.book_equity), liabilities)
 }
 
+/// Beneish M-Score: above -1.78 the accounts look like those of companies caught
+/// inflating earnings. Needs every component in both years.
+pub fn beneish_m(c: &Financials, p: &Financials) -> f64 {
+    let (sales_t, sales_p) = (g(c.revenue), g(p.revenue));
+    let dsri = div(
+        div(g(c.receivables), sales_t),
+        div(g(p.receivables), sales_p),
+    );
+    let gmi = div(
+        div(g(p.gross_profit), sales_p),
+        div(g(c.gross_profit), sales_t),
+    );
+    let aq = |f: &Financials| 1.0 - div(g(f.current_assets) + g(f.ppe), g(f.total_assets));
+    let aqi = div(aq(c), aq(p));
+    let sgi = div(sales_t, sales_p);
+    let dep = |f: &Financials| div(g(f.dep_amort), g(f.dep_amort) + g(f.ppe));
+    let depi = div(dep(p), dep(c));
+    let sgai = div(div(g(c.sga), sales_t), div(g(p.sga), sales_p));
+    let lev = |f: &Financials| {
+        div(
+            g(f.current_liabilities) + g(f.long_term_debt),
+            g(f.total_assets),
+        )
+    };
+    let lvgi = div(lev(c), lev(p));
+    let tata = div(g(c.net_income) - g(c.cfo), g(c.total_assets));
+    -4.84 + 0.920 * dsri + 0.528 * gmi + 0.404 * aqi + 0.892 * sgi + 0.115 * depi - 0.172 * sgai
+        + 4.679 * tata
+        - 0.327 * lvgi
+}
+
 fn growth(now: f64, before: f64) -> f64 {
     div(now - before, before.abs())
 }
@@ -301,7 +356,24 @@ fn metrics(f: &Filing, market_cap: f64, closes: Option<&[f64]>) -> BTreeMap<&'st
         ("ev_ebit", div_pos(ev, g(c.ebit))),
         ("fcf_yield", div(g(c.cfo) - g(c.capex), market_cap)),
         ("price_to_book", div_pos(market_cap, g(c.book_equity))),
-        ("dividend_yield", div(g(c.dividends_paid), market_cap)),
+        ("interest_coverage", div(g(c.ebit), g(c.interest_expense))),
+        // No line for dividends or buybacks means none paid, once either is reported.
+        (
+            "shareholder_yield",
+            match (c.dividends_paid, c.buybacks) {
+                (None, None) => f64::NAN,
+                (d, b) => (d.unwrap_or(0.0) + b.unwrap_or(0.0)) / market_cap,
+            },
+        ),
+        ("beneish_m", beneish_m(c, p)),
+        ("earnings_yield", div(g(c.ebit), ev)),
+        (
+            "return_on_capital",
+            div(
+                g(c.ebit),
+                g(c.current_assets) - g(c.current_liabilities) + g(c.ppe),
+            ),
+        ),
         ("altman_z", altman_z(c)),
         ("net_debt_ebitda", div_pos(debt - g(c.cash), ebitda)),
         ("revenue_growth", growth(g(c.revenue), g(p.revenue))),
@@ -484,47 +556,9 @@ pub fn screen(companies: &[Company], prices: &BTreeMap<String, Vec<PricePoint>>)
     }
 
     let groups: Vec<&str> = list.iter().map(|c| c.company.sector.as_str()).collect();
-    let mut metric_z: BTreeMap<&str, Vec<Option<f64>>> = BTreeMap::new();
-    for spec in FACTORS {
-        for &(key, dir) in spec.metrics {
-            let values: Vec<f64> = list.iter().map(|c| c.raw[key]).collect();
-            let z = grouped_z(&values, &groups)
-                .into_iter()
-                .map(|z| {
-                    let z = if dir == Lower { -z } else { z };
-                    (!z.is_nan()).then(|| z.clamp(-Z_CLIP, Z_CLIP))
-                })
-                .collect();
-            metric_z.insert(key, z);
-        }
-    }
-    let mut factor_z: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
-    for spec in FACTORS {
-        let mean: Vec<f64> = (0..list.len())
-            .map(|i| {
-                let zs: Vec<f64> = spec
-                    .metrics
-                    .iter()
-                    .map(|(k, _)| metric_z[k][i].unwrap_or(0.0))
-                    .collect();
-                zs.iter().sum::<f64>() / zs.len() as f64
-            })
-            .collect();
-        let z = robust_z(&mean, None)
-            .into_iter()
-            .map(|z| {
-                if z.is_nan() {
-                    0.0
-                } else {
-                    z.clamp(-Z_CLIP, Z_CLIP)
-                }
-            })
-            .collect();
-        factor_z.insert(spec.key, z);
-    }
-    let mut score: Vec<f64> = (0..list.len())
-        .map(|i| FACTORS.iter().map(|f| f.weight * factor_z[f.key][i]).sum())
-        .collect();
+    let raws: Vec<&BTreeMap<&'static str, f64>> = list.iter().map(|c| &c.raw).collect();
+    let (metric_z, factor_z, mut score) = score_all(&raws, &groups);
+    let mut band = bands(&raws, &groups, &score);
 
     let flags: Vec<Vec<Flag>> = list
         .iter()
@@ -534,6 +568,12 @@ pub fn screen(companies: &[Company], prices: &BTreeMap<String, Vec<PricePoint>>)
                 out.push(Flag {
                     key: "distress",
                     severity: Severity::Veto,
+                });
+            }
+            if c.raw["beneish_m"] > -1.78 {
+                out.push(Flag {
+                    key: "manipulation",
+                    severity: Severity::Penalty,
                 });
             }
             if c.raw["net_debt_ebitda"] > 4.0 {
@@ -546,13 +586,34 @@ pub fn screen(companies: &[Company], prices: &BTreeMap<String, Vec<PricePoint>>)
         })
         .collect();
     let floor = score.iter().copied().fold(f64::INFINITY, f64::min) - 1.0;
-    for (s, f) in score.iter_mut().zip(&flags) {
+    // The band moves with the score, or conviction would outlive a red flag.
+    for ((s, b), f) in score.iter_mut().zip(&mut band).zip(&flags) {
         if f.iter().any(|f| f.severity == Severity::Veto) {
             *s = floor;
+            *b = (floor, floor);
         } else {
-            *s -= PENALTY * f.len() as f64;
+            let delta = PENALTY * f.len() as f64;
+            *s -= delta;
+            *b = (b.0 - delta, b.1 - delta);
         }
     }
+    let mut sorted = score.clone();
+    sorted.sort_by(f64::total_cmp);
+    let mid = if sorted.is_empty() {
+        0.0
+    } else {
+        median(&sorted)
+    };
+    let conviction: Vec<bool> = (0..score.len())
+        .map(|i| {
+            let has_data = metric_z.values().any(|z| z[i].is_some());
+            score.len() >= MIN_PEERS
+                && has_data
+                && !flags[i].iter().any(|f| f.severity == Severity::Veto)
+                && band[i].0 > mid
+        })
+        .collect();
+    let magic = magic_ranks(&raws);
 
     let asc = ascending_ranks(&score);
     let n = list.len();
@@ -573,7 +634,11 @@ pub fn screen(companies: &[Company], prices: &BTreeMap<String, Vec<PricePoint>>)
             period_end: c.filing.period_end,
             received: c.filing.received,
             score: score[i],
+            score_low: band[i].0,
+            score_high: band[i].1,
+            conviction: conviction[i],
             rank: 1 + score.iter().filter(|&&s| s > score[i]).count(),
+            magic_rank: magic[i],
             percentile: asc[i] / n as f64 * 100.0,
             factors: FACTORS
                 .iter()
@@ -598,6 +663,130 @@ pub fn screen(companies: &[Company], prices: &BTreeMap<String, Vec<PricePoint>>)
         .collect();
     rows.sort_by_key(|r| r.rank);
     rows
+}
+
+type Scores = (
+    BTreeMap<&'static str, Vec<Option<f64>>>,
+    BTreeMap<&'static str, Vec<f64>>,
+    Vec<f64>,
+);
+
+/// Metric z-scores, factor z-scores and the composite of each row, before red flags.
+fn score_all(raw: &[&BTreeMap<&'static str, f64>], groups: &[&str]) -> Scores {
+    let mut metric_z: BTreeMap<&'static str, Vec<Option<f64>>> = BTreeMap::new();
+    for spec in FACTORS {
+        for &(key, dir) in spec.metrics {
+            let values: Vec<f64> = raw.iter().map(|r| r[key]).collect();
+            let z = grouped_z(&values, groups)
+                .into_iter()
+                .map(|z| {
+                    let z = if dir == Lower { -z } else { z };
+                    (!z.is_nan()).then(|| z.clamp(-Z_CLIP, Z_CLIP))
+                })
+                .collect();
+            metric_z.insert(key, z);
+        }
+    }
+    let mut factor_z: BTreeMap<&'static str, Vec<f64>> = BTreeMap::new();
+    for spec in FACTORS {
+        let mean: Vec<f64> = (0..raw.len())
+            .map(|i| {
+                let sum: f64 = spec
+                    .metrics
+                    .iter()
+                    .map(|(k, _)| metric_z[k][i].unwrap_or(0.0))
+                    .sum();
+                sum / spec.metrics.len() as f64
+            })
+            .collect();
+        let z = robust_z(&mean, None)
+            .into_iter()
+            .map(|z| {
+                if z.is_nan() {
+                    0.0
+                } else {
+                    z.clamp(-Z_CLIP, Z_CLIP)
+                }
+            })
+            .collect();
+        factor_z.insert(spec.key, z);
+    }
+    let score = (0..raw.len())
+        .map(|i| FACTORS.iter().map(|f| f.weight * factor_z[f.key][i]).sum())
+        .collect();
+    (metric_z, factor_z, score)
+}
+
+/// How much each score depends on who else is in the list: rescore resamples of the list
+/// (with replacement) and keep each company's 10th and 90th percentile.
+fn bands(raw: &[&BTreeMap<&'static str, f64>], groups: &[&str], point: &[f64]) -> Vec<(f64, f64)> {
+    let n = raw.len();
+    let mut seen: Vec<Vec<f64>> = vec![Vec::new(); n];
+    // splitmix64 with a fixed seed: the same data always gives the same bands.
+    let mut state: u64 = 0;
+    let mut next = || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    for _ in 0..if n >= 2 { BOOTSTRAP } else { 0 } {
+        let take: Vec<usize> = (0..n).map(|_| (next() % n as u64) as usize).collect();
+        let r: Vec<_> = take.iter().map(|&i| raw[i]).collect();
+        let gr: Vec<&str> = take.iter().map(|&i| groups[i]).collect();
+        for (&i, s) in take.iter().zip(score_all(&r, &gr).2) {
+            seen[i].push(s);
+        }
+    }
+    seen.into_iter()
+        .zip(point)
+        .map(|(mut v, &p)| {
+            if v.is_empty() {
+                return (p, p);
+            }
+            v.sort_by(f64::total_cmp);
+            (quantile(&v, 0.10), quantile(&v, 0.90))
+        })
+        .collect()
+}
+
+/// Greenblatt's ranking: rank by earnings yield and by return on capital (highest = 1),
+/// add the two, rank the sum. Companies missing either number get none.
+fn magic_ranks(raw: &[&BTreeMap<&'static str, f64>]) -> Vec<Option<usize>> {
+    let ok: Vec<usize> = (0..raw.len())
+        .filter(|&i| {
+            raw[i]["earnings_yield"].is_finite() && raw[i]["return_on_capital"].is_finite()
+        })
+        .collect();
+    let desc = |key: &str| ascending_ranks(&ok.iter().map(|&i| -raw[i][key]).collect::<Vec<_>>());
+    let (ey, roc) = (desc("earnings_yield"), desc("return_on_capital"));
+    let sum: Vec<f64> = ey.iter().zip(&roc).map(|(a, b)| a + b).collect();
+    let mut out = vec![None; raw.len()];
+    for (k, &i) in ok.iter().enumerate() {
+        out[i] = Some(1 + sum.iter().filter(|&&s| s < sum[k]).count());
+    }
+    out
+}
+
+/// Spearman correlation between the score's rank and the Magic Formula's: well above
+/// zero means two independent methods broadly agree. `None` with fewer than 3 in common.
+pub fn magic_agreement(rows: &[Row]) -> Option<f64> {
+    let both: Vec<(f64, f64)> = rows
+        .iter()
+        .filter_map(|r| Some((r.rank as f64, r.magic_rank? as f64)))
+        .collect();
+    if both.len() < 3 {
+        return None;
+    }
+    let a = ascending_ranks(&both.iter().map(|x| x.0).collect::<Vec<_>>());
+    let b = ascending_ranks(&both.iter().map(|x| x.1).collect::<Vec<_>>());
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let (ma, mb) = (mean(&a), mean(&b));
+    let cov: f64 = a.iter().zip(&b).map(|(x, y)| (x - ma) * (y - mb)).sum();
+    let va: f64 = a.iter().map(|x| (x - ma).powi(2)).sum();
+    let vb: f64 = b.iter().map(|y| (y - mb).powi(2)).sum();
+    (va > 0.0 && vb > 0.0).then(|| cov / (va * vb).sqrt())
 }
 
 #[cfg(test)]
@@ -642,6 +831,10 @@ mod tests {
                 "retained_earnings" => &mut f.retained_earnings,
                 "ebit" => &mut f.ebit,
                 "book_equity" => &mut f.book_equity,
+                "receivables" => &mut f.receivables,
+                "ppe" => &mut f.ppe,
+                "dep_amort" => &mut f.dep_amort,
+                "sga" => &mut f.sga,
                 _ => unreachable!("{k}"),
             };
             *slot = Some(v);
@@ -780,6 +973,69 @@ mod tests {
             close(rows[0].market_cap, 1000.0 * 1.12),
             "100 shares x last close"
         );
+    }
+
+    #[test]
+    fn beneish_matches_quantfolio() {
+        let cur = fin(&[
+            ("revenue", 1200.0),
+            ("receivables", 200.0),
+            ("gross_profit", 420.0),
+            ("current_assets", 500.0),
+            ("ppe", 300.0),
+            ("total_assets", 1100.0),
+            ("dep_amort", 40.0),
+            ("sga", 150.0),
+            ("current_liabilities", 250.0),
+            ("long_term_debt", 200.0),
+            ("net_income", 110.0),
+            ("cfo", 90.0),
+        ]);
+        let pri = fin(&[
+            ("revenue", 1000.0),
+            ("receivables", 150.0),
+            ("gross_profit", 380.0),
+            ("current_assets", 450.0),
+            ("ppe", 280.0),
+            ("total_assets", 1000.0),
+            ("dep_amort", 35.0),
+            ("sga", 130.0),
+            ("current_liabilities", 240.0),
+            ("long_term_debt", 210.0),
+        ]);
+        // Reference from quantfolio.factors.fundamentals.beneish_m_score.
+        let m = beneish_m(&cur, &pri);
+        assert!(close(m, -2.035013331113331), "{m}");
+        assert!(beneish_m(&cur, &Financials::default()).is_nan());
+    }
+
+    #[test]
+    fn magic_formula_and_conviction() {
+        let companies: Vec<Company> = (0..8)
+            .map(|i| {
+                let mut c = company(i, "Energia", 60.0 + i as f64 * 30.0, 1000.0);
+                c.filing.as_mut().unwrap().current.ppe = Some(500.0);
+                c
+            })
+            .collect();
+        let prices = companies
+            .iter()
+            .map(|c| (c.listings[0].code.clone(), months(10.0)))
+            .collect();
+        let rows = screen(&companies, &prices);
+        // Same price and capital: the highest EBIT is cheapest and most profitable.
+        assert_eq!(rows[0].ticker, "CO73");
+        assert_eq!(rows[0].magic_rank, Some(1));
+        assert!(magic_agreement(&rows).unwrap() > 0.9);
+        assert!(
+            rows.iter()
+                .all(|r| r.score_low <= r.score + 1e-9 || r.score_high >= r.score)
+        );
+        assert!(
+            rows[0].conviction,
+            "a clear best keeps its lead in every resample"
+        );
+        assert!(!rows.last().unwrap().conviction);
     }
 
     #[test]

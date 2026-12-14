@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate};
-use jabuti_core::screener::{Company, PricePoint, Row, screen};
+use jabuti_core::screener::{Company, PricePoint, Row, magic_agreement, screen};
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -30,6 +30,8 @@ pub struct Screen {
     /// When the data was downloaded; `None` = never.
     fetched: Option<NaiveDate>,
     rows: Vec<Row>,
+    /// How closely the Magic Formula's ranking follows the score's (-1 to 1).
+    magic_agreement: Option<f64>,
 }
 
 /// The scored list from the saved data; `refresh` downloads it again first (about 30 MB).
@@ -50,9 +52,13 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
         } else {
             read(&path)
         };
+        let rows = cache
+            .as_ref()
+            .map_or_else(Vec::new, |c| screen(&c.companies, &c.prices));
         Ok(Screen {
-            fetched: cache.as_ref().map(|c| c.fetched),
-            rows: cache.map_or_else(Vec::new, |c| screen(&c.companies, &c.prices)),
+            fetched: cache.map(|c| c.fetched),
+            magic_agreement: magic_agreement(&rows),
+            rows,
         })
     })
     .await
@@ -196,10 +202,25 @@ mod tests {
             cache.prices.len(),
             rows.len()
         );
+        let conv = rows.iter().filter(|r| r.conviction).count();
+        let magic = rows.iter().filter(|r| r.magic_rank.is_some()).count();
+        let flagged = |k: &str| {
+            rows.iter()
+                .filter(|r| r.flags.iter().any(|f| f.key == k))
+                .count()
+        };
+        println!(
+            "conviction {conv}, magic ranked {magic}, agreement {:?}, manipulation {}, distress {}",
+            magic_agreement(&rows),
+            flagged("manipulation"),
+            flagged("distress")
+        );
         for r in rows.iter().take(15).chain(rows.iter().rev().take(5)) {
             println!(
-                "{:>3} {:<7} {:>6.2} mcap {:>8.1}bi  {:<40} {:?}",
+                "{:>3} {:>4?} {} {:<7} {:>6.2} mcap {:>8.1}bi  {:<40} {:?}",
                 r.rank,
+                r.magic_rank,
+                if r.conviction { "*" } else { " " },
                 r.ticker,
                 r.score,
                 r.market_cap / 1e9,

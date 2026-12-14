@@ -174,6 +174,32 @@ fn financials(dre: &[Line], bpa: &[Line], bpp: &[Line], dfc: &[Line]) -> Financi
         })
         .map(f64::abs),
         shares: None,
+        receivables: pick(bpa, |l| {
+            l.code == "1.01.03" && l.ds.starts_with("contas a receber")
+        }),
+        ppe: pick(bpa, |l| l.code == "1.02.03" && l.ds == "imobilizado"),
+        sga: [
+            pick(dre, |l| {
+                l.code == "3.04.01" && l.ds == "despesas com vendas"
+            }),
+            pick(dre, |l| {
+                l.code == "3.04.02" && l.ds == "despesas gerais e administrativas"
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .map(f64::abs)
+        .reduce(|a, b| a + b),
+        interest_expense: pick(dre, |l| {
+            l.code == "3.06.02" && l.ds == "despesas financeiras"
+        })
+        .map(f64::abs),
+        buybacks: sum_top(dfc, |l| {
+            l.code.starts_with("6.03.")
+                && l.value < 0.0
+                && (l.ds.contains("tesouraria") || l.ds.contains("recompra"))
+        })
+        .map(f64::abs),
     }
 }
 
@@ -405,6 +431,14 @@ mod tests {
                 "3.11",
                 "Lucro/Prejuízo Consolidado do Período;120.0",
             ),
+            ("2", "ÚLTIMO", "3.04.01", "Despesas com Vendas;-70.0"),
+            (
+                "2",
+                "ÚLTIMO",
+                "3.04.02",
+                "Despesas Gerais e Administrativas;-30.0",
+            ),
+            ("2", "ÚLTIMO", "3.06.02", "Despesas Financeiras;-45.0"),
             // A superseded version must not leak in.
             (
                 "1",
@@ -449,6 +483,13 @@ mod tests {
             ("2", "ÚLTIMO", "6.02.01", "Imobilizado;-40.0"),
             ("2", "ÚLTIMO", "6.02.02", "Aquisição de intangível;-10.0"),
             ("2", "ÚLTIMO", "6.03.05", "Dividendos pagos;-25.0"),
+            ("2", "ÚLTIMO", "6.03.06", "Recompra de ações;-12.0"),
+            (
+                "2",
+                "ÚLTIMO",
+                "6.03.07",
+                "Alienação de ações em tesouraria;4.0",
+            ),
         ]);
         let bytes = zip(&[
             (
@@ -478,6 +519,13 @@ mod tests {
         assert_eq!(c.capex, Some(50_000.0));
         assert_eq!(c.dep_amort, Some(30_000.0));
         assert_eq!(c.dividends_paid, Some(25_000.0));
+        assert_eq!(c.sga, Some(100_000.0));
+        assert_eq!(c.interest_expense, Some(45_000.0));
+        assert_eq!(
+            c.buybacks,
+            Some(12_000.0),
+            "selling treasury shares isn't a buyback"
+        );
         assert_eq!(
             (f.shares_on, f.shares_pn),
             (990.0, 500.0),
