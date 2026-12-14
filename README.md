@@ -27,6 +27,10 @@ Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu co
 - **What to buy this month.** Set the mix you want (e.g. BOVA11 50%, HGLG11 30%) and type
   how much you'll invest: it goes to what is furthest below target, in whole shares,
   without selling anything.
+- **Stock screener (desktop).** Every liquid Brazilian stock scored on quality, value,
+  balance sheet, momentum, growth and low volatility against its own sector, from the CVM's
+  annual statements and B3 prices. Each score opens into the numbers behind it, with red
+  flags for distress and heavy debt. Public data only; numbers to study, not advice.
 - **Income tax (IR).** Assets on 31 December at cost, exempt and taxable income, and the
   monthly tax on sales: day trades, the R$ 20,000 stock exemption, losses carried forward
   and the DARF to pay, with its due date.

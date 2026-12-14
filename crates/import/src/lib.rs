@@ -10,6 +10,7 @@ use rust_decimal::Decimal;
 pub mod b3;
 pub mod cotahist;
 pub mod csv;
+pub mod cvm;
 pub mod ofx;
 
 #[derive(Debug, PartialEq, Eq)]

@@ -8,6 +8,7 @@ import {
   type LucideIcon,
   RefreshCw,
   Repeat,
+  ScanSearch,
   Settings,
   Sparkles,
   TrendingUp,
@@ -20,7 +21,7 @@ import { timeAgo } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-export type Page = "overview" | "transactions" | "budget" | "subscriptions" | "investments" | "accounts" | "assistant" | "settings";
+export type Page = "overview" | "transactions" | "budget" | "subscriptions" | "investments" | "accounts" | "screener" | "assistant" | "settings";
 
 export const NAV: [Page, string, LucideIcon][] = [
   ["overview", t("Home"), LayoutDashboard],
@@ -28,6 +29,7 @@ export const NAV: [Page, string, LucideIcon][] = [
   ["budget", t("Budget"), ChartPie],
   ["subscriptions", t("Subscriptions"), Repeat],
   ["investments", t("Investments"), TrendingUp],
+  ["screener", t("Screener"), ScanSearch],
   ["accounts", t("Accounts"), Landmark],
   ["assistant", t("Assistant"), Sparkles],
 ];

@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 mod ai;
 mod b3;
+mod screener;
 #[cfg(any(target_os = "android", all(test, unix)))]
 mod secrets;
 mod sync;
@@ -1283,7 +1284,8 @@ pub fn run() {
             b3::set_targets,
             ai::ai_chat,
             ai::set_ai_chat,
-            ai::ai_ask
+            ai::ai_ask,
+            screener::screener
         ])
         .run(tauri::generate_context!())
         .expect("error while running Jabuti");

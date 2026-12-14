@@ -266,6 +266,36 @@ export interface AiChat {
   access: AiLevel;
 }
 
+export type ScreenerFactor = "quality" | "value" | "risk" | "momentum" | "growth" | "low_risk";
+
+export interface ScreenerRow {
+  cnpj: string;
+  name: string;
+  sector: string;
+  ticker: string;
+  tickers: string[];
+  price: number;
+  price_date: string;
+  market_cap: number;
+  traded_avg: number;
+  /** End of the fiscal year of the filing used, and when the CVM received it. */
+  period_end: string;
+  received: string;
+  score: number;
+  rank: number;
+  /** 0-100: share of the list this company scores above. */
+  percentile: number;
+  factors: { key: ScreenerFactor; weight: number; z: number }[];
+  /** Ratios as fractions; `z` oriented so higher is better, null when there was no data. */
+  metrics: { key: string; factor: ScreenerFactor; value: number | null; z: number | null }[];
+  flags: { key: "distress" | "over_leverage"; severity: "veto" | "penalty" }[];
+}
+
+export interface Screen {
+  fetched: string | null;
+  rows: ScreenerRow[];
+}
+
 /** A change the assistant suggested; the app applies it only when the user taps Apply. */
 export type AiProposal =
   | { kind: "budget"; category_id: string; category: string; currency: string; amount: string; previous: string | null }
@@ -415,6 +445,7 @@ export const api = {
   setAiChat: (provider: AiProvider, model: string, key: string | null) =>
     invoke<void>("set_ai_chat", { provider, model, key }),
   aiAsk: (messages: AiMessage[]) => invoke<AiMessage[]>("ai_ask", { messages }),
+  screener: (refresh = false) => invoke<Screen>("screener", { refresh }),
   dashboard: (owner: string | null = null) => invoke<Dashboard>("dashboard", { owner }),
   setAccountOwner: (id: string, owner: string | null) => invoke<void>("set_account_owner", { id, owner }),
   loadDemoData: () => invoke<void>("load_demo_data"),

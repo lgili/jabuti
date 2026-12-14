@@ -1,0 +1,233 @@
+//! The stock screener's inputs: the CVM's annual filings and B3's daily price files,
+//! downloaded only when the user asks and kept as one JSON file beside the database.
+//! Public market data: nothing of the user's goes out, and nothing here is synced.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::Duration;
+
+use chrono::{Datelike, Local, NaiveDate};
+use jabuti_core::screener::{Company, PricePoint, Row, screen};
+use rust_decimal::prelude::ToPrimitive;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+use crate::b3::{download, fetch_day};
+use crate::err;
+
+const CVM: &str = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC";
+
+#[derive(Serialize, Deserialize)]
+struct Cache {
+    fetched: NaiveDate,
+    companies: Vec<Company>,
+    /// Code -> closes on the sampled days, oldest first.
+    prices: BTreeMap<String, Vec<PricePoint>>,
+}
+
+#[derive(Serialize)]
+pub struct Screen {
+    /// When the data was downloaded; `None` = never.
+    fetched: Option<NaiveDate>,
+    rows: Vec<Row>,
+}
+
+/// The scored list from the saved data; `refresh` downloads it again first (about 30 MB).
+#[tauri::command]
+pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = app
+            .path()
+            .app_data_dir()
+            .map_err(err)?
+            .join("screener.json");
+        let cache = if refresh {
+            let cache = fetch(Local::now().date_naive())?;
+            let tmp = path.with_extension("json.tmp");
+            std::fs::write(&tmp, serde_json::to_vec(&cache).map_err(err)?).map_err(err)?;
+            std::fs::rename(&tmp, &path).map_err(err)?;
+            Some(cache)
+        } else {
+            read(&path)
+        };
+        Ok(Screen {
+            fetched: cache.as_ref().map(|c| c.fetched),
+            rows: cache.map_or_else(Vec::new, |c| screen(&c.companies, &c.prices)),
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
+/// A missing or unreadable file (an older format, say) just means downloading again.
+fn read(path: &Path) -> Option<Cache> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+fn fetch(today: NaiveDate) -> Result<Cache, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(300)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let year = today.year();
+    let cvm_zip = |kind: &str, y: i32| {
+        let url = format!(
+            "{CVM}/{kind}/DADOS/{}_cia_aberta_{y}.zip",
+            kind.to_lowercase()
+        );
+        download(&agent, &url)
+    };
+
+    // The registration form is due by the end of May; before that, last year's is complete.
+    let fca_year = if today.month() >= 6 { year } else { year - 1 };
+    let fca = match cvm_zip("FCA", fca_year)? {
+        Some(z) => z,
+        None => cvm_zip("FCA", fca_year - 1)?.ok_or("The CVM has no registration file.")?,
+    };
+    let mut companies = jabuti_import::cvm::parse_fca(fca).map_err(err)?;
+
+    // Annual statements are due by the end of March; until May, last year's file is still
+    // filling up, so the year before fills the gaps.
+    let years = if today.month() >= 5 {
+        vec![year - 1]
+    } else {
+        vec![year - 1, year - 2]
+    };
+    let mut filings = BTreeMap::new();
+    for y in years {
+        let Some(zip) = cvm_zip("DFP", y)? else {
+            continue;
+        };
+        for (cnpj, f) in jabuti_import::cvm::parse_dfp(zip).map_err(err)? {
+            filings.entry(cnpj).or_insert(f);
+        }
+    }
+    if filings.is_empty() {
+        return Err("The CVM has no annual statements to read.".into());
+    }
+    for c in &mut companies {
+        c.filing = filings.remove(&c.cnpj);
+    }
+
+    let wanted: BTreeSet<&str> = companies
+        .iter()
+        .flat_map(|c| c.listings.iter().map(|l| l.code.as_str()))
+        .collect();
+    // Today and the last day of each of the 12 months before it.
+    let first = today.with_day(1).expect("day 1");
+    let days: Vec<NaiveDate> = std::iter::once(today)
+        .chain((0..12).map(|k| first - chrono::Months::new(k) - chrono::Days::new(1)))
+        .collect();
+    let files: Vec<Result<Vec<(String, PricePoint)>, String>> = std::thread::scope(|s| {
+        let handles: Vec<_> = days
+            .iter()
+            .map(|&day| {
+                let (agent, wanted) = (&agent, &wanted);
+                s.spawn(move || {
+                    let quotes = jabuti_import::cotahist::parse_zip_traded(&fetch_day(agent, day)?)
+                        .map_err(err)?;
+                    Ok(quotes
+                        .into_iter()
+                        .filter(|(q, _)| wanted.contains(q.code.as_str()))
+                        .map(|(q, traded)| {
+                            let point = PricePoint {
+                                date: q.date,
+                                close: q.close.to_f64().unwrap_or(f64::NAN),
+                                traded: traded.to_f64().unwrap_or(0.0),
+                            };
+                            (q.code, point)
+                        })
+                        .collect())
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err("price download failed".into()))
+            })
+            .collect()
+    });
+    let mut prices: BTreeMap<String, Vec<PricePoint>> = BTreeMap::new();
+    let mut latest = None;
+    for file in files {
+        for (code, point) in file? {
+            latest = latest.max(Some(point.date));
+            prices.entry(code).or_default().push(point);
+        }
+    }
+    for points in prices.values_mut() {
+        points.sort_by_key(|p| p.date);
+        points.dedup_by_key(|p| p.date);
+    }
+    // A code that didn't trade on the latest day has no current price.
+    prices.retain(|_, p| p.last().map(|p| p.date) == latest);
+    Ok(Cache {
+        fetched: today,
+        companies,
+        prices,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Downloads the real files (~30 MB) and prints the top of the list:
+    /// `JABUTI_SCREENER_OUT=/tmp/x.json cargo test -p jabuti-desktop real_screener -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_screener() {
+        let cache = fetch(Local::now().date_naive()).unwrap();
+        if let Ok(out) = std::env::var("JABUTI_SCREENER_OUT") {
+            std::fs::write(out, serde_json::to_vec(&cache).unwrap()).unwrap();
+        }
+        let rows = screen(&cache.companies, &cache.prices);
+        let with_filing = cache
+            .companies
+            .iter()
+            .filter(|c| c.filing.is_some())
+            .count();
+        println!(
+            "{} companies, {with_filing} with filings, {} codes priced, {} rows",
+            cache.companies.len(),
+            cache.prices.len(),
+            rows.len()
+        );
+        for r in rows.iter().take(15).chain(rows.iter().rev().take(5)) {
+            println!(
+                "{:>3} {:<7} {:>6.2} mcap {:>8.1}bi  {:<40} {:?}",
+                r.rank,
+                r.ticker,
+                r.score,
+                r.market_cap / 1e9,
+                r.sector.chars().take(40).collect::<String>(),
+                r.flags.iter().map(|f| f.key).collect::<Vec<_>>()
+            );
+        }
+        for t in ["PETR4", "VALE3", "ITUB4", "WEGE3", "TAEE11", "MGLU3"] {
+            if let Some(r) = rows.iter().find(|r| r.tickers.iter().any(|x| x == t)) {
+                let m: Vec<String> = r
+                    .metrics
+                    .iter()
+                    .map(|m| {
+                        format!(
+                            "{}={}",
+                            m.key,
+                            m.value.map_or("-".into(), |v| format!("{v:.3}"))
+                        )
+                    })
+                    .collect();
+                println!(
+                    "\n{t}: rank {} mcap {:.1}bi price {} | {}",
+                    r.rank,
+                    r.market_cap / 1e9,
+                    r.price,
+                    m.join(" ")
+                );
+            }
+        }
+    }
+}

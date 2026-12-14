@@ -12,24 +12,38 @@ use rust_decimal::Decimal;
 use crate::ImportError;
 
 pub fn parse_zip(bytes: &[u8]) -> Result<Vec<Quote>, ImportError> {
+    unzip(bytes).map(|t| parse(&t))
+}
+
+pub fn parse_zip_traded(bytes: &[u8]) -> Result<Vec<(Quote, Decimal)>, ImportError> {
+    unzip(bytes).map(|t| parse_traded(&t))
+}
+
+fn unzip(bytes: &[u8]) -> Result<Vec<u8>, ImportError> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| ImportError(format!("not a COTAHIST zip: {e}")))?;
     let mut text = Vec::new();
     zip.by_index(0)
         .and_then(|mut f| f.read_to_end(&mut text).map_err(Into::into))
         .map_err(|e| ImportError(format!("could not unzip COTAHIST: {e}")))?;
-    Ok(parse(&text))
+    Ok(text)
 }
 
 /// Spot-market closes (fractional, options and futures left out).
 pub fn parse(text: &[u8]) -> Vec<Quote> {
+    parse_traded(text).into_iter().map(|(q, _)| q).collect()
+}
+
+/// Like `parse`, with the value traded that day (BRL).
+pub fn parse_traded(text: &[u8]) -> Vec<(Quote, Decimal)> {
     text.split(|&b| b == b'\n')
-        .filter(|l| l.len() >= 121 && l.starts_with(b"01") && &l[24..27] == b"010")
+        .filter(|l| l.len() >= 188 && l.starts_with(b"01") && &l[24..27] == b"010")
         .filter_map(|l| {
             let field = |a: usize, b: usize| std::str::from_utf8(&l[a..b]).ok().map(str::trim);
             let date = NaiveDate::parse_from_str(field(2, 10)?, "%Y%m%d").ok()?;
             let cents: i64 = field(108, 121)?.parse().ok()?;
-            Some(Quote {
+            let traded: i64 = field(170, 188)?.parse().ok()?;
+            let quote = Quote {
                 code: field(12, 24)?.to_owned(),
                 date,
                 close: Decimal::new(cents, 2),
@@ -39,7 +53,8 @@ pub fn parse(text: &[u8]) -> Vec<Quote> {
                     "02" | "05" | "06" | "07" | "08" | "10" => AssetClass::Stock,
                     _ => AssetClass::Other,
                 },
-            })
+            };
+            Some((quote, Decimal::new(traded, 2)))
         })
         .collect()
 }
@@ -71,5 +86,7 @@ mod tests {
             ]
         );
         assert_eq!(q[0].date, NaiveDate::from_ymd_opt(2026, 12, 11).unwrap());
+        let traded = parse_traded(SAMPLE.as_bytes());
+        assert_eq!(traded[0].1.to_string(), "3429224490.00", "PETR4's VOLTOT");
     }
 }

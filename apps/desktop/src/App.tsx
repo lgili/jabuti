@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AssistantPage } from "@/components/assistant";
+import { ScreenerPage } from "@/components/screener";
 import { type Page, Sidebar, TabBar } from "@/components/shell";
 import { Card, CardContent } from "@/components/ui/card";
 import { notifyNew } from "@/lib/alerts";
@@ -20,7 +21,7 @@ import {
 } from "@/pages/pages";
 
 const PAGE_KEY = "jabuti.page";
-const PAGES: Page[] = ["overview", "transactions", "budget", "subscriptions", "investments", "accounts", "assistant", "settings"];
+const PAGES: Page[] = ["overview", "transactions", "budget", "subscriptions", "investments", "accounts", "screener", "assistant", "settings"];
 
 export default function App() {
   const [data, setData] = useState<Dashboard | null>(null);
@@ -151,6 +152,7 @@ export default function App() {
           {props && page === "subscriptions" && <SubscriptionsPage {...props} />}
           {props && page === "investments" && <InvestmentsPage {...props} />}
           {props && page === "accounts" && <AccountsPage {...props} />}
+          {props && page === "screener" && <ScreenerPage holdings={props.data.holdings} />}
           {page === "assistant" && <AssistantPage onChanged={refresh} />}
           {props && page === "settings" && <SettingsPage {...props} />}
         </div>

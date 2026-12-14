@@ -182,6 +182,11 @@ fn agent() -> ureq::Agent {
 /// The newest daily price file B3 published on or before `day` (holidays and weekends
 /// have none; today's appears in the evening).
 fn fetch_file(agent: &ureq::Agent, day: NaiveDate) -> Result<Vec<Quote>, String> {
+    jabuti_import::cotahist::parse_zip(&fetch_day(agent, day)?).map_err(err)
+}
+
+/// The zipped COTAHIST of the newest trading day on or before `day`.
+pub(crate) fn fetch_day(agent: &ureq::Agent, day: NaiveDate) -> Result<Vec<u8>, String> {
     for back in 0..8 {
         let day = day - Days::new(back);
         if matches!(day.weekday(), Weekday::Sat | Weekday::Sun) {
@@ -191,22 +196,29 @@ fn fetch_file(agent: &ureq::Agent, day: NaiveDate) -> Result<Vec<Quote>, String>
             "https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_D{}.ZIP",
             day.format("%d%m%Y")
         );
-        let mut res = agent.get(&url).call().map_err(err)?;
-        if res.status() == 404 {
-            continue;
+        if let Some(bytes) = download(agent, &url)? {
+            return Ok(bytes);
         }
-        if !res.status().is_success() {
-            return Err(format!("B3 price file: HTTP {}", res.status()));
-        }
-        let bytes = res
-            .body_mut()
-            .with_config()
-            .limit(50 * 1024 * 1024)
-            .read_to_vec()
-            .map_err(err)?;
-        return jabuti_import::cotahist::parse_zip(&bytes).map_err(err);
     }
     Err(format!("B3 has no price file for the week before {day}"))
+}
+
+/// The body of `url`, or `None` when the server has no such file.
+pub(crate) fn download(agent: &ureq::Agent, url: &str) -> Result<Option<Vec<u8>>, String> {
+    let mut res = agent.get(url).call().map_err(err)?;
+    if res.status() == 404 {
+        return Ok(None);
+    }
+    if !res.status().is_success() {
+        let host = url.split('/').nth(2).unwrap_or(url);
+        return Err(format!("{host}: HTTP {}", res.status()));
+    }
+    res.body_mut()
+        .with_config()
+        .limit(100 * 1024 * 1024)
+        .read_to_vec()
+        .map(Some)
+        .map_err(err)
 }
 
 /// Month-ends from the first trade until last month that have no price file stored yet.
