@@ -434,6 +434,7 @@ pub fn parse_fii(zips: Vec<Vec<u8>>) -> Result<Vec<Fund>, ImportError> {
             name: String::new(),
             ticker: String::new(),
             months: Vec::new(),
+            vacancy: None,
         });
         // Months come in date order: the latest report decides the name and listing.
         fund.name = g.get("Nome_Fundo_Classe").cloned().unwrap_or_default();
@@ -487,6 +488,67 @@ pub fn parse_fii(zips: Vec<Vec<u8>>) -> Result<Vec<Fund>, ImportError> {
     Ok(funds
         .into_values()
         .filter(|f| !f.ticker.is_empty() && !fiagro(f))
+        .collect())
+}
+
+/// Each fund's vacancy from the CVM's quarterly FII reports (`inf_trimestral_fii_YYYY.zip`):
+/// the empty share of its finished buildings for rent, weighted by area, in its latest
+/// quarter. CNPJ (digits) -> fraction (0.12 = 12%).
+pub fn parse_fii_vacancy(zips: Vec<Vec<u8>>) -> Result<BTreeMap<String, f64>, ImportError> {
+    /// Quarter, version, and each building's (area, vacancy).
+    type Filing = (NaiveDate, u32, Vec<(f64, f64)>);
+    // CNPJ -> its newest filing seen.
+    let mut latest: BTreeMap<String, Filing> = BTreeMap::new();
+    for bytes in zips {
+        let mut zip = open(bytes)?;
+        let year = year(&zip, "inf_trimestral_fii_geral_")?;
+        // The full name: "_imovel_" alone also matches the sold-buildings file.
+        for r in rows(&mut zip, &format!("inf_trimestral_fii_imovel_{year}.csv"))? {
+            if !r
+                .get("Classe")
+                .is_some_and(|c| c.starts_with("Imóveis para renda acabados"))
+            {
+                continue;
+            }
+            let (Some(cnpj), Some(quarter)) = (
+                r.get("CNPJ_Fundo_Classe").map(|c| digits(c)),
+                r.get("Data_Referencia").and_then(|d| date(d)),
+            ) else {
+                continue;
+            };
+            let version = r.get("Versao").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let Some(vacancy) = r
+                .get("Percentual_Vacancia")
+                .and_then(|v| number(v))
+                .filter(|v| (0.0..=1.0).contains(v))
+            else {
+                continue;
+            };
+            let area = r
+                .get("Area")
+                .and_then(|a| number(a))
+                .unwrap_or(0.0)
+                .max(0.0);
+            let entry = latest.entry(cnpj).or_insert((quarter, version, Vec::new()));
+            if (quarter, version) > (entry.0, entry.1) {
+                *entry = (quarter, version, Vec::new());
+            }
+            if (quarter, version) == (entry.0, entry.1) {
+                entry.2.push((area, vacancy));
+            }
+        }
+    }
+    Ok(latest
+        .into_iter()
+        .map(|(cnpj, (_, _, buildings))| {
+            let area: f64 = buildings.iter().map(|(a, _)| a).sum();
+            let vacancy = if area > 0.0 {
+                buildings.iter().map(|(a, v)| a * v).sum::<f64>() / area
+            } else {
+                buildings.iter().map(|(_, v)| v).sum::<f64>() / buildings.len() as f64
+            };
+            (cnpj, vacancy)
+        })
         .collect())
 }
 
@@ -727,6 +789,32 @@ mod tests {
         // September has no complement or balance rows: shares fall back to the general file.
         assert_eq!(f.months[0].shares, Some(1000.0));
         assert_eq!(f.months[0].nav_per_share, None);
+    }
+
+    #[test]
+    fn vacancy_is_weighted_by_area_in_the_latest_quarter() {
+        let head = "CNPJ_Fundo_Classe;Data_Referencia;Versao;Classe;Nome_Imovel;Area;Percentual_Vacancia\n";
+        let text = format!(
+            "{head}\
+            11.222.333/0001-44;2026-06-30;1;Imóveis para renda acabados;Galpão A;1000;0.5\n\
+            11.222.333/0001-44;2026-09-30;1;Imóveis para renda acabados;Galpão A;1000;0.4\n\
+            11.222.333/0001-44;2026-09-30;2;Imóveis para renda acabados;Galpão A;1000;0.3\n\
+            11.222.333/0001-44;2026-09-30;2;Imóveis para renda acabados;Galpão B;3000;0.1\n\
+            11.222.333/0001-44;2026-09-30;2;Imóveis para venda acabados;Loja;500;1\n\
+            55.666.777/0001-88;2026-09-30;1;Imóveis para renda acabados;Prédio;;0.2\n"
+        );
+        let z = zip(&[
+            ("inf_trimestral_fii_geral_2026.csv", "CNPJ_Fundo_Classe\n"),
+            ("inf_trimestral_fii_alienacao_imovel_2026.csv", head),
+            ("inf_trimestral_fii_imovel_2026.csv", &text),
+        ]);
+        let v = parse_fii_vacancy(vec![z]).unwrap();
+        // Version 2 of September: (1000 x 0.3 + 3000 x 0.1) / 4000; the shop for sale is out.
+        assert!((v["11222333000144"] - 0.15).abs() < 1e-9);
+        assert!(
+            (v["55666777000188"] - 0.2).abs() < 1e-9,
+            "no area: plain average"
+        );
     }
 
     /// The real monthly FII reports: `JABUTI_FII_DIR` holds inf_mensal_fii_YYYY.zip files.

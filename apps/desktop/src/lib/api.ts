@@ -306,7 +306,10 @@ export interface ScreenerRow {
   factors: { key: ScreenerFactor; weight: number; z: number }[];
   /** Ratios as fractions; `z` oriented so higher is better, null when there was no data. */
   metrics: { key: string; factor: ScreenerFactor; value: number | null; z: number | null }[];
-  flags: { key: "distress" | "manipulation" | "over_leverage" | "high_leverage"; severity: "veto" | "penalty" }[];
+  flags: {
+    key: "distress" | "manipulation" | "over_leverage" | "high_leverage" | "high_vacancy" | "dy_trap";
+    severity: "veto" | "penalty" | "warning";
+  }[];
 }
 
 export interface Screen {
@@ -319,6 +322,8 @@ export interface Screen {
   /** Real-estate funds (FIIs), scored against funds of the same kind (`sector`). */
   funds: ScreenerRow[];
   fund_ideas: string[];
+  /** The 10-year NTN-B real yield fund yields are compared with; null if it didn't download. */
+  real_rate: number | null;
 }
 
 /** A change the assistant suggested; the app applies it only when the user taps Apply. */

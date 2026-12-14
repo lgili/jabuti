@@ -18,6 +18,10 @@ use crate::b3::{download, fetch_day};
 use crate::{Db, err};
 
 const CVM: &str = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC";
+/// The Tesouro Direto's rate history (Tesouro Transparente), for the NTN-B's real yield.
+const TESOURO: &str = "https://www.tesourotransparente.gov.br/ckan/dataset/\
+    df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/\
+    download/PrecoTaxaTesouroDireto.csv";
 
 #[derive(Serialize, Deserialize)]
 struct Cache {
@@ -26,6 +30,9 @@ struct Cache {
     /// Listed real-estate funds (FIIs); none in a file saved before they were added.
     #[serde(default)]
     funds: Vec<Fund>,
+    /// The ~10-year NTN-B's real yield, what fund yields are compared with.
+    #[serde(default)]
+    real_rate: Option<f64>,
     /// Code -> closes on the sampled days, oldest first.
     prices: BTreeMap<String, Vec<PricePoint>>,
 }
@@ -41,6 +48,8 @@ pub struct Screen {
     ideas: Vec<String>,
     /// The real-estate funds (FIIs), scored against funds of the same kind.
     funds: Vec<Row>,
+    /// The NTN-B real yield fund yields were compared with.
+    real_rate: Option<f64>,
     fund_ideas: Vec<String>,
 }
 
@@ -76,6 +85,7 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
                 ideas: Vec::new(),
                 funds: Vec::new(),
                 fund_ideas: Vec::new(),
+                real_rate: None,
             });
         };
         let (rows, funds) = {
@@ -86,7 +96,7 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
                 }
                 _ => {
                     let rows = screen(&cache.companies, &cache.prices);
-                    let funds = screen_fiis(&cache.funds, &cache.prices);
+                    let funds = screen_fiis(&cache.funds, &cache.prices, cache.real_rate);
                     *memo = Some((cache.fetched, rows.clone(), funds.clone()));
                     (rows, funds)
                 }
@@ -107,6 +117,7 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
             magic_agreement: magic_agreement(&rows),
             ideas: diversifiers(&rows, &held, 4),
             fund_ideas: diversifiers(&funds, &held, 4),
+            real_rate: cache.real_rate,
             rows,
             funds,
         })
@@ -174,7 +185,25 @@ fn fetch(today: NaiveDate) -> Result<Cache, String> {
         );
         fii_zips.extend(download(&agent, &url)?);
     }
-    let funds = jabuti_import::cvm::parse_fii(fii_zips).map_err(err)?;
+    let mut funds = jabuti_import::cvm::parse_fii(fii_zips).map_err(err)?;
+    // Vacancy (quarterly reports) and the NTN-B rate refine the FII scores; without them
+    // the funds are still scored, so a failed download doesn't stop the update.
+    let mut quarterly = Vec::new();
+    for y in [year, year - 1] {
+        let url = format!(
+            "https://dados.cvm.gov.br/dados/FII/DOC/INF_TRIMESTRAL/DADOS/inf_trimestral_fii_{y}.zip"
+        );
+        quarterly.extend(download(&agent, &url).ok().flatten());
+    }
+    let vacancy = jabuti_import::cvm::parse_fii_vacancy(quarterly).unwrap_or_default();
+    for f in &mut funds {
+        f.vacancy = vacancy.get(&f.cnpj).copied();
+    }
+    let real_rate = download(&agent, TESOURO)
+        .ok()
+        .flatten()
+        .and_then(|csv| jabuti_import::tesouro::ntnb_10y(&csv))
+        .map(|(_, rate)| rate);
 
     let wanted: BTreeSet<&str> = companies
         .iter()
@@ -235,6 +264,7 @@ fn fetch(today: NaiveDate) -> Result<Cache, String> {
         fetched: today,
         companies,
         funds,
+        real_rate,
         prices,
     })
 }
@@ -243,7 +273,7 @@ fn fetch(today: NaiveDate) -> Result<Cache, String> {
 mod tests {
     use super::*;
 
-    /// Downloads the real files (~30 MB) and prints the top of the list:
+    /// Downloads the real files (~55 MB) and prints the top of the list:
     /// `JABUTI_SCREENER_OUT=/tmp/x.json cargo test -p jabuti-desktop real_screener -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -290,18 +320,27 @@ mod tests {
                 r.flags.iter().map(|f| f.key).collect::<Vec<_>>()
             );
         }
-        let funds = screen_fiis(&cache.funds, &cache.prices);
+        let funds = screen_fiis(&cache.funds, &cache.prices, cache.real_rate);
         let kinds: BTreeMap<&str, usize> = funds.iter().fold(BTreeMap::new(), |mut m, r| {
             *m.entry(r.sector.as_str()).or_default() += 1;
             m
         });
         println!(
-            "\n{} funds read, {} scored {kinds:?}, conviction {}, leverage flags {}",
+            "\n{} funds read, {} with vacancy, NTN-B {:?}, {} scored {kinds:?}, conviction {}",
             cache.funds.len(),
+            cache.funds.iter().filter(|f| f.vacancy.is_some()).count(),
+            cache.real_rate,
             funds.len(),
             funds.iter().filter(|r| r.conviction).count(),
-            funds.iter().filter(|r| !r.flags.is_empty()).count()
         );
+        for k in ["high_vacancy", "high_leverage", "dy_trap"] {
+            let hit: Vec<&str> = funds
+                .iter()
+                .filter(|r| r.flags.iter().any(|f| f.key == k))
+                .map(|r| r.ticker.as_str())
+                .collect();
+            println!("{k}: {hit:?}");
+        }
         for r in funds.iter().take(10) {
             println!(
                 "{:>3} {:8} {:6.2} {:14} {}",

@@ -12,6 +12,7 @@ pub mod cotahist;
 pub mod csv;
 pub mod cvm;
 pub mod ofx;
+pub mod tesouro;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ImportError(pub String);

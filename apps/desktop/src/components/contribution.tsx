@@ -2,7 +2,7 @@ import { BadgeCheck, Plus, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { FLAG } from "@/components/screener";
+import { FLAG, flagTone } from "@/components/screener";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api, type ContributionPlan, type PlanLine, type ScreenerRow } from "@/lib/api";
@@ -107,7 +107,7 @@ function Score({ r }: { r: ScreenerRow | undefined }) {
         {Math.round(r.percentile)}
       </span>
       {r.flags.map((f) => (
-        <span key={f.key} className="text-xs text-red-600 dark:text-red-400">
+        <span key={f.key} className={cn("text-xs", flagTone(f))}>
           {FLAG[f.key][0]}
         </span>
       ))}

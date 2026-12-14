@@ -175,6 +175,8 @@ pub enum Severity {
     /// Sent to the bottom of the list.
     Veto,
     Penalty,
+    /// Shown, but the score is left alone.
+    Warning,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -628,7 +630,8 @@ fn rank(list: Vec<Entry>, factors: &[FactorSpec]) -> Vec<Row> {
             *s = floor;
             *b = (floor, floor);
         } else {
-            let delta = PENALTY * c.flags.len() as f64;
+            let penalties = c.flags.iter().filter(|f| f.severity == Severity::Penalty);
+            let delta = PENALTY * penalties.count() as f64;
             *s -= delta;
             *b = (b.0 - delta, b.1 - delta);
         }

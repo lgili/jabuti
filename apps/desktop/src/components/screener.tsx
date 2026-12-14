@@ -75,7 +75,7 @@ const group = (s: string) => FUND_KIND[s] ?? s;
 
 const METRIC: Record<
   string,
-  [string, "pct" | "x" | "score" | "num" | "money" | "count"]
+  [string, "pct" | "x" | "score" | "num" | "money" | "count" | "z"]
 > = {
   roic: [t("Return on invested capital"), "pct"],
   piotroski_f: [t("Piotroski F-Score"), "score"],
@@ -95,7 +95,12 @@ const METRIC: Record<
   earnings_growth: [t("Earnings growth"), "pct"],
   volatility: [t("Volatility (annualized)"), "pct"],
   price_to_nav: [t("Price / net asset value (P/VP)"), "num"],
-  dividend_yield: [t("Dividend yield, last 12 months"), "pct"],
+  dy_vs_history: [
+    t("Latest payout yield vs its own 12 months (deviations)"),
+    "z",
+  ],
+  yield_spread: [t("Dividend yield, last 12 months"), "pct"],
+  vacancy: [t("Vacancy (empty area of its rented buildings)"), "pct"],
   payout_stability: [
     t("Steadiness of monthly payouts (1 = always the same)"),
     "num",
@@ -131,7 +136,23 @@ export const FLAG: Record<
     t("High leverage"),
     t("Liabilities above 40% of assets: one point off the score."),
   ],
+  high_vacancy: [
+    t("High vacancy"),
+    t("Over 15% of its rented area is empty: one point off the score."),
+  ],
+  dy_trap: [
+    t("Yield spike"),
+    t(
+      "The latest payout yield is far above the fund's own history: it may be a one-off or a falling price. The score is left alone.",
+    ),
+  ],
 };
+
+/** Red for flags that cost points, amber for a warning that doesn't. */
+export const flagTone = (f: ScreenerRow["flags"][number]) =>
+  f.severity === "warning"
+    ? "text-amber-600 dark:text-amber-400"
+    : "text-red-600 dark:text-red-400";
 
 const ALL = "__all";
 const LIMIT = 50;
@@ -152,6 +173,8 @@ function metricValue(key: string, v: number | null): string {
   if (kind === "x")
     return `${v.toLocaleString(locale, { maximumFractionDigits: 1 })}×`;
   if (kind === "score") return `${v}/9`;
+  if (kind === "z")
+    return `${v.toLocaleString(locale, { maximumFractionDigits: 1, signDisplay: "exceptZero" })} σ`;
   return v.toLocaleString(locale, { maximumFractionDigits: 2 });
 }
 
@@ -187,7 +210,15 @@ function ZBar({ z, label }: { z: number; label: string }) {
   );
 }
 
-function Details({ r, kind }: { r: ScreenerRow; kind: Kind }) {
+function Details({
+  r,
+  kind,
+  realRate,
+}: {
+  r: ScreenerRow;
+  kind: Kind;
+  realRate: number | null;
+}) {
   const when = {
     period: formatFullDate(r.period_end),
     received: formatFullDate(r.received),
@@ -230,7 +261,7 @@ function Details({ r, kind }: { r: ScreenerRow; kind: Kind }) {
         </p>
       )}
       {r.flags.map((f) => (
-        <p key={f.key} className="text-red-600 dark:text-red-400">
+        <p key={f.key} className={flagTone(f)}>
           {FLAG[f.key][1]}
         </p>
       ))}
@@ -247,15 +278,22 @@ function Details({ r, kind }: { r: ScreenerRow; kind: Kind }) {
               .filter((m) => m.factor === f.key)
               .map((m) => {
                 const [text, tone] = peers(m.z);
+                // The spread is scored; the yield itself is what people know.
+                const spread = m.key === "yield_spread" && realRate !== null;
+                const label = spread
+                  ? t("Dividend yield, last 12 months, vs NTN-B {rate}", {
+                      rate: formatPercent(realRate * 100),
+                    })
+                  : (METRIC[m.key]?.[0] ?? m.key);
+                const value =
+                  spread && m.value !== null
+                    ? `${formatPercent((m.value + realRate) * 100)} (${formatPercent(m.value * 100, true)})`
+                    : metricValue(m.key, m.value);
                 return (
                   <div key={m.key} className="flex justify-between gap-3">
-                    <span className="text-muted-foreground">
-                      {METRIC[m.key]?.[0] ?? m.key}
-                    </span>
+                    <span className="text-muted-foreground">{label}</span>
                     <span className="text-right whitespace-nowrap">
-                      <span className="tabular-nums">
-                        {metricValue(m.key, m.value)}
-                      </span>{" "}
+                      <span className="tabular-nums">{value}</span>{" "}
                       <span className={cn("text-xs", tone)}>{text}</span>
                     </span>
                   </div>
@@ -387,7 +425,7 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
             </p>
             <p className="text-muted-foreground text-sm">
               {t(
-                "The first download is about 35 MB and takes a minute. Nothing about you is sent.",
+                "The first download is about 55 MB and takes a minute. Nothing about you is sent.",
               )}
             </p>
             <Button onClick={download} disabled={busy}>
@@ -674,7 +712,7 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
                               <Badge
                                 key={f.key}
                                 variant="outline"
-                                className="border-red-500/50 text-red-600 dark:text-red-400"
+                                className={cn("border-current/50", flagTone(f))}
                               >
                                 {FLAG[f.key][0]}
                               </Badge>
@@ -703,7 +741,9 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
                         aria-hidden
                       />
                     </button>
-                    {isOpen && <Details r={r} kind={kind} />}
+                    {isOpen && (
+                      <Details r={r} kind={kind} realRate={screen.real_rate} />
+                    )}
                   </div>
                 );
               })}

@@ -48,6 +48,10 @@ pub struct Fund {
     pub ticker: String,
     /// Oldest first.
     pub months: Vec<FundMonth>,
+    /// Share of the rented buildings' area that is empty, from the latest quarterly
+    /// report; none for funds without finished buildings for rent.
+    #[serde(default)]
+    pub vacancy: Option<f64>,
 }
 
 /// Average value traded per sampled day below which a fund is left out (BRL).
@@ -55,17 +59,26 @@ pub const MIN_TRADED: f64 = 500_000.0;
 /// Fewer months than this in the last year and the yield and its stability aren't measured.
 const MIN_MONTHS: usize = 6;
 
-/// Quantfólio's FII weights (they sum to 1).
+/// Quantfólio's FII weights (they sum to 1). Its recurring-income ratio has no CVM source;
+/// the NAV's change stands in for it (a fund paying out of capital shrinks its NAV).
 const FACTORS: &[FactorSpec] = &[
     FactorSpec {
         key: "valuation",
         weight: 0.35,
-        metrics: &[("price_to_nav", Lower), ("dividend_yield", Higher)],
+        metrics: &[
+            ("price_to_nav", Lower),
+            ("dy_vs_history", Higher),
+            ("yield_spread", Higher),
+        ],
     },
     FactorSpec {
         key: "income_quality",
         weight: 0.30,
-        metrics: &[("payout_stability", Higher), ("nav_change", Higher)],
+        metrics: &[
+            ("payout_stability", Higher),
+            ("nav_change", Higher),
+            ("vacancy", Lower),
+        ],
     },
     FactorSpec {
         key: "liquidity",
@@ -95,7 +108,45 @@ pub fn kind(m: &FundMonth) -> &'static str {
     }
 }
 
-fn metrics(f: &Fund, price: f64, traded: f64) -> BTreeMap<&'static str, f64> {
+/// z of the latest value against the series itself (> 0 = above normal); quantfolio's
+/// `zscore_latest`. Needs `MIN_MONTHS` points.
+fn z_latest(x: &[f64]) -> f64 {
+    if x.len() < MIN_MONTHS {
+        return f64::NAN;
+    }
+    let n = x.len() as f64;
+    let mean = x.iter().sum::<f64>() / n;
+    let sd = (x.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n).sqrt();
+    if sd == 0.0 {
+        0.0
+    } else {
+        (x[x.len() - 1] - mean) / sd
+    }
+}
+
+/// Vacancy of a fund that owns buildings. Paper funds' buildings are repossessed collateral.
+fn vacancy(f: &Fund, paid: &[f64]) -> f64 {
+    let Some(v) = f.vacancy else { return f64::NAN };
+    let kind = f.months.last().map_or("paper", kind);
+    if kind != "brick" && kind != "hybrid" {
+        return f64::NAN;
+    }
+    // shortcut: some shopping funds file their occupancy in the vacancy field (0.97); a
+    // fund 80%+ empty that still pays out is read as occupancy. Drop it once the CVM checks.
+    if v > 0.8 && !paid.is_empty() {
+        1.0 - v
+    } else {
+        v
+    }
+}
+
+fn metrics(
+    f: &Fund,
+    points: &[PricePoint],
+    traded: f64,
+    real_rate: Option<f64>,
+) -> BTreeMap<&'static str, f64> {
+    let price = points.last().map_or(f64::NAN, |p| p.close);
     let last = f.months.last().expect("checked by the caller");
     let start = last.month - chrono::Months::new(11);
     let year: Vec<&FundMonth> = f.months.iter().filter(|m| m.month >= start).collect();
@@ -104,11 +155,20 @@ fn metrics(f: &Fund, price: f64, traded: f64) -> BTreeMap<&'static str, f64> {
     // Paid per share each month: what was payable at the month's end or, for funds that
     // pay before it, the reported yield on the NAV. Zero or negative means not reported.
     let positive = |x: Option<f64>| x.filter(|p| p.is_finite() && *p > 0.0);
-    let paid: Vec<f64> = year
+    let payout = |m: &FundMonth| {
+        positive(m.payable.zip(m.shares).map(|(p, s)| p / s))
+            .or_else(|| positive(m.dividend_yield.zip(m.nav_per_share).map(|(d, n)| d * n)))
+    };
+    let paid: Vec<f64> = year.iter().filter_map(|m| payout(m)).collect();
+    // Each month's payout on that month's closing price (the sampled day in the month).
+    let monthly_yield: Vec<f64> = year
         .iter()
         .filter_map(|m| {
-            positive(m.payable.zip(m.shares).map(|(p, s)| p / s))
-                .or_else(|| positive(m.dividend_yield.zip(m.nav_per_share).map(|(d, n)| d * n)))
+            let close = points
+                .iter()
+                .rfind(|p| p.date >= m.month && p.date < m.month + chrono::Months::new(1))?
+                .close;
+            Some(payout(m)? / close).filter(|y| y.is_finite())
         })
         .collect();
     let n = paid.len() as f64;
@@ -136,6 +196,10 @@ fn metrics(f: &Fund, price: f64, traded: f64) -> BTreeMap<&'static str, f64> {
     BTreeMap::from([
         ("price_to_nav", price / g(last.nav_per_share)),
         ("dividend_yield", dividend_yield),
+        ("dy_vs_history", z_latest(&monthly_yield)),
+        // Without the NTN-B rate the spread is the yield itself: the same order in a group.
+        ("yield_spread", dividend_yield - real_rate.unwrap_or(0.0)),
+        ("vacancy", vacancy(f, &paid)),
         ("payout_stability", payout_stability),
         ("nav_change", nav_change),
         ("traded", traded),
@@ -152,8 +216,13 @@ fn metrics(f: &Fund, price: f64, traded: f64) -> BTreeMap<&'static str, f64> {
     ])
 }
 
-/// The scored list of listed funds that trade enough, best first.
-pub fn screen_fiis(funds: &[Fund], prices: &BTreeMap<String, Vec<PricePoint>>) -> Vec<Row> {
+/// The scored list of listed funds that trade enough, best first. `real_rate` is the
+/// NTN-B's real yield (0.07 = 7% a year), what a fund's yield is compared with.
+pub fn screen_fiis(
+    funds: &[Fund],
+    prices: &BTreeMap<String, Vec<PricePoint>>,
+    real_rate: Option<f64>,
+) -> Vec<Row> {
     // Two registrations can share a ticker (a fund and its class after CVM 175): keep the
     // one with more holders.
     let mut by_ticker: BTreeMap<&str, &Fund> = BTreeMap::new();
@@ -180,13 +249,17 @@ pub fn screen_fiis(funds: &[Fund], prices: &BTreeMap<String, Vec<PricePoint>>) -
         if traded < MIN_TRADED || market_cap.is_nan() || market_cap <= 0.0 {
             continue;
         }
-        let raw = metrics(f, last_price.close, traded);
+        let raw = metrics(f, points, traded, real_rate);
+        // Quantfólio's FII red flags.
         let mut flags = Vec::new();
-        if raw["leverage"] > 0.40 {
-            flags.push(Flag {
-                key: "high_leverage",
-                severity: Severity::Penalty,
-            });
+        for (key, fired, severity) in [
+            ("high_vacancy", raw["vacancy"] > 0.15, Severity::Penalty),
+            ("high_leverage", raw["leverage"] > 0.40, Severity::Penalty),
+            ("dy_trap", raw["dy_vs_history"] > 2.5, Severity::Warning),
+        ] {
+            if fired {
+                flags.push(Flag { key, severity });
+            }
         }
         entries.push(Entry {
             cnpj: f.cnpj.clone(),
@@ -235,6 +308,7 @@ mod tests {
             name: format!("Fund {i}"),
             ticker: format!("FD{i:02}11"),
             months,
+            vacancy: None,
         }
     }
 
@@ -250,6 +324,16 @@ mod tests {
                 (f.ticker.clone(), vec![p])
             })
             .collect()
+    }
+
+    #[test]
+    fn a_yield_far_above_its_own_history_stands_out() {
+        let mut x = vec![0.01; 9];
+        x.push(0.03);
+        // Mean 0.012, standard deviation 0.006: the last month is 3 deviations up.
+        assert!((z_latest(&x) - 3.0).abs() < 1e-9);
+        assert!(z_latest(&x[..5]).is_nan(), "too few months");
+        assert_eq!(z_latest(&[0.01; 8]), 0.0);
     }
 
     #[test]
@@ -279,7 +363,9 @@ mod tests {
             m.payable = Some(0.0);
             m.dividend_yield = Some(0.0072);
         }
-        let rows = screen_fiis(&funds, &prices(&funds, 90.0));
+        funds[2].vacancy = Some(0.2);
+        funds[3].vacancy = Some(0.97); // occupancy filed as vacancy
+        let rows = screen_fiis(&funds, &prices(&funds, 90.0), Some(0.06));
         assert_eq!(rows.len(), 6);
         let row = |t: &str| rows.iter().find(|r| r.ticker == t).unwrap();
         let metric = |t: &str, k: &str| {
@@ -292,14 +378,18 @@ mod tests {
                 .unwrap()
         };
         // 1.2 and 1.3 alternating: 1.25 a month, 15 a year on a price of 90.
-        assert!((metric("FD0011", "dividend_yield") - 15.0 / 90.0).abs() < 1e-9);
+        // The spread over a 6% NTN-B.
+        assert!((metric("FD0011", "yield_spread") - (15.0 / 90.0 - 0.06)).abs() < 1e-9);
         assert!((metric("FD0011", "price_to_nav") - 0.9).abs() < 1e-9);
-        assert!((metric("FD0111", "dividend_yield") - 0.72 * 12.0 / 90.0).abs() < 1e-9);
+        assert!((metric("FD0111", "yield_spread") - (0.72 * 12.0 / 90.0 - 0.06)).abs() < 1e-9);
         assert!((metric("FD0511", "leverage") - 0.5).abs() < 1e-9);
         assert_eq!(rows[0].ticker, "FD0011");
         assert_eq!(rows[0].sector, "brick");
         assert_eq!(row("FD0511").flags[0].key, "high_leverage");
         assert!(row("FD0111").flags.is_empty());
+        assert_eq!(row("FD0211").flags[0].key, "high_vacancy");
+        assert!((metric("FD0211", "vacancy") - 0.2).abs() < 1e-9);
+        assert!((metric("FD0311", "vacancy") - 0.03).abs() < 1e-9);
         assert!(rows.iter().all(|r| r.magic_rank.is_none()));
     }
 
@@ -312,10 +402,18 @@ mod tests {
         funds.push(twin);
         let mut p = prices(&funds, 95.0);
         p.get_mut("FD0211").unwrap()[0].traded = 10_000.0;
-        let rows = screen_fiis(&funds, &p);
+        funds[1].vacancy = Some(0.5); // collateral it took back: not a paper fund's vacancy
+        let rows = screen_fiis(&funds, &p, None);
         let tickers: Vec<&str> = rows.iter().map(|r| r.ticker.as_str()).collect();
         assert_eq!(tickers.len(), 2, "{tickers:?}");
         assert!(!tickers.contains(&"FD0211"));
         assert!(rows.iter().any(|r| r.name == "Fund 9"));
+        let paper = rows.iter().find(|r| r.ticker == "FD0111").unwrap();
+        assert!(
+            paper
+                .metrics
+                .iter()
+                .any(|m| m.key == "vacancy" && m.value.is_none())
+        );
     }
 }
