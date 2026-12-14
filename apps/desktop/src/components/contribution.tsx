@@ -196,7 +196,7 @@ export function Contribution({ owner, version }: { owner: string | null; version
   useEffect(() => {
     api
       .screener()
-      .then((s) => setScores(new Map(s.rows.flatMap((r) => r.tickers.map((c) => [c, r] as const)))))
+      .then((s) => setScores(new Map([...s.rows, ...s.funds].flatMap((r) => r.tickers.map((c) => [c, r] as const)))))
       .catch(() => {});
   }, []);
 

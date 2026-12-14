@@ -11,6 +11,7 @@ use std::io::{Cursor, Read};
 
 use chrono::NaiveDate;
 use jabuti_core::categories::normalize;
+use jabuti_core::screener::fii::{Fund, FundMonth};
 use jabuti_core::screener::{Company, Filing, Financials, Listing, ShareKind};
 
 use crate::ImportError;
@@ -375,6 +376,120 @@ pub fn parse_fca(bytes: Vec<u8>) -> Result<Vec<Company>, ImportError> {
         .collect())
 }
 
+/// Listed funds from the CVM's monthly FII reports (`inf_mensal_fii_YYYY.zip`, one per
+/// year; pass several for more history). The ticker comes from the ISIN: BRHGLGCTF004 is
+/// HGLG11. A fund is listed when its latest report says it trades on the exchange.
+pub fn parse_fii(zips: Vec<Vec<u8>>) -> Result<Vec<Fund>, ImportError> {
+    type Key = (String, NaiveDate);
+    // The newest version of each fund's month, per file.
+    fn newest(rows: Vec<BTreeMap<String, String>>) -> BTreeMap<Key, BTreeMap<String, String>> {
+        let mut out: BTreeMap<Key, BTreeMap<String, String>> = BTreeMap::new();
+        for r in rows {
+            let (Some(cnpj), Some(month)) = (
+                r.get("CNPJ_Fundo_Classe").map(|c| digits(c)),
+                r.get("Data_Referencia").and_then(|d| date(d)),
+            ) else {
+                continue;
+            };
+            let version = |r: &BTreeMap<String, String>| {
+                r.get("Versao")
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(0)
+            };
+            let key = (cnpj, month);
+            if out.get(&key).is_none_or(|o| version(&r) >= version(o)) {
+                out.insert(key, r);
+            }
+        }
+        out
+    }
+    let mut general = BTreeMap::new();
+    let mut complement = BTreeMap::new();
+    let mut balance = BTreeMap::new();
+    for bytes in zips {
+        let mut zip = open(bytes)?;
+        let year = year(&zip, "inf_mensal_fii_geral_")?;
+        general.extend(newest(rows(&mut zip, &format!("_geral_{year}.csv"))?));
+        complement.extend(newest(rows(&mut zip, &format!("_complemento_{year}.csv"))?));
+        balance.extend(newest(rows(
+            &mut zip,
+            &format!("_ativo_passivo_{year}.csv"),
+        )?));
+    }
+    let empty = BTreeMap::new();
+    let mut funds: BTreeMap<String, Fund> = BTreeMap::new();
+    for ((cnpj, month), g) in &general {
+        let c = complement.get(&(cnpj.clone(), *month)).unwrap_or(&empty);
+        let b = balance.get(&(cnpj.clone(), *month)).unwrap_or(&empty);
+        let num = |r: &BTreeMap<String, String>, k: &str| r.get(k).and_then(|v| number(v));
+        let sum = |keys: &[&str]| keys.iter().filter_map(|k| num(b, k)).sum::<f64>();
+        let ticker = g
+            .get("Codigo_ISIN")
+            .filter(|i| i.starts_with("BR") && i.get(6..9) == Some("CTF"))
+            .and_then(|i| i.get(2..6))
+            .filter(|t| t.chars().all(|c| c.is_ascii_alphabetic()))
+            .map(|t| format!("{}11", t.to_uppercase()));
+        let fund = funds.entry(cnpj.clone()).or_insert_with(|| Fund {
+            cnpj: cnpj.clone(),
+            name: String::new(),
+            ticker: String::new(),
+            months: Vec::new(),
+        });
+        // Months come in date order: the latest report decides the name and listing.
+        fund.name = g.get("Nome_Fundo_Classe").cloned().unwrap_or_default();
+        fund.ticker = match (
+            g.get("Mercado_Negociacao_Bolsa").map(String::as_str),
+            ticker,
+        ) {
+            (Some("S"), Some(t)) => t,
+            _ => String::new(),
+        };
+        fund.months.push(FundMonth {
+            month: *month,
+            received: g
+                .get("Data_Entrega")
+                .and_then(|d| date(d))
+                .unwrap_or(*month),
+            nav_per_share: num(c, "Valor_Patrimonial_Cotas"),
+            shares: num(c, "Cotas_Emitidas").or_else(|| num(g, "Quantidade_Cotas_Emitidas")),
+            holders: num(c, "Total_Numero_Cotistas"),
+            assets: num(c, "Valor_Ativo"),
+            liabilities: num(b, "Total_Passivo"),
+            payable: num(b, "Rendimentos_Distribuir"),
+            dividend_yield: num(c, "Percentual_Dividend_Yield_Mes"),
+            nav_return: num(c, "Percentual_Rentabilidade_Patrimonial_Mes"),
+            admin_fee: num(c, "Percentual_Despesas_Taxa_Administracao"),
+            buildings: sum(&[
+                "Direitos_Bens_Imoveis",
+                "Acoes_Sociedades_Atividades_FII",
+                "Cotas_Sociedades_Atividades_FII",
+            ]),
+            paper: sum(&[
+                "CRI",
+                "CRI_CRA",
+                "LCI",
+                "LCI_LCA",
+                "LIG",
+                "Letras_Hipotecarias",
+                "Debentures",
+                "Notas_Promissorias",
+                "Certificados_Deposito_Valores_Mobiliarios",
+                "Cedulas_Debentures",
+            ]),
+            funds: sum(&["FII"]),
+        });
+    }
+    // Agribusiness funds (Fiagros) file the same report but aren't real-estate funds.
+    let fiagro = |f: &Fund| {
+        let name = f.name.to_uppercase();
+        name.contains("FIAGRO") || name.contains("CADEIAS PROD")
+    };
+    Ok(funds
+        .into_values()
+        .filter(|f| !f.ticker.is_empty() && !fiagro(f))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,6 +686,76 @@ mod tests {
                 ("ACME11", ShareKind::Unit)
             ]
         );
+    }
+
+    #[test]
+    fn reads_listed_funds_from_the_monthly_reports() {
+        let general = "Tipo_Fundo_Classe;CNPJ_Fundo_Classe;Data_Referencia;Versao;Data_Entrega;Nome_Fundo_Classe;Codigo_ISIN;Quantidade_Cotas_Emitidas;Mercado_Negociacao_Bolsa\n\
+            Classe;11.222.333/0001-44;2026-09-01;1;2026-10-10;LOG FII;BRLOGGCTF004;1000;S\n\
+            Classe;11.222.333/0001-44;2026-10-01;1;2026-11-10;LOG FII;BRLOGGCTF004;1000;S\n\
+            Classe;11.222.333/0001-44;2026-10-01;2;2026-11-20;LOG FII LOGÍSTICA;BRLOGGCTF004;1000;S\n\
+            Classe;55.666.777/0001-88;2026-10-01;1;2026-11-10;PRIVADO FII;BRPRIVCTF001;10;N\n\
+            Classe;99.888.777/0001-66;2026-10-01;1;2026-11-10;AGRO CRÉDITO FIAGRO;BRAGROCTF001;10;S\n";
+        let complement = "CNPJ_Fundo_Classe;Data_Referencia;Versao;Total_Numero_Cotistas;Valor_Ativo;Cotas_Emitidas;Valor_Patrimonial_Cotas;Percentual_Despesas_Taxa_Administracao;Percentual_Rentabilidade_Patrimonial_Mes;Percentual_Dividend_Yield_Mes\n\
+            11.222.333/0001-44;2026-10-01;2;5000;200000;1000;150.5;0.0008;0.001;7.5E-03\n";
+        let balance = "CNPJ_Fundo_Classe;Data_Referencia;Versao;Direitos_Bens_Imoveis;Acoes_Sociedades_Atividades_FII;CRI;LCI;FII;Rendimentos_Distribuir;Total_Passivo\n\
+            11.222.333/0001-44;2026-10-01;2;150000;10000;5000;;2000;1150;30000\n";
+        let z = zip(&[
+            ("inf_mensal_fii_geral_2026.csv", general),
+            ("inf_mensal_fii_complemento_2026.csv", complement),
+            ("inf_mensal_fii_ativo_passivo_2026.csv", balance),
+        ]);
+        let funds = parse_fii(vec![z]).unwrap();
+        assert_eq!(
+            funds.len(),
+            1,
+            "the unlisted fund and the Fiagro are left out"
+        );
+        let f = &funds[0];
+        assert_eq!(f.ticker, "LOGG11");
+        assert_eq!(f.cnpj, "11222333000144");
+        assert_eq!(f.name, "LOG FII LOGÍSTICA");
+        assert_eq!(f.months.len(), 2);
+        let m = &f.months[1];
+        assert_eq!(m.received, NaiveDate::from_ymd_opt(2026, 11, 20).unwrap());
+        assert_eq!(m.nav_per_share, Some(150.5));
+        assert_eq!(m.payable, Some(1150.0));
+        assert_eq!(m.dividend_yield, Some(0.0075));
+        assert_eq!(m.holders, Some(5000.0));
+        assert_eq!(m.liabilities, Some(30000.0));
+        assert_eq!((m.buildings, m.paper, m.funds), (160000.0, 5000.0, 2000.0));
+        // September has no complement or balance rows: shares fall back to the general file.
+        assert_eq!(f.months[0].shares, Some(1000.0));
+        assert_eq!(f.months[0].nav_per_share, None);
+    }
+
+    /// The real monthly FII reports: `JABUTI_FII_DIR` holds inf_mensal_fii_YYYY.zip files.
+    /// `cargo test -p jabuti-import real_fii -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_fii_files() {
+        let dir = std::env::var("JABUTI_FII_DIR").expect("set JABUTI_FII_DIR");
+        let zips: Vec<Vec<u8>> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "zip"))
+            .map(|p| std::fs::read(p).unwrap())
+            .collect();
+        let funds = parse_fii(zips).unwrap();
+        println!("{} listed funds", funds.len());
+        for t in ["HGLG11", "KNCR11", "MXRF11", "HFOF11"] {
+            let f = funds.iter().find(|f| f.ticker == t).unwrap();
+            let m = f.months.last().unwrap();
+            println!(
+                "{t} {} months, last {} kind {} nav {:?} payable {:?} holders {:?}",
+                f.months.len(),
+                m.month,
+                jabuti_core::screener::fii::kind(m),
+                m.nav_per_share,
+                m.payable,
+                m.holders
+            );
+        }
     }
 
     /// Checks the parsers on the real public files: `JABUTI_CVM_DIR` must hold

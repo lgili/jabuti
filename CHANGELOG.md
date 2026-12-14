@@ -21,6 +21,10 @@
 - Tied to your portfolio: the monthly contribution shows each stock's screener score and
   red flags, and the screener suggests up to four stocks you don't hold, from the sectors
   you hold least of (high conviction first, no red flags, at most two per sector).
+- Real-estate funds (FIIs): a second tab scores every listed FII trading over R$ 500
+  thousand a day against funds of its kind (brick, paper, fund of funds, hybrid), from the
+  CVM's monthly reports: price to NAV, 12-month yield, payout steadiness, NAV change,
+  liquidity, holders, leverage and admin fee. FII scores also show in the contribution plan.
 
 ## [0.4.0]
 

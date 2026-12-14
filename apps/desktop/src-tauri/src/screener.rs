@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate};
+use jabuti_core::screener::fii::{Fund, screen_fiis};
 use jabuti_core::screener::{Company, PricePoint, Row, diversifiers, magic_agreement, screen};
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,9 @@ const CVM: &str = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC";
 struct Cache {
     fetched: NaiveDate,
     companies: Vec<Company>,
+    /// Listed real-estate funds (FIIs); none in a file saved before they were added.
+    #[serde(default)]
+    funds: Vec<Fund>,
     /// Code -> closes on the sampled days, oldest first.
     prices: BTreeMap<String, Vec<PricePoint>>,
 }
@@ -35,11 +39,16 @@ pub struct Screen {
     magic_agreement: Option<f64>,
     /// Tickers of stocks not held that would spread the portfolio, best first.
     ideas: Vec<String>,
+    /// The real-estate funds (FIIs), scored against funds of the same kind.
+    funds: Vec<Row>,
+    fund_ideas: Vec<String>,
 }
 
 /// The last scoring, so the contribution card can ask again without redoing the 500
 /// resamples. Keyed by the download date; a refresh replaces it.
-static SCORED: Mutex<Option<(NaiveDate, Vec<Row>)>> = Mutex::new(None);
+/// Download date, stocks, funds.
+type Scored = (NaiveDate, Vec<Row>, Vec<Row>);
+static SCORED: Mutex<Option<Scored>> = Mutex::new(None);
 
 /// The scored list from the saved data; `refresh` downloads it again first (about 30 MB).
 #[tauri::command]
@@ -65,16 +74,21 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
                 rows: Vec::new(),
                 magic_agreement: None,
                 ideas: Vec::new(),
+                funds: Vec::new(),
+                fund_ideas: Vec::new(),
             });
         };
-        let rows = {
+        let (rows, funds) = {
             let mut memo = SCORED.lock().map_err(err)?;
             match memo.as_ref() {
-                Some((date, rows)) if *date == cache.fetched && !refresh => rows.clone(),
+                Some((date, rows, funds)) if *date == cache.fetched && !refresh => {
+                    (rows.clone(), funds.clone())
+                }
                 _ => {
                     let rows = screen(&cache.companies, &cache.prices);
-                    *memo = Some((cache.fetched, rows.clone()));
-                    rows
+                    let funds = screen_fiis(&cache.funds, &cache.prices);
+                    *memo = Some((cache.fetched, rows.clone(), funds.clone()));
+                    (rows, funds)
                 }
             }
         };
@@ -92,7 +106,9 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
             fetched: Some(cache.fetched),
             magic_agreement: magic_agreement(&rows),
             ideas: diversifiers(&rows, &held, 4),
+            fund_ideas: diversifiers(&funds, &held, 4),
             rows,
+            funds,
         })
     })
     .await
@@ -150,9 +166,20 @@ fn fetch(today: NaiveDate) -> Result<Cache, String> {
         c.filing = filings.remove(&c.cnpj);
     }
 
+    // Monthly FII reports: this year's and last year's, for twelve months of payouts.
+    let mut fii_zips = Vec::new();
+    for y in [year, year - 1] {
+        let url = format!(
+            "https://dados.cvm.gov.br/dados/FII/DOC/INF_MENSAL/DADOS/inf_mensal_fii_{y}.zip"
+        );
+        fii_zips.extend(download(&agent, &url)?);
+    }
+    let funds = jabuti_import::cvm::parse_fii(fii_zips).map_err(err)?;
+
     let wanted: BTreeSet<&str> = companies
         .iter()
         .flat_map(|c| c.listings.iter().map(|l| l.code.as_str()))
+        .chain(funds.iter().map(|f| f.ticker.as_str()))
         .collect();
     // Today and the last day of each of the 12 months before it.
     let first = today.with_day(1).expect("day 1");
@@ -207,6 +234,7 @@ fn fetch(today: NaiveDate) -> Result<Cache, String> {
     Ok(Cache {
         fetched: today,
         companies,
+        funds,
         prices,
     })
 }
@@ -262,8 +290,33 @@ mod tests {
                 r.flags.iter().map(|f| f.key).collect::<Vec<_>>()
             );
         }
-        for t in ["PETR4", "VALE3", "ITUB4", "WEGE3", "TAEE11", "MGLU3"] {
-            if let Some(r) = rows.iter().find(|r| r.tickers.iter().any(|x| x == t)) {
+        let funds = screen_fiis(&cache.funds, &cache.prices);
+        let kinds: BTreeMap<&str, usize> = funds.iter().fold(BTreeMap::new(), |mut m, r| {
+            *m.entry(r.sector.as_str()).or_default() += 1;
+            m
+        });
+        println!(
+            "\n{} funds read, {} scored {kinds:?}, conviction {}, leverage flags {}",
+            cache.funds.len(),
+            funds.len(),
+            funds.iter().filter(|r| r.conviction).count(),
+            funds.iter().filter(|r| !r.flags.is_empty()).count()
+        );
+        for r in funds.iter().take(10) {
+            println!(
+                "{:>3} {:8} {:6.2} {:14} {}",
+                r.rank, r.ticker, r.score, r.sector, r.name
+            );
+        }
+        for t in [
+            "PETR4", "VALE3", "ITUB4", "WEGE3", "TAEE11", "MGLU3", "HGLG11", "KNCR11", "MXRF11",
+            "XPML11", "HFOF11",
+        ] {
+            if let Some(r) = rows
+                .iter()
+                .chain(&funds)
+                .find(|r| r.tickers.iter().any(|x| x == t))
+            {
                 let m: Vec<String> = r
                     .metrics
                     .iter()

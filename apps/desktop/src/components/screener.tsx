@@ -47,9 +47,36 @@ const FACTOR: Record<ScreenerFactor, string> = {
   momentum: t("Momentum"),
   growth: t("Growth"),
   low_risk: t("Low volatility"),
+  valuation: t("Price"),
+  income_quality: t("Income quality"),
+  liquidity: t("Liquidity"),
+  leverage_mgmt: t("Leverage and fees"),
 };
 
-const METRIC: Record<string, [string, "pct" | "x" | "score" | "num"]> = {
+type Kind = "stocks" | "funds";
+const FACTORS: Record<Kind, ScreenerFactor[]> = {
+  stocks: ["quality", "value", "risk", "momentum", "growth", "low_risk"],
+  funds: ["valuation", "income_quality", "liquidity", "leverage_mgmt"],
+};
+// Literal classes, so Tailwind sees them.
+const GRID: Record<Kind, string> = {
+  stocks: "lg:grid-cols-[3rem_minmax(0,1fr)_4rem_repeat(6,4.5rem)_1.5rem]",
+  funds: "lg:grid-cols-[3rem_minmax(0,1fr)_4rem_repeat(4,4.5rem)_1.5rem]",
+};
+
+/** A fund's peer group, as the core names it. */
+const FUND_KIND: Record<string, string> = {
+  brick: t("Brick (properties)"),
+  paper: t("Paper (real-estate debt)"),
+  fund_of_funds: t("Fund of funds"),
+  hybrid: t("Hybrid"),
+};
+const group = (s: string) => FUND_KIND[s] ?? s;
+
+const METRIC: Record<
+  string,
+  [string, "pct" | "x" | "score" | "num" | "money" | "count"]
+> = {
   roic: [t("Return on invested capital"), "pct"],
   piotroski_f: [t("Piotroski F-Score"), "score"],
   accruals: [t("Profit not backed by cash (accruals)"), "pct"],
@@ -67,6 +94,17 @@ const METRIC: Record<string, [string, "pct" | "x" | "score" | "num"]> = {
   revenue_growth: [t("Revenue growth"), "pct"],
   earnings_growth: [t("Earnings growth"), "pct"],
   volatility: [t("Volatility (annualized)"), "pct"],
+  price_to_nav: [t("Price / net asset value (P/VP)"), "num"],
+  dividend_yield: [t("Dividend yield, last 12 months"), "pct"],
+  payout_stability: [
+    t("Steadiness of monthly payouts (1 = always the same)"),
+    "num",
+  ],
+  nav_change: [t("Change in net asset value per share, 12 months"), "pct"],
+  traded: [t("Average traded per day"), "money"],
+  holders: [t("Holders"), "count"],
+  leverage: [t("Liabilities / assets"), "pct"],
+  admin_fee: [t("Admin fee (annual)"), "pct"],
 };
 
 export const FLAG: Record<
@@ -89,6 +127,10 @@ export const FLAG: Record<
     t("High debt"),
     t("Net debt above 4× EBITDA: one point off the score."),
   ],
+  high_leverage: [
+    t("High leverage"),
+    t("Liabilities above 40% of assets: one point off the score."),
+  ],
 };
 
 const ALL = "__all";
@@ -102,8 +144,11 @@ function metricValue(key: string, v: number | null): string {
       v * 100,
       key.includes("growth") ||
         key.startsWith("momentum") ||
-        key.startsWith("dist"),
+        key.startsWith("dist") ||
+        key === "nav_change",
     );
+  if (kind === "money") return formatCompactMoney(v, "BRL");
+  if (kind === "count") return v.toLocaleString(locale);
   if (kind === "x")
     return `${v.toLocaleString(locale, { maximumFractionDigits: 1 })}×`;
   if (kind === "score") return `${v}/9`;
@@ -142,7 +187,13 @@ function ZBar({ z, label }: { z: number; label: string }) {
   );
 }
 
-function Details({ r }: { r: ScreenerRow }) {
+function Details({ r, kind }: { r: ScreenerRow; kind: Kind }) {
+  const when = {
+    period: formatFullDate(r.period_end),
+    received: formatFullDate(r.received),
+    date: formatFullDate(r.price_date),
+    traded: formatCompactMoney(r.traded_avg, "BRL"),
+  };
   const sorted = [...r.factors].sort((a, b) => b.z - a.z);
   const strong = sorted.filter((f) => f.z >= 0.5).slice(0, 2);
   const weak = sorted
@@ -162,7 +213,9 @@ function Details({ r }: { r: ScreenerRow }) {
           })}
         {strong.length === 0 &&
           weak.length === 0 &&
-          t("Close to the middle of its sector in every factor.")}
+          (kind === "funds"
+            ? t("Close to the middle of funds of its kind in every factor.")
+            : t("Close to the middle of its sector in every factor."))}
       </p>
       {r.conviction && (
         <p>
@@ -212,15 +265,15 @@ function Details({ r }: { r: ScreenerRow }) {
         ))}
       </div>
       <p className="text-muted-foreground text-xs">
-        {t(
-          "Balance sheet of {period} (filed with the CVM on {received}); price of {date}; average traded per day {traded}.",
-          {
-            period: formatFullDate(r.period_end),
-            received: formatFullDate(r.received),
-            date: formatFullDate(r.price_date),
-            traded: formatCompactMoney(r.traded_avg, "BRL"),
-          },
-        )}
+        {kind === "funds"
+          ? t(
+              "Monthly report of {period} (filed with the CVM on {received}); price of {date}; average traded per day {traded}.",
+              when,
+            )
+          : t(
+              "Balance sheet of {period} (filed with the CVM on {received}); price of {date}; average traded per day {traded}.",
+              when,
+            )}
       </p>
     </div>
   );
@@ -236,6 +289,15 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
   const [showAll, setShowAll] = useState(false);
   const [order, setOrder] = useState<"score" | "magic">("score");
   const [onlyConviction, setOnlyConviction] = useState(false);
+  const [kind, setKind] = useState<Kind>("stocks");
+  const pick = (k: Kind) => {
+    setKind(k);
+    setSector(ALL);
+    setQuery("");
+    setOpen(null);
+    setShowAll(false);
+    setOrder("score");
+  };
 
   useEffect(() => {
     api
@@ -257,15 +319,12 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
     () => new Set(holdings.map((h) => h.code).filter(Boolean)),
     [holdings],
   );
-  const sectors = useMemo(
-    () =>
-      [...new Set(screen?.rows.map((r) => r.sector))].sort((a, b) =>
-        a.localeCompare(b, locale),
-      ),
-    [screen],
+  const list = (kind === "funds" ? screen?.funds : screen?.rows) ?? [];
+  const sectors = [...new Set(list.map((r) => r.sector))].sort((a, b) =>
+    group(a).localeCompare(group(b), locale),
   );
   const q = query.trim().toLowerCase();
-  const rows = (screen?.rows ?? []).filter(
+  const rows = list.filter(
     (r) =>
       (sector === ALL || r.sector === sector) &&
       (!onlyConviction || r.conviction) &&
@@ -280,14 +339,14 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
     );
   }
   const shown = showAll ? rows : rows.slice(0, LIMIT);
-  const ideas = (screen?.ideas ?? []).flatMap(
-    (code) => screen?.rows.find((r) => r.ticker === code) ?? [],
-  );
+  const ideas = (
+    (kind === "funds" ? screen?.fund_ideas : screen?.ideas) ?? []
+  ).flatMap((code) => list.find((r) => r.ticker === code) ?? []);
   const look = (r: ScreenerRow) => {
     setQuery(r.ticker);
     setSector(ALL);
     setOnlyConviction(false);
-    setOpen(r.ticker);
+    setOpen(r.cnpj);
   };
 
   return (
@@ -295,7 +354,7 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
       <PageHeader
         title={t("Screener")}
         description={t(
-          "Brazilian stocks scored against companies in the same sector, from filings at the CVM and prices at B3.",
+          "Brazilian stocks and real-estate funds (FIIs) scored against their peers, from filings at the CVM and prices at B3.",
         )}
         actions={
           screen?.fetched && (
@@ -323,12 +382,12 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
           <CardContent className="space-y-4">
             <p>
               {t(
-                "The screener reads public data: every listed company's annual statements and a year of B3 prices.",
+                "The screener reads public data: every listed company's annual statements, the real-estate funds' monthly reports and a year of B3 prices.",
               )}
             </p>
             <p className="text-muted-foreground text-sm">
               {t(
-                "The first download is about 30 MB and takes a minute. Nothing about you is sent.",
+                "The first download is about 35 MB and takes a minute. Nothing about you is sent.",
               )}
             </p>
             <Button onClick={download} disabled={busy}>
@@ -340,11 +399,57 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
       )}
       {screen?.fetched && (
         <>
+          <div
+            className="bg-muted flex w-fit gap-1 rounded-lg p-1"
+            role="group"
+            aria-label={t("Asset type")}
+          >
+            {(
+              [
+                ["stocks", t("Stocks")],
+                ["funds", t("Real-estate funds (FIIs)")],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={kind === id}
+                onClick={() => pick(id)}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-sm",
+                  kind === id
+                    ? "bg-background font-medium shadow-sm"
+                    : "text-muted-foreground",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <p className="text-muted-foreground text-xs">
-            {t(
-              "Numbers to study, not a recommendation. Scores describe past filings and prices; they don't predict returns. Only stocks trading over R$ 1 million a day are listed.",
-            )}
+            {kind === "funds"
+              ? t(
+                  "Numbers to study, not a recommendation. Each fund is compared with funds of its kind (brick, paper, fund of funds, hybrid), from the monthly reports at the CVM; scores don't predict returns. Only funds trading over R$ 500 thousand a day are listed.",
+                )
+              : t(
+                  "Numbers to study, not a recommendation. Scores describe past filings and prices; they don't predict returns. Only stocks trading over R$ 1 million a day are listed.",
+                )}
           </p>
+          {kind === "funds" && list.length === 0 && (
+            <Card>
+              <CardContent className="space-y-3">
+                <p className="text-sm">
+                  {t(
+                    "The saved data is from before the funds were added. Update it to score them.",
+                  )}
+                </p>
+                <Button onClick={download} disabled={busy}>
+                  {busy ? <RefreshCw className="animate-spin" /> : <Download />}
+                  {busy ? t("Downloading…") : t("Update data")}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
           {ideas.length > 0 && (
             <Card>
               <CardHeader>
@@ -352,9 +457,13 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
                   {t("Ideas to diversify")}
                 </CardTitle>
                 <CardDescription>
-                  {t(
-                    "Stocks you don't hold: high conviction first, from the sectors you hold least of, at most two per sector and none with a red flag. A place to start studying.",
-                  )}
+                  {kind === "funds"
+                    ? t(
+                        "Funds you don't hold: high conviction first, from the kinds you hold least of, at most two per kind and none with a red flag. A place to start studying.",
+                      )
+                    : t(
+                        "Stocks you don't hold: high conviction first, from the sectors you hold least of, at most two per sector and none with a red flag. A place to start studying.",
+                      )}
                 </CardDescription>
               </CardHeader>
               <CardContent className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -380,7 +489,7 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
                     </span>
                     <span className="block truncate text-sm">{r.name}</span>
                     <span className="text-muted-foreground block truncate text-xs">
-                      {r.sector}
+                      {group(r.sector)}
                     </span>
                   </button>
                 ))}
@@ -396,53 +505,68 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("Search ticker or company")}
-                aria-label={t("Search ticker or company")}
+                placeholder={
+                  kind === "funds"
+                    ? t("Search ticker or fund")
+                    : t("Search ticker or company")
+                }
+                aria-label={
+                  kind === "funds"
+                    ? t("Search ticker or fund")
+                    : t("Search ticker or company")
+                }
                 className="pl-9"
               />
             </div>
             <Select value={sector} onValueChange={setSector}>
-              <SelectTrigger className="w-64" aria-label={t("Sector")}>
+              <SelectTrigger
+                className="w-64"
+                aria-label={kind === "funds" ? t("Type") : t("Sector")}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={ALL}>{t("All sectors")}</SelectItem>
+                <SelectItem value={ALL}>
+                  {kind === "funds" ? t("All types") : t("All sectors")}
+                </SelectItem>
                 {sectors.map((s) => (
                   <SelectItem key={s} value={s}>
-                    {s}
+                    {group(s)}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <div
-              className="bg-muted flex gap-1 rounded-lg p-1"
-              role="group"
-              aria-label={t("Order")}
-            >
-              {(
-                [
-                  ["score", t("Multifactor score")],
-                  ["magic", t("Magic Formula")],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={order === id}
-                  onClick={() => setOrder(id)}
-                  className={cn(
-                    "rounded-md px-3 py-1.5 text-sm",
-                    order === id
-                      ? "bg-background font-medium shadow-sm"
-                      : "text-muted-foreground",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            {kind === "stocks" && (
+              <div
+                className="bg-muted flex gap-1 rounded-lg p-1"
+                role="group"
+                aria-label={t("Order")}
+              >
+                {(
+                  [
+                    ["score", t("Multifactor score")],
+                    ["magic", t("Magic Formula")],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={order === id}
+                    onClick={() => setOrder(id)}
+                    className={cn(
+                      "rounded-md px-3 py-1.5 text-sm",
+                      order === id
+                        ? "bg-background font-medium shadow-sm"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
             <button
               type="button"
               aria-pressed={onlyConviction}
@@ -479,11 +603,16 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
           )}
           <Card className="py-0">
             <div className="divide-y">
-              <div className="text-muted-foreground hidden grid-cols-[3rem_minmax(0,1fr)_4rem_repeat(6,4.5rem)_1.5rem] items-end gap-3 px-4 py-2 text-xs lg:grid">
+              <div
+                className={cn(
+                  "text-muted-foreground hidden items-end gap-3 px-4 py-2 text-xs lg:grid",
+                  GRID[kind],
+                )}
+              >
                 <span>#</span>
-                <span>{t("Company")}</span>
+                <span>{kind === "funds" ? t("Fund") : t("Company")}</span>
                 <span className="text-right">{t("Score")}</span>
-                {(Object.keys(FACTOR) as ScreenerFactor[]).map((f) => (
+                {FACTORS[kind].map((f) => (
                   <span
                     key={f}
                     className="truncate text-center"
@@ -502,7 +631,10 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
                       type="button"
                       onClick={() => setOpen(isOpen ? null : r.cnpj)}
                       aria-expanded={isOpen}
-                      className="hover:bg-muted/50 focus-visible:ring-ring grid w-full grid-cols-[3rem_minmax(0,1fr)_4rem_1.5rem] items-center gap-3 px-4 py-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset lg:grid-cols-[3rem_minmax(0,1fr)_4rem_repeat(6,4.5rem)_1.5rem]"
+                      className={cn(
+                        "hover:bg-muted/50 focus-visible:ring-ring grid w-full grid-cols-[3rem_minmax(0,1fr)_4rem_1.5rem] items-center gap-3 px-4 py-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset",
+                        GRID[kind],
+                      )}
                     >
                       <span className="text-muted-foreground tabular-nums">
                         {order === "magic" ? (r.magic_rank ?? "—") : r.rank}
@@ -527,7 +659,8 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
                           <span className="min-w-0 truncate">{r.name}</span>
                         </span>
                         <span className="text-muted-foreground block truncate text-xs">
-                          {r.sector} · {formatCompactMoney(r.market_cap, "BRL")}
+                          {group(r.sector)} ·{" "}
+                          {formatCompactMoney(r.market_cap, "BRL")}
                         </span>
                         {(r.flags.length > 0 ||
                           r.tickers.some((c) => held.has(c))) && (
@@ -570,13 +703,15 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
                         aria-hidden
                       />
                     </button>
-                    {isOpen && <Details r={r} />}
+                    {isOpen && <Details r={r} kind={kind} />}
                   </div>
                 );
               })}
               {rows.length === 0 && (
                 <p className="text-muted-foreground px-4 py-6 text-sm">
-                  {t("No company matches.")}
+                  {kind === "funds"
+                    ? t("No fund matches.")
+                    : t("No company matches.")}
                 </p>
               )}
               {rows.length > LIMIT && (

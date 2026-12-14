@@ -266,7 +266,18 @@ export interface AiChat {
   access: AiLevel;
 }
 
-export type ScreenerFactor = "quality" | "value" | "risk" | "momentum" | "growth" | "low_risk";
+export type ScreenerFactor =
+  | "quality"
+  | "value"
+  | "risk"
+  | "momentum"
+  | "growth"
+  | "low_risk"
+  // real-estate funds
+  | "valuation"
+  | "income_quality"
+  | "liquidity"
+  | "leverage_mgmt";
 
 export interface ScreenerRow {
   cnpj: string;
@@ -295,7 +306,7 @@ export interface ScreenerRow {
   factors: { key: ScreenerFactor; weight: number; z: number }[];
   /** Ratios as fractions; `z` oriented so higher is better, null when there was no data. */
   metrics: { key: string; factor: ScreenerFactor; value: number | null; z: number | null }[];
-  flags: { key: "distress" | "manipulation" | "over_leverage"; severity: "veto" | "penalty" }[];
+  flags: { key: "distress" | "manipulation" | "over_leverage" | "high_leverage"; severity: "veto" | "penalty" }[];
 }
 
 export interface Screen {
@@ -305,6 +316,9 @@ export interface Screen {
   magic_agreement: number | null;
   /** Tickers not held that would spread the portfolio, best first. */
   ideas: string[];
+  /** Real-estate funds (FIIs), scored against funds of the same kind (`sector`). */
+  funds: ScreenerRow[];
+  fund_ideas: string[];
 }
 
 /** A change the assistant suggested; the app applies it only when the user taps Apply. */

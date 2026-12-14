@@ -105,6 +105,8 @@ struct FactorSpec {
 
 use Direction::{Higher, Lower};
 
+pub mod fii;
+
 /// Quantfólio's equity weights (they sum to 1), limited to what the CVM filings and B3
 /// prices can measure.
 const FACTORS: &[FactorSpec] = &[
@@ -555,44 +557,78 @@ pub fn screen(companies: &[Company], prices: &BTreeMap<String, Vec<PricePoint>>)
         });
     }
 
-    let groups: Vec<&str> = list.iter().map(|c| c.company.sector.as_str()).collect();
-    let raws: Vec<&BTreeMap<&'static str, f64>> = list.iter().map(|c| &c.raw).collect();
-    let (metric_z, factor_z, mut score) = score_all(&raws, &groups);
-    let mut band = bands(&raws, &groups, &score);
-
-    let flags: Vec<Vec<Flag>> = list
-        .iter()
+    let entries = list
+        .into_iter()
         .map(|c| {
-            let mut out = Vec::new();
+            let mut flags = Vec::new();
             if c.raw["altman_z"] < 1.1 {
-                out.push(Flag {
+                flags.push(Flag {
                     key: "distress",
                     severity: Severity::Veto,
                 });
             }
             if c.raw["beneish_m"] > -1.78 {
-                out.push(Flag {
+                flags.push(Flag {
                     key: "manipulation",
                     severity: Severity::Penalty,
                 });
             }
             if c.raw["net_debt_ebitda"] > 4.0 {
-                out.push(Flag {
+                flags.push(Flag {
                     key: "over_leverage",
                     severity: Severity::Penalty,
                 });
             }
-            out
+            Entry {
+                cnpj: c.company.cnpj.clone(),
+                name: c.company.name.clone(),
+                sector: c.company.sector.clone(),
+                ticker: c.ticker,
+                tickers: c.company.listings.iter().map(|l| l.code.clone()).collect(),
+                last: c.last,
+                market_cap: c.market_cap,
+                traded_avg: c.traded_avg,
+                period_end: c.filing.period_end,
+                received: c.filing.received,
+                raw: c.raw,
+                flags,
+            }
         })
         .collect();
+    rank(entries, FACTORS)
+}
+
+/// One listed security ready to be scored, whatever kind it is.
+struct Entry {
+    cnpj: String,
+    name: String,
+    /// Peers it is compared with.
+    sector: String,
+    ticker: String,
+    tickers: Vec<String>,
+    last: PricePoint,
+    market_cap: f64,
+    traded_avg: f64,
+    period_end: NaiveDate,
+    received: NaiveDate,
+    raw: BTreeMap<&'static str, f64>,
+    flags: Vec<Flag>,
+}
+
+/// Scores, red flags, conviction and ranks: the part stocks and REITs share.
+fn rank(list: Vec<Entry>, factors: &[FactorSpec]) -> Vec<Row> {
+    let groups: Vec<&str> = list.iter().map(|c| c.sector.as_str()).collect();
+    let raws: Vec<&BTreeMap<&'static str, f64>> = list.iter().map(|c| &c.raw).collect();
+    let (metric_z, factor_z, mut score) = score_all(factors, &raws, &groups);
+    let mut band = bands(factors, &raws, &groups, &score);
     let floor = score.iter().copied().fold(f64::INFINITY, f64::min) - 1.0;
     // The band moves with the score, or conviction would outlive a red flag.
-    for ((s, b), f) in score.iter_mut().zip(&mut band).zip(&flags) {
-        if f.iter().any(|f| f.severity == Severity::Veto) {
+    for ((s, b), c) in score.iter_mut().zip(&mut band).zip(&list) {
+        if c.flags.iter().any(|f| f.severity == Severity::Veto) {
             *s = floor;
             *b = (floor, floor);
         } else {
-            let delta = PENALTY * f.len() as f64;
+            let delta = PENALTY * c.flags.len() as f64;
             *s -= delta;
             *b = (b.0 - delta, b.1 - delta);
         }
@@ -609,7 +645,7 @@ pub fn screen(companies: &[Company], prices: &BTreeMap<String, Vec<PricePoint>>)
             let has_data = metric_z.values().any(|z| z[i].is_some());
             score.len() >= MIN_PEERS
                 && has_data
-                && !flags[i].iter().any(|f| f.severity == Severity::Veto)
+                && !list[i].flags.iter().any(|f| f.severity == Severity::Veto)
                 && band[i].0 > mid
         })
         .collect();
@@ -619,20 +655,19 @@ pub fn screen(companies: &[Company], prices: &BTreeMap<String, Vec<PricePoint>>)
     let n = list.len();
     let mut rows: Vec<Row> = list
         .into_iter()
-        .zip(flags)
         .enumerate()
-        .map(|(i, (c, flags))| Row {
-            cnpj: c.company.cnpj.clone(),
-            name: c.company.name.clone(),
-            sector: c.company.sector.clone(),
+        .map(|(i, c)| Row {
+            cnpj: c.cnpj,
+            name: c.name,
+            sector: c.sector,
             ticker: c.ticker,
-            tickers: c.company.listings.iter().map(|l| l.code.clone()).collect(),
+            tickers: c.tickers,
             price: c.last.close,
             price_date: c.last.date,
             market_cap: c.market_cap,
             traded_avg: c.traded_avg,
-            period_end: c.filing.period_end,
-            received: c.filing.received,
+            period_end: c.period_end,
+            received: c.received,
             score: score[i],
             score_low: band[i].0,
             score_high: band[i].1,
@@ -640,7 +675,7 @@ pub fn screen(companies: &[Company], prices: &BTreeMap<String, Vec<PricePoint>>)
             rank: 1 + score.iter().filter(|&&s| s > score[i]).count(),
             magic_rank: magic[i],
             percentile: asc[i] / n as f64 * 100.0,
-            factors: FACTORS
+            factors: factors
                 .iter()
                 .map(|f| FactorScore {
                     key: f.key,
@@ -648,7 +683,7 @@ pub fn screen(companies: &[Company], prices: &BTreeMap<String, Vec<PricePoint>>)
                     z: factor_z[f.key][i],
                 })
                 .collect(),
-            metrics: FACTORS
+            metrics: factors
                 .iter()
                 .flat_map(|f| f.metrics.iter().map(move |(k, _)| (f.key, *k)))
                 .map(|(factor, key)| MetricScore {
@@ -658,7 +693,7 @@ pub fn screen(companies: &[Company], prices: &BTreeMap<String, Vec<PricePoint>>)
                     z: metric_z[key][i],
                 })
                 .collect(),
-            flags,
+            flags: c.flags,
         })
         .collect();
     rows.sort_by_key(|r| r.rank);
@@ -672,9 +707,13 @@ type Scores = (
 );
 
 /// Metric z-scores, factor z-scores and the composite of each row, before red flags.
-fn score_all(raw: &[&BTreeMap<&'static str, f64>], groups: &[&str]) -> Scores {
+fn score_all(
+    factors: &[FactorSpec],
+    raw: &[&BTreeMap<&'static str, f64>],
+    groups: &[&str],
+) -> Scores {
     let mut metric_z: BTreeMap<&'static str, Vec<Option<f64>>> = BTreeMap::new();
-    for spec in FACTORS {
+    for spec in factors {
         for &(key, dir) in spec.metrics {
             let values: Vec<f64> = raw.iter().map(|r| r[key]).collect();
             let z = grouped_z(&values, groups)
@@ -688,7 +727,7 @@ fn score_all(raw: &[&BTreeMap<&'static str, f64>], groups: &[&str]) -> Scores {
         }
     }
     let mut factor_z: BTreeMap<&'static str, Vec<f64>> = BTreeMap::new();
-    for spec in FACTORS {
+    for spec in factors {
         let mean: Vec<f64> = (0..raw.len())
             .map(|i| {
                 let sum: f64 = spec
@@ -712,14 +751,19 @@ fn score_all(raw: &[&BTreeMap<&'static str, f64>], groups: &[&str]) -> Scores {
         factor_z.insert(spec.key, z);
     }
     let score = (0..raw.len())
-        .map(|i| FACTORS.iter().map(|f| f.weight * factor_z[f.key][i]).sum())
+        .map(|i| factors.iter().map(|f| f.weight * factor_z[f.key][i]).sum())
         .collect();
     (metric_z, factor_z, score)
 }
 
 /// How much each score depends on who else is in the list: rescore resamples of the list
 /// (with replacement) and keep each company's 10th and 90th percentile.
-fn bands(raw: &[&BTreeMap<&'static str, f64>], groups: &[&str], point: &[f64]) -> Vec<(f64, f64)> {
+fn bands(
+    factors: &[FactorSpec],
+    raw: &[&BTreeMap<&'static str, f64>],
+    groups: &[&str],
+    point: &[f64],
+) -> Vec<(f64, f64)> {
     let n = raw.len();
     let mut seen: Vec<Vec<f64>> = vec![Vec::new(); n];
     // splitmix64 with a fixed seed: the same data always gives the same bands.
@@ -735,7 +779,7 @@ fn bands(raw: &[&BTreeMap<&'static str, f64>], groups: &[&str], point: &[f64]) -
         let take: Vec<usize> = (0..n).map(|_| (next() % n as u64) as usize).collect();
         let r: Vec<_> = take.iter().map(|&i| raw[i]).collect();
         let gr: Vec<&str> = take.iter().map(|&i| groups[i]).collect();
-        for (&i, s) in take.iter().zip(score_all(&r, &gr).2) {
+        for (&i, s) in take.iter().zip(score_all(factors, &r, &gr).2) {
             seen[i].push(s);
         }
     }
@@ -754,12 +798,14 @@ fn bands(raw: &[&BTreeMap<&'static str, f64>], groups: &[&str], point: &[f64]) -
 /// Greenblatt's ranking: rank by earnings yield and by return on capital (highest = 1),
 /// add the two, rank the sum. Companies missing either number get none.
 fn magic_ranks(raw: &[&BTreeMap<&'static str, f64>]) -> Vec<Option<usize>> {
+    // REITs have neither number, so neither gets a rank.
+    let get = |i: usize, key: &str| raw[i].get(key).copied().unwrap_or(f64::NAN);
     let ok: Vec<usize> = (0..raw.len())
         .filter(|&i| {
-            raw[i]["earnings_yield"].is_finite() && raw[i]["return_on_capital"].is_finite()
+            get(i, "earnings_yield").is_finite() && get(i, "return_on_capital").is_finite()
         })
         .collect();
-    let desc = |key: &str| ascending_ranks(&ok.iter().map(|&i| -raw[i][key]).collect::<Vec<_>>());
+    let desc = |key: &str| ascending_ranks(&ok.iter().map(|&i| -get(i, key)).collect::<Vec<_>>());
     let (ey, roc) = (desc("earnings_yield"), desc("return_on_capital"));
     let sum: Vec<f64> = ey.iter().zip(&roc).map(|(a, b)| a + b).collect();
     let mut out = vec![None; raw.len()];
