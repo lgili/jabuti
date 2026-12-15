@@ -336,6 +336,7 @@ pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
             .add_rates(CDI, &rates)
             .map_err(err)?;
     }
+    let backfilled = !months.is_empty();
     for month_end in months {
         let quotes = fetch_file(&agent, month_end)?;
         db.0.lock()
@@ -343,9 +344,42 @@ pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
             .add_price_history(&quotes)
             .map_err(err)?;
     }
+    // Like the CDI, a Treasury site that's down leaves the bonds at their last price.
+    if stale || backfilled {
+        let _ = refresh_treasury(db, &agent);
+    }
     let mut store = db.0.lock().map_err(err)?;
     revalue(&mut store, today).map_err(err)?;
     latest_quote(&store)
+}
+
+/// Tesouro Direto bonds from B3 statements: their prices from the Treasury's public file
+/// (about 15 MB, only when some are held), today's and on the month-ends already kept.
+fn refresh_treasury(db: &Db, agent: &ureq::Agent) -> Result<(), String> {
+    let (names, days) = {
+        let store = db.0.lock().map_err(err)?;
+        let names: BTreeSet<String> = store
+            .list_trades()
+            .map_err(err)?
+            .into_iter()
+            .map(|t| t.ticker)
+            .filter(|t| jabuti_import::tesouro::bond(t).is_some())
+            .collect();
+        (names, store.price_history_days().map_err(err)?)
+    };
+    if names.is_empty() {
+        return Ok(());
+    }
+    let Some(csv) = download(agent, crate::screener::TESOURO)? else {
+        return Ok(());
+    };
+    let names: Vec<String> = names.into_iter().collect();
+    // Only days the history has: a new day there would count as a month's B3 file.
+    let (latest, history) =
+        jabuti_import::tesouro::bond_prices(&csv, &names, &days.into_iter().collect());
+    let mut store = db.0.lock().map_err(err)?;
+    store.upsert_quotes(&latest).map_err(err)?;
+    store.add_price_history(&history).map_err(err)
 }
 
 /// Daily CDI (percent per day) from the central bank's public series 12.

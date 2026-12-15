@@ -113,6 +113,8 @@ fn group_code(ticker: &str, class: AssetClass) -> (Option<&'static str>, Option<
         (TaxGroup::Fii, _) => (Some("07"), Some("03")),
         // Guides give 06 or 09 for ETFs since the 2024 rules; BDRs vary too.
         (TaxGroup::OtherEquity, AssetClass::Etf) => (Some("07"), None),
+        // "Títulos públicos e privados sujeitos à tributação (Tesouro Direto...)".
+        (_, AssetClass::Treasury) => (Some("04"), Some("02")),
         _ => (None, None),
     }
 }
@@ -153,10 +155,10 @@ pub fn sheet(
             let before = cost(&before).map_or(Decimal::ZERO, |(_, c)| c);
             let issuer = issuer_of(&ticker);
             let (group, code) = group_code(&ticker, class);
-            let unit = if class == AssetClass::Stock {
-                "ações"
-            } else {
-                "cotas"
+            let (unit, one) = match class {
+                AssetClass::Stock => ("ações", "ação"),
+                AssetClass::Treasury => ("títulos", "título"),
+                _ => ("cotas", "cota"),
             };
             let mut description = if qty.is_zero() {
                 format!("{ticker}: posição vendida em {year}.")
@@ -165,7 +167,7 @@ pub fn sheet(
                     "{} {unit} {ticker}. Custo médio de R$ {} por {}.",
                     quantity(qty),
                     brl(after / qty),
-                    if unit == "ações" { "ação" } else { "cota" },
+                    one,
                 )
             };
             if let Some(i) = &issuer {
@@ -295,6 +297,13 @@ mod tests {
             trade("2026-04-01", TradeKind::Buy, "MXRF11", "1000", "10000.00"),
             trade("2025-05-01", TradeKind::Buy, "BOVA11", "10", "1200.00"),
             trade("2026-06-01", TradeKind::Sell, "BOVA11", "10", "1300.00"),
+            trade(
+                "2026-03-02",
+                TradeKind::Buy,
+                "TESOURO SELIC 2029",
+                "0.5",
+                "8500.00",
+            ),
             trade("2026-08-15", TradeKind::Dividend, "PETR4", "150", "120.50"),
             trade("2026-08-20", TradeKind::Jcp, "PETR4", "150", "40.00"),
             trade(
@@ -306,6 +315,7 @@ mod tests {
             ),
         ];
         let class = |t: &str| match t {
+            "TESOURO SELIC 2029" => AssetClass::Treasury,
             "PETR4" => AssetClass::Stock,
             "MXRF11" => AssetClass::Reit,
             _ => AssetClass::Etf,
@@ -350,6 +360,12 @@ mod tests {
             bova.description
                 .starts_with("BOVA11: posição vendida em 2026.")
         );
+
+        let selic = by("TESOURO SELIC 2029");
+        assert_eq!((selic.group, selic.code), (Some("04"), Some("02")));
+        assert!(selic.description.starts_with(
+            "0,5 títulos TESOURO SELIC 2029. Custo médio de R$ 17.000,00 por título."
+        ));
 
         let codes: Vec<(&str, IncomeSection, Option<&str>)> = s
             .income

@@ -21,6 +21,12 @@
   on 31 Dec of both years) and each income line with its form and code, with a copy button on
   every field and a CSV export. ETF codes are left to check in the program; the guides disagree.
 
+**Tesouro Direto**
+- Bonds in B3 statements (Tesouro Selic, Prefixado, IPCA+, with or without semiannual interest)
+  are valued at the Treasury's daily price, from its public file, instead of at cost; past
+  month-ends too, so returns include them. Renda+ and Educa+ still show at cost. On the tax
+  sheet they go in group 04, code 02.
+
 ## [0.6.0]
 
 **Name**

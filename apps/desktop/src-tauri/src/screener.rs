@@ -22,7 +22,7 @@ use crate::{Db, err};
 
 const CVM: &str = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC";
 /// The Tesouro Direto's rate history (Tesouro Transparente), for the NTN-B's real yield.
-const TESOURO: &str = "https://www.tesourotransparente.gov.br/ckan/dataset/\
+pub(crate) const TESOURO: &str = "https://www.tesourotransparente.gov.br/ckan/dataset/\
     df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/\
     download/PrecoTaxaTesouroDireto.csv";
 
