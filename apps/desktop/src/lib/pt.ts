@@ -97,6 +97,13 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Jabuti couldn't add itself to Claude Desktop, so its settings were left as they were. If you edited them by hand, open Claude → Settings → Developer → Edit Config, undo that change and try again.": "O Jabuti não conseguiu se adicionar ao Claude Desktop, então as configurações dele ficaram como estavam. Se você editou o arquivo à mão, abra no Claude Configurações → Aplicativo para desktop → Editar configuração, desfaça a mudança e tente de novo.",
+  "Jabuti is in Claude Desktop. Quit Claude (⌘Q) and open it again to start using it.": "O Jabuti está no Claude Desktop. Feche o Claude (⌘Q) e abra de novo para começar a usar.",
+  "Adding…": "Adicionando…",
+  "Add to Claude Desktop": "Adicionar ao Claude Desktop",
+  "Other assistants (Claude Code, Cursor, ChatGPT…)": "Outros assistentes (Claude Code, Cursor, ChatGPT…)",
+  "Claude Code: run this in the Terminal.": "Claude Code: rode isto no Terminal.",
+  "Others: add this to the assistant's MCP settings.": "Outros: adicione isto nas configurações de MCP do assistente.",
   "Checking for updates…": "Procurando atualizações…",
   "Up to date (checked {when}).": "Você está na versão mais recente (verificado {when}).",
   "Installing… Jabuti restarts by itself.": "Instalando… o Jabuti reinicia sozinho.",
@@ -396,8 +403,6 @@ export const PT: Record<string, string> = {
     "Saldos, totais por categoria, fluxo do dinheiro, investimentos e seus impostos. Sem o texto das transações.",
   "Also transactions and subscriptions. CPF/CNPJ numbers are always hidden.":
     "Também transações e assinaturas. CPF/CNPJ ficam sempre escondidos.",
-  "Add this to your assistant's MCP settings (in Claude Desktop: Settings → Developer → Edit config):":
-    "Adicione isto às configurações MCP do seu assistente (no Claude Desktop: Settings → Developer → Edit config):",
   "Copy configuration": "Copiar configuração",
 
   // Navigation and pages

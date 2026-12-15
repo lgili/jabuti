@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+**AI assistants**
+- One click to use Jabuti from Claude Desktop: **Add to Claude Desktop** (Settings → Your
+  data) writes Jabuti into Claude's MCP servers, keeping the rest of its settings and a
+  backup of the old file. A file broken by hand is left alone, with what to do.
+- The Claude Code command and the JSON for other assistants sit under "Other assistants".
+
 **Updates**
 - The version shows next to the name in the sidebar and in a new About section in
   Settings, with "What's new" (the release notes) and "Check for updates": checking, up

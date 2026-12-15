@@ -174,7 +174,10 @@ Turn it on under **Your data → AI assistants**, choosing what assistants may r
 | Summaries | balances, spending per category, money flow, investments with returns vs CDI and Ibovespa, tax on sales; no transaction text |
 | Everything | also transactions and subscriptions; CPF/CNPJ numbers are always masked |
 
-Then add it to your assistant (the app shows this snippet with the right path and a copy button):
+Then click **Add to Claude Desktop**: Jabuti adds itself to Claude's MCP servers, keeping the
+rest of Claude's settings (the old file stays next to it as a backup), and you restart Claude.
+For Claude Code, Cursor or others, the app shows the command and this snippet with the right
+path and a copy button:
 
 ```json
 { "mcpServers": { "jabuti": { "command": "/Applications/Jabuti.app/Contents/MacOS/jabuti-desktop", "args": ["--mcp"] } } }

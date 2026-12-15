@@ -1115,6 +1115,49 @@ struct AiAccess {
     level: &'static str,
     /// What an MCP client runs: this very executable.
     command: String,
+    /// Claude Desktop: "absent" (not installed), "missing" (installed, Jabuti not added), "added".
+    claude: &'static str,
+}
+
+fn claude_status(command: &str) -> &'static str {
+    let Some(path) = jabuti_mcp::claude_desktop_config() else {
+        return "absent";
+    };
+    if !path.parent().is_some_and(Path::exists) {
+        return "absent";
+    }
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    if jabuti_mcp::in_claude_config(&text, command) {
+        "added"
+    } else {
+        "missing"
+    }
+}
+
+/// Adds Jabuti to Claude Desktop's MCP servers, keeping the rest of its settings. The old file
+/// is kept next to it (`.jabuti-backup`) and the new one replaces it in one step.
+#[tauri::command]
+fn add_to_claude_desktop() -> Result<(), String> {
+    let path = jabuti_mcp::claude_desktop_config().ok_or("can't find Claude Desktop's settings")?;
+    if !path.parent().is_some_and(Path::exists) {
+        return Err("Claude Desktop isn't installed on this computer".into());
+    }
+    let command = std::env::current_exe()
+        .map_err(err)?
+        .to_string_lossy()
+        .into_owned();
+    let old = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(err(e)),
+    };
+    let new = jabuti_mcp::add_to_claude_config(&old, &command)?;
+    if !old.is_empty() {
+        std::fs::write(path.with_extension("json.jabuti-backup"), &old).map_err(err)?;
+    }
+    let tmp = path.with_extension("json.jabuti-tmp");
+    std::fs::write(&tmp, new).map_err(err)?;
+    std::fs::rename(&tmp, &path).map_err(err)
 }
 
 #[tauri::command]
@@ -1132,6 +1175,7 @@ fn ai_access(db: State<'_, Db>) -> Result<AiAccess, String> {
         .into_owned();
     Ok(AiAccess {
         level: level.as_str(),
+        claude: claude_status(&command),
         command,
     })
 }
@@ -1377,6 +1421,7 @@ pub fn run() {
             ai::set_ai_chat,
             ai::ai_ask,
             remove_connection,
+            add_to_claude_desktop,
             screener::screener,
             screener::screener_alerts
         ])

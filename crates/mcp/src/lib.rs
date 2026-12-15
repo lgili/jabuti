@@ -71,6 +71,51 @@ pub fn default_db_path() -> Option<PathBuf> {
     Some(base.join("com.lgili.jabuti").join("jabuti.db"))
 }
 
+/// Claude Desktop's settings file, where it lists the MCP servers it starts.
+pub fn claude_desktop_config() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let dir = if cfg!(target_os = "macos") {
+        home?.join("Library/Application Support/Claude")
+    } else if cfg!(windows) {
+        PathBuf::from(std::env::var_os("APPDATA")?).join("Claude")
+    } else {
+        home?.join(".config/Claude")
+    };
+    Some(dir.join("claude_desktop_config.json"))
+}
+
+/// Whether Claude Desktop's settings already start Jabuti with `command`.
+pub fn in_claude_config(text: &str, command: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|v| {
+        v["mcpServers"]["jabuti"]["command"] == command
+            && v["mcpServers"]["jabuti"]["args"] == json!(["--mcp"])
+    })
+}
+
+/// Claude Desktop's settings (`text`, empty when there's no file yet) with Jabuti's server added
+/// or pointed at `command`, everything else kept. Refuses a file that isn't a JSON object, so a
+/// file the person broke by hand is never overwritten.
+pub fn add_to_claude_config(text: &str, command: &str) -> Result<String, String> {
+    let mut config: Value = if text.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(text)
+            .map_err(|e| format!("Claude Desktop's settings file isn't valid JSON ({e})"))?
+    };
+    let Some(root) = config.as_object_mut() else {
+        return Err("Claude Desktop's settings file isn't a JSON object".into());
+    };
+    let servers = root.entry("mcpServers").or_insert_with(|| json!({}));
+    let Some(servers) = servers.as_object_mut() else {
+        return Err("\"mcpServers\" in Claude Desktop's settings isn't a JSON object".into());
+    };
+    servers.insert(
+        "jabuti".into(),
+        json!({ "command": command, "args": ["--mcp"] }),
+    );
+    serde_json::to_string_pretty(&config).map_err(|e| e.to_string())
+}
+
 /// Answers requests from `input`, one JSON message per line, until it closes.
 pub fn serve(db: &Path, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     for line in input.lines() {
@@ -522,6 +567,34 @@ fn mask_documents(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod claude_config_tests {
+    use super::*;
+
+    #[test]
+    fn jabuti_joins_claude_settings_without_touching_the_rest() {
+        let cmd = "/Applications/Jabuti.app/Contents/MacOS/jabuti-desktop";
+        let fresh = add_to_claude_config("", cmd).unwrap();
+        assert!(in_claude_config(&fresh, cmd));
+        let before = r#"{"preferences":{"a":1},"mcpServers":{"other":{"command":"node"},"jabuti":{"command":"/old"}}}"#;
+        assert!(
+            !in_claude_config(before, cmd),
+            "an old path counts as missing"
+        );
+        let after: Value =
+            serde_json::from_str(&add_to_claude_config(before, cmd).unwrap()).unwrap();
+        assert_eq!(after["preferences"]["a"], 1);
+        assert_eq!(after["mcpServers"]["other"]["command"], "node");
+        assert_eq!(after["mcpServers"]["jabuti"]["command"], cmd);
+        assert!(
+            add_to_claude_config("{\"a\": 1,}", cmd).is_err(),
+            "a broken file is left alone"
+        );
+        assert!(add_to_claude_config("[]", cmd).is_err());
+        assert!(add_to_claude_config(r#"{"mcpServers": 3}"#, cmd).is_err());
+    }
 }
 
 #[cfg(test)]

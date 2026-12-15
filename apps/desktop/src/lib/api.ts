@@ -255,6 +255,8 @@ export interface AiAccess {
   level: AiLevel;
   /** The executable an MCP client runs (with --mcp). */
   command: string;
+  /** Claude Desktop on this computer: not installed, installed without Jabuti, or set up. */
+  claude: "absent" | "missing" | "added";
 }
 
 export type AiProvider = "anthropic" | "ollama";
@@ -477,6 +479,7 @@ export const api = {
   /** `owner`: a person, "shared", or null for the whole household. */
   aiAccess: () => invoke<AiAccess>("ai_access"),
   setAiAccess: (level: AiLevel) => invoke<void>("set_ai_access", { level }),
+  addToClaudeDesktop: () => invoke<void>("add_to_claude_desktop"),
   aiChat: () => invoke<AiChat>("ai_chat"),
   /** `key`: null keeps the saved one, "" removes it. */
   setAiChat: (provider: AiProvider, model: string, key: string | null) =>
