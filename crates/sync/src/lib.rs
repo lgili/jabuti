@@ -6,6 +6,10 @@
 //! its own keys. After that the two swap the secrets one has and the other lacks (bank
 //! aggregator keys), then the phone pulls the Mac's changes and pushes its own, a page at
 //! a time, until neither side has anything new.
+//!
+//! Away from home the phone can't reach the Mac, so both may meet at a relay
+//! (`jabuti-relay`) the person runs: the Mac waits there, the phone dials it, and the
+//! same Noise session runs through it end to end. The relay sees only ciphertext.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -91,6 +95,32 @@ pub struct Invite {
     pub pair: String,
     /// The shared key, hex.
     pub key: String,
+    /// Where to meet when the addresses above don't answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<Relay>,
+}
+
+/// A relay the Mac waits at, and the token it waits under (hex, 32 bytes). The token
+/// only lets a device find the Mac there; the pairing key still guards the data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relay {
+    /// `host:port`.
+    pub addr: String,
+    pub token: String,
+}
+
+impl Relay {
+    /// A fresh token for `addr`.
+    pub fn new(addr: &str) -> Result<Self> {
+        Ok(Self {
+            addr: addr.into(),
+            token: hex(&random::<32>()?),
+        })
+    }
+
+    pub fn token_bytes(&self) -> Result<jabuti_relay::Token> {
+        unhex(&self.token)
+    }
 }
 
 impl Invite {
@@ -103,6 +133,7 @@ impl Invite {
             port,
             pair: hex(&random::<8>()?),
             key: hex(&random::<32>()?),
+            relay: None,
         })
     }
 
@@ -141,6 +172,9 @@ pub struct Hello {
     /// Swaps secrets; false from versions before it did (they'd reject the message).
     #[serde(default)]
     pub secrets: bool,
+    /// The Mac's relay, so a paired phone learns it (or that it's gone) at each sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<Relay>,
 }
 
 /// A secret both devices should hold, sent only inside the encrypted channel: the
@@ -251,7 +285,7 @@ fn builder(key: &[u8; 32]) -> Result<snow::Builder<'_>> {
     Ok(snow::Builder::new(params).psk(0, key)?.prologue(PROLOGUE)?)
 }
 
-fn hello(store: &Mutex<Store>, name: &str) -> Result<Hello> {
+fn hello(store: &Mutex<Store>, name: &str, relay: Option<Relay>) -> Result<Hello> {
     let store = store
         .lock()
         .map_err(|_| Error::Protocol("storage lock".into()))?;
@@ -260,6 +294,7 @@ fn hello(store: &Mutex<Store>, name: &str) -> Result<Hello> {
         name: name.into(),
         schema: schema_version(),
         secrets: true,
+        relay,
     })
 }
 
@@ -286,11 +321,13 @@ pub trait Keys {
     fn paired(&self, pair: &str, peer: &Hello);
 }
 
-/// Serves one connection from a paired device (the Mac's side). Returns who synced.
+/// Serves one connection from a paired device (the Mac's side), arrived directly or
+/// through `relay`, which the phone is told about. Returns who synced.
 pub fn serve(
     mut stream: TcpStream,
     store: &Mutex<Store>,
     name: &str,
+    relay: Option<Relay>,
     keys: &dyn Keys,
     secrets: &dyn Secrets,
 ) -> Result<Hello> {
@@ -311,7 +348,7 @@ pub fn serve(
     let Request::Hello(peer) = ch.recv()? else {
         return Err(Error::Protocol("expected hello".into()));
     };
-    ch.send(&Response::Hello(hello(store, name)?))?;
+    ch.send(&Response::Hello(hello(store, name, relay)?))?;
     check(&peer)?;
     keys.paired(&pair, &peer);
     loop {
@@ -359,6 +396,9 @@ pub struct Report {
     pub peer: String,
     pub received: usize,
     pub sent: usize,
+    /// The relay the Mac now waits at (`None`: it waits at none), to keep with the invite.
+    #[serde(skip)]
+    pub relay: Option<Relay>,
 }
 
 fn connect(invite: &Invite) -> Result<TcpStream> {
@@ -378,6 +418,10 @@ fn connect(invite: &Invite) -> Result<TcpStream> {
                 Err(e) => last = Some(e),
             }
         }
+    }
+    if let Some(relay) = &invite.relay {
+        // Not at home: the relay's answer says more than the addresses' timeouts.
+        return Ok(jabuti_relay::dial(&relay.addr, &relay.token_bytes()?)?);
     }
     Err(Error::Io(
         last.unwrap_or_else(|| std::io::Error::other("no address")),
@@ -407,7 +451,7 @@ pub fn sync_with(
         noise: hs.into_transport_mode()?,
     };
 
-    ch.send(&Request::Hello(hello(store, name)?))?;
+    ch.send(&Request::Hello(hello(store, name, None)?))?;
     let Response::Hello(peer) = ch.recv()? else {
         return Err(Error::Protocol("expected hello".into()));
     };
@@ -432,6 +476,7 @@ pub fn sync_with(
         });
     let mut report = Report {
         peer: peer.name.clone(),
+        relay: peer.relay.clone(),
         ..Report::default()
     };
 
@@ -536,7 +581,7 @@ mod tests {
         let (m, k, v) = (mac.clone(), keys.clone(), mac_vault.clone());
         let server = std::thread::spawn(move || {
             for stream in listener.incoming().take(3) {
-                let _ = serve(stream.unwrap(), &m, "Mac", &*k, &*v);
+                let _ = serve(stream.unwrap(), &m, "Mac", None, &*k, &*v);
             }
         });
 
@@ -588,6 +633,43 @@ mod tests {
             Err(Error::NotPaired)
         ));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn away_from_home_the_phone_syncs_through_the_relay() {
+        let relay = TcpListener::bind("127.0.0.1:0").unwrap();
+        let relay_addr = relay.local_addr().unwrap().to_string();
+        std::thread::spawn(move || jabuti_relay::serve(relay));
+
+        let mac = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        mac.lock()
+            .unwrap()
+            .upsert_account(&jabuti_core_account())
+            .unwrap();
+        let phone = Mutex::new(Store::open_in_memory().unwrap());
+        // The Mac's own address is unreachable (port 9 on localhost refuses at once).
+        let mut invite = Invite::new("Mac", None, vec!["127.0.0.1".into()], 9).unwrap();
+        let r = Relay::new(&relay_addr).unwrap();
+        invite.relay = Some(r.clone());
+        let keys = OneKey(
+            invite.pair.clone(),
+            invite.key_bytes().unwrap(),
+            Mutex::new(None),
+        );
+        let m = mac.clone();
+        let mac_side = std::thread::spawn(move || {
+            let stream = jabuti_relay::wait(&r.addr, &r.token_bytes().unwrap(), &|| true).unwrap();
+            serve(stream, &m, "Mac", Some(r), &keys, &()).unwrap()
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let report = sync_with(&invite, &phone, "iPhone", &()).unwrap();
+        assert!(report.received > 0);
+        assert_eq!(
+            report.relay, invite.relay,
+            "the phone hears where the Mac waits"
+        );
+        assert_eq!(mac_side.join().unwrap().name, "iPhone");
+        assert_eq!(phone.lock().unwrap().list_accounts().unwrap().len(), 1);
     }
 
     fn jabuti_core_account() -> jabuti_core::Account {

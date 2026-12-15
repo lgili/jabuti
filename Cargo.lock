@@ -2408,6 +2408,7 @@ dependencies = [
  "jabuti-import",
  "jabuti-mcp",
  "jabuti-pluggy",
+ "jabuti-relay",
  "jabuti-storage",
  "jabuti-sync",
  "keyring",
@@ -2466,6 +2467,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "jabuti-relay"
+version = "0.6.0"
+
+[[package]]
 name = "jabuti-storage"
 version = "0.6.0"
 dependencies = [
@@ -2483,6 +2488,7 @@ version = "0.6.0"
 dependencies = [
  "getrandom 0.4.4",
  "jabuti-core",
+ "jabuti-relay",
  "jabuti-storage",
  "serde",
  "serde_json",

@@ -20,6 +20,7 @@ jabuti-pluggy.workspace = true
 jabuti-import.workspace = true
 jabuti-mcp.workspace = true
 jabuti-sync.workspace = true
+jabuti-relay.workspace = true
 chrono.workspace = true
 keyring.workspace = true
 rust_decimal.workspace = true

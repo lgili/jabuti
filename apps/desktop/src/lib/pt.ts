@@ -97,6 +97,12 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Connected: your phone can sync away from home while Jabuti is open here.": "Conectado: seu celular sincroniza fora de casa enquanto o Jabuti estiver aberto aqui.",
+  "Can't reach the relay: {error}": "Não deu para chegar ao servidor de retransmissão: {error}",
+  "Connecting to the relay…": "Conectando ao servidor de retransmissão…",
+  "Sync away from home (optional)": "Sincronizar fora de casa (opcional)",
+  "The address of a Jabuti relay you run on your own server. It only passes along the encrypted sync, which it can't read. Your phone learns it at its next sync at home.": "O endereço de um servidor de retransmissão do Jabuti que você roda no seu próprio servidor. Ele só repassa a sincronização criptografada, que não consegue ler. O celular fica sabendo dele na próxima sincronização em casa.",
+  "Relay address": "Endereço do servidor de retransmissão",
   "Web demo with made-up data: look around, nothing you do is saved.": "Demo no navegador com dados inventados: explore à vontade, nada do que você fizer é salvo.",
   "Download Jabuti": "Baixar o Jabuti",
   "This is the web demo: nothing is saved. Download Jabuti to use your own data.": "Isto é a demo no navegador: nada é salvo. Baixe o Jabuti para usar com os seus dados.",

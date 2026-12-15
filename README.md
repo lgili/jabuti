@@ -100,6 +100,8 @@ you own.
 The phone app syncs straight with your computer over Wi-Fi: no account, no server in
 between. On the computer, Settings → Pair phone shows a QR code; scan it in the phone app
 (Settings → Your Mac) once. From then on the phone syncs whenever it opens at home.
+Away from home too, if you run a small relay on a server of your own: it passes along the
+encrypted sync without being able to read it ([docs/relay.md](docs/relay.md)).
 
 - The code holds a fresh 32-byte key, kept in the system keychain on both devices (on
   Android, in the app's private storage). Connections
@@ -223,6 +225,7 @@ crates/import    statements: OFX, CSV, B3 spreadsheets, B3 daily prices
 crates/pluggy    Open Finance client (Pluggy)
 crates/mcp       read-only MCP server (stdio)
 crates/sync      Mac ↔ iPhone sync over the local network (Noise)
+crates/relay     optional relay for syncing away from home (sees only ciphertext)
 apps/desktop     Tauri shell (macOS, Windows, Linux, iOS) + React UI
 docs/adr         architecture decisions
 ```

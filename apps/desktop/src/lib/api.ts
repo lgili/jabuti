@@ -547,6 +547,13 @@ export interface SyncInvite {
   svg: string;
 }
 
+export interface SyncRelay {
+  /** `host:port`; null = no relay. */
+  addr: string | null;
+  connected: boolean;
+  error: string | null;
+}
+
 export interface SyncReport {
   peer: string;
   received: number;
@@ -560,6 +567,9 @@ export const api = {
   pairWithMac: (code: string) => invoke<SyncReport>("pair_with_mac", { code }),
   /** null when this phone is not paired with a Mac. */
   syncWithMac: () => invoke<SyncReport | null>("sync_with_mac"),
+  syncRelay: () => invoke<SyncRelay>("sync_relay"),
+  /** `host` or `host:port`; "" removes it. */
+  setSyncRelay: (addr: string) => invoke<void>("set_sync_relay", { addr }),
   /** `owner`: a person, "shared", or null for the whole household. */
   aiAccess: () => invoke<AiAccess>("ai_access"),
   setAiAccess: (level: AiLevel) => invoke<void>("set_ai_access", { level }),

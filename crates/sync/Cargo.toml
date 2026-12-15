@@ -1,12 +1,13 @@
 [package]
 name = "jabuti-sync"
-description = "Jabuti device sync over the local network: Noise-encrypted, paired by QR code."
+description = "Jabuti device sync over the local network (or a relay): Noise-encrypted, paired by QR code."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 jabuti-storage.workspace = true
+jabuti-relay.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 snow = "0.10"

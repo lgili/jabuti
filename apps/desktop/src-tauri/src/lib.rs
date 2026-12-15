@@ -1618,6 +1618,8 @@ pub fn run() {
             sync::unpair_device,
             sync::pair_with_mac,
             sync::sync_with_mac,
+            sync::sync_relay,
+            sync::set_sync_relay,
             dashboard,
             load_demo_data,
             add_connection,

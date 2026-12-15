@@ -32,6 +32,13 @@
   needs) and what it's worth, per person. It counts in the portfolio and net worth. No price
   is fetched from anywhere; crypto ETFs on B3 keep their exchange prices.
 
+**Sync away from home**
+- An optional relay (`jabuti-relay`, in `crates/relay`) you run on your own server lets the
+  phone sync with the computer from anywhere. The computer waits there and the phone dials
+  in; the sync's Noise session runs end to end through it, so it sees only ciphertext. Set it
+  on the computer under Settings → Phone; phones learn it at their next sync at home.
+  Setup in docs/relay.md.
+
 **Web demo**
 - Try Jabuti in the browser at https://lgili.github.io/jabuti/demo/: the app's own screens
   over the demo data, answered from a file the Rust code dumps (`dump_web_demo`). Nothing is

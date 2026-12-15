@@ -1,11 +1,12 @@
 import { listen } from "@tauri-apps/api/event";
-import { Copy, QrCode, Smartphone } from "lucide-react";
+import { Copy, Globe, QrCode, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { api, type SyncInvite, type SyncPeer } from "@/lib/api";
+import { Input } from "@/components/ui/input";
+import { api, type SyncInvite, type SyncPeer, type SyncRelay } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { isIOS, isPhone } from "@/lib/platform";
@@ -100,7 +101,87 @@ function MacDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => vo
         </div>
       )}
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+      {devices.length > 0 && <RelaySetting />}
     </CardContent>
+  );
+}
+
+/** Optional: a relay the person runs, so a phone away from home reaches this computer. */
+function RelaySetting() {
+  const [relay, setRelay] = useState<SyncRelay | null>(null);
+  const [addr, setAddr] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api
+      .syncRelay()
+      .then((r) => {
+        setRelay(r);
+        setAddr((a) => a || r.addr || "");
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    load();
+    // The first ping from the relay comes within half a minute.
+    const timer = setInterval(load, 10_000);
+    return () => clearInterval(timer);
+  }, [load]);
+  const save = (value: string) => {
+    setError(null);
+    api
+      .setSyncRelay(value)
+      .then(() => {
+        setAddr(value.trim());
+        load();
+      })
+      .catch((e) => setError(String(e)));
+  };
+  const status = !relay?.addr
+    ? null
+    : relay.connected
+      ? t("Connected: your phone can sync away from home while Jabuti is open here.")
+      : relay.error
+        ? t("Can't reach the relay: {error}", { error: relay.error })
+        : t("Connecting to the relay…");
+
+  return (
+    <div className="space-y-2 border-t pt-4">
+      <p className="flex items-center gap-2 text-sm font-medium">
+        <Globe className="text-muted-foreground size-4" aria-hidden /> {t("Sync away from home (optional)")}
+      </p>
+      <p className="text-muted-foreground max-w-xl text-sm">
+        {t("The address of a Jabuti relay you run on your own server. It only passes along the encrypted sync, which it can't read. Your phone learns it at its next sync at home.")}
+      </p>
+      <form
+        className="flex flex-wrap gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save(addr);
+        }}
+      >
+        <Input
+          value={addr}
+          onChange={(e) => setAddr(e.target.value)}
+          placeholder="relay.example.com:47376"
+          aria-label={t("Relay address")}
+          className="h-8 min-w-0 sm:w-72"
+        />
+        <Button size="sm" type="submit" disabled={addr.trim() === (relay?.addr ?? "")}>
+          {t("Save")}
+        </Button>
+        {relay?.addr && (
+          <Button size="sm" variant="ghost" type="button" onClick={() => save("")}>
+            {t("Remove")}
+          </Button>
+        )}
+      </form>
+      {status && (
+        <p className={relay?.error ? "text-sm text-red-600 dark:text-red-400" : "text-muted-foreground text-sm"}>
+          {status}
+        </p>
+      )}
+      {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+    </div>
   );
 }
 
