@@ -14,6 +14,7 @@ use uuid::Uuid;
 pub mod alerts;
 pub mod b3;
 pub mod budgets;
+pub mod calendar;
 pub mod categories;
 pub mod demo;
 pub mod flows;

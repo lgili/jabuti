@@ -16,6 +16,7 @@ import {
   AccountsPage,
   BudgetPage,
   GoalsPage,
+  CalendarPage,
   InvestmentsPage,
   SettingsPage,
   SubscriptionsPage,
@@ -157,6 +158,7 @@ export default function App() {
           {props && page === "transactions" && <TransactionsPage {...props} />}
           {props && page === "budget" && <BudgetPage {...props} />}
           {props && page === "goals" && <GoalsPage {...props} />}
+          {props && page === "calendar" && <CalendarPage {...props} />}
           {props && page === "subscriptions" && <SubscriptionsPage {...props} />}
           {props && page === "investments" && <InvestmentsPage {...props} />}
           {props && page === "accounts" && <AccountsPage {...props} />}

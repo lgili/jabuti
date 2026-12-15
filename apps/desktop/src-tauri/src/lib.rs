@@ -91,6 +91,10 @@ struct Dashboard {
     goals: Vec<GoalLine>,
     /// Currency -> average spending per month over the last 3 full months (whole household).
     avg_spending: BTreeMap<String, Decimal>,
+    /// Bills, repeating charges and expected income in the next 30 days.
+    calendar: Vec<jabuti_core::calendar::Event>,
+    /// Currency -> what goes out and comes in over those 30 days.
+    calendar_total: BTreeMap<String, jabuti_core::calendar::Totals>,
 }
 
 #[derive(Serialize)]
@@ -256,6 +260,11 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     let mut bills = store.list_bills().map_err(err)?;
     bills.retain(|b| accounts.iter().any(|a| a.id == b.account_id));
     let alerts = jabuti_core::alerts::alerts(&bills, &spending, &recurring, &spending_only, today);
+    let mut trades = store.list_trades().map_err(err)?;
+    trades.retain(|t| accounts.iter().any(|a| a.id == t.account_id));
+    let calendar = jabuti_core::calendar::upcoming(
+        &accounts, &bills, &recurring, &trades, &holdings, today, 30,
+    );
     let recurring_total = recurring.iter().fold(BTreeMap::new(), |mut m, r| {
         *m.entry(r.currency.clone()).or_insert(Decimal::ZERO) += r.monthly;
         m
@@ -298,6 +307,8 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         month,
         goals,
         avg_spending,
+        calendar_total: jabuti_core::calendar::totals(&calendar),
+        calendar,
     })
 }
 

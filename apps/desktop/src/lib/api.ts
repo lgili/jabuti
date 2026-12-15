@@ -423,6 +423,9 @@ export interface Dashboard {
   goals: GoalLine[];
   /** Currency -> average monthly spending over the last 3 full months. */
   avg_spending: Record<string, string>;
+  calendar: CalendarEvent[];
+  /** Currency -> money out and in over the same 30 days (card charges left out). */
+  calendar_total: Record<string, { out: string; income: string }>;
 }
 
 export interface Goal {
@@ -459,6 +462,21 @@ export interface GoalInput {
   due: string | null;
   accounts: string[];
   saved: string | null;
+}
+
+/** Something due or expected in the next 30 days. */
+export interface CalendarEvent {
+  date: string;
+  kind: "bill" | "recurring" | "income";
+  name: string;
+  account_id: string;
+  currency: string;
+  /** Signed: money out is negative. */
+  amount: string;
+  /** Charged to a card: paid with the bill, so not in the totals. */
+  on_card: boolean;
+  /** Guessed from past payments. */
+  estimated: boolean;
 }
 
 export interface SyncOutcome {

@@ -1,0 +1,309 @@
+//! What's coming in the next weeks: card bills, subscriptions and bills that repeat, and
+//! investment income that has been paid every month.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::{Datelike, Days, Months, NaiveDate};
+use rust_decimal::Decimal;
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::b3::{Trade, TradeKind};
+use crate::investments::Holding;
+use crate::recurring::{Period, Recurring};
+use crate::{Account, AccountKind, CardBill};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    Bill,
+    Recurring,
+    Income,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Event {
+    pub date: NaiveDate,
+    pub kind: EventKind,
+    /// Merchant, ticker or card name.
+    pub name: String,
+    pub account_id: Uuid,
+    pub currency: String,
+    /// Signed: money out is negative.
+    pub amount: Decimal,
+    /// Charged to a credit card, so it's paid with the bill (and not counted twice).
+    pub on_card: bool,
+    /// A guess from past payments rather than a known amount.
+    pub estimated: bool,
+}
+
+fn step(date: NaiveDate, period: Period) -> Option<NaiveDate> {
+    date.checked_add_months(Months::new(match period {
+        Period::Monthly => 1,
+        Period::Yearly => 12,
+    }))
+}
+
+/// Events from `today` to `today + days`, by date.
+pub fn upcoming(
+    accounts: &[Account],
+    bills: &[CardBill],
+    recurring: &[Recurring],
+    trades: &[Trade],
+    holdings: &[Holding],
+    today: NaiveDate,
+    days: u64,
+) -> Vec<Event> {
+    let end = today + Days::new(days);
+    let account = |id: Uuid| accounts.iter().find(|a| a.id == id);
+    let mut out = Vec::new();
+
+    for b in bills.iter().filter(|b| (today..=end).contains(&b.due_date)) {
+        let Some(a) = account(b.account_id) else {
+            continue;
+        };
+        out.push(Event {
+            date: b.due_date,
+            kind: EventKind::Bill,
+            name: a.name.clone(),
+            account_id: a.id,
+            currency: a.currency.clone(),
+            amount: -b.total.abs(),
+            on_card: false,
+            estimated: false,
+        });
+    }
+
+    for r in recurring {
+        let Some(a) = account(r.account_id) else {
+            continue;
+        };
+        let mut date = Some(r.next_date);
+        // A charge a few days late still counts as coming; older ones roll to the next period.
+        while let Some(d) = date.filter(|d| *d < today - Days::new(3)) {
+            date = step(d, r.period);
+        }
+        while let Some(d) = date.filter(|d| *d <= end) {
+            out.push(Event {
+                date: d.max(today),
+                kind: EventKind::Recurring,
+                name: r.name.clone(),
+                account_id: a.id,
+                currency: r.currency.clone(),
+                amount: -r.amount,
+                on_card: a.kind == AccountKind::CreditCard,
+                estimated: false,
+            });
+            date = step(d, r.period);
+        }
+    }
+
+    // Income paid in at least 2 of the last 3 months, for something still held: the same
+    // amount again, a month after the last payment.
+    // shortcut: monthly payers only (FIIs, mostly); quarterly dividends aren't guessed.
+    let since = today.with_day(1).unwrap_or(today) - Months::new(3);
+    let held: BTreeSet<&str> = holdings
+        .iter()
+        .filter(|h| h.quantity.is_none_or(|q| q > Decimal::ZERO))
+        .filter_map(|h| h.code.as_deref())
+        .collect();
+    let mut by_ticker: BTreeMap<(&str, Uuid), Vec<&Trade>> = BTreeMap::new();
+    for t in trades.iter().filter(|t| {
+        matches!(
+            t.kind,
+            TradeKind::Dividend | TradeKind::Jcp | TradeKind::FiiIncome
+        ) && t.date >= since
+            && t.value.is_some()
+            && held.contains(t.ticker.as_str())
+    }) {
+        by_ticker
+            .entry((&t.ticker, t.account_id))
+            .or_default()
+            .push(t);
+    }
+    for ((ticker, account_id), paid) in by_ticker {
+        let months: BTreeSet<(i32, u32)> = paid
+            .iter()
+            .map(|t| (t.date.year(), t.date.month()))
+            .collect();
+        let Some(last) = paid.iter().max_by_key(|t| t.date) else {
+            continue;
+        };
+        let Some(a) = account(account_id) else {
+            continue;
+        };
+        if months.len() < 2 {
+            continue;
+        }
+        let mut date = step(last.date, Period::Monthly);
+        while let Some(d) = date.filter(|d| *d <= end) {
+            if d >= today {
+                out.push(Event {
+                    date: d,
+                    kind: EventKind::Income,
+                    name: ticker.to_string(),
+                    account_id: a.id,
+                    currency: a.currency.clone(),
+                    amount: last.value.unwrap_or_default(),
+                    on_card: false,
+                    estimated: true,
+                });
+            }
+            date = step(d, Period::Monthly);
+        }
+    }
+
+    out.sort_by(|a, b| a.date.cmp(&b.date).then(a.amount.cmp(&b.amount)));
+    out
+}
+
+/// Money out and in per currency. Charges on a card are left out: the bill already has them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Totals {
+    pub out: Decimal,
+    pub income: Decimal,
+}
+
+pub fn totals(events: &[Event]) -> BTreeMap<String, Totals> {
+    let mut m: BTreeMap<String, Totals> = BTreeMap::new();
+    for e in events.iter().filter(|e| !e.on_card) {
+        let t = m.entry(e.currency.clone()).or_default();
+        if e.amount < Decimal::ZERO {
+            t.out -= e.amount;
+        } else {
+            t.income += e.amount;
+        }
+    }
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AssetClass;
+
+    fn d(s: &str) -> Decimal {
+        s.parse().unwrap()
+    }
+    fn day(s: &str) -> NaiveDate {
+        s.parse().unwrap()
+    }
+    fn account(n: u128, kind: AccountKind) -> Account {
+        Account {
+            id: Uuid::from_u128(n),
+            name: format!("a{n}"),
+            institution: "Bank".into(),
+            kind,
+            currency: "BRL".into(),
+            balance: Decimal::ZERO,
+        }
+    }
+    fn income(ticker: &str, date: &str, value: &str) -> Trade {
+        Trade {
+            id: crate::new_id(),
+            account_id: Uuid::from_u128(3),
+            date: day(date),
+            kind: TradeKind::FiiIncome,
+            ticker: ticker.into(),
+            broker: "XP".into(),
+            quantity: d("10"),
+            signed_qty: Decimal::ZERO,
+            price: None,
+            value: Some(d(value)),
+        }
+    }
+    fn holding(code: &str) -> Holding {
+        Holding {
+            id: crate::new_id(),
+            account_id: Uuid::from_u128(3),
+            name: code.into(),
+            code: Some(code.into()),
+            class: AssetClass::Reit,
+            quantity: Some(d("10")),
+            value: d("1000"),
+            cost: None,
+            currency: "BRL".into(),
+            due_date: None,
+        }
+    }
+
+    #[test]
+    fn bills_subscriptions_and_monthly_income_in_order() {
+        let today = day("2026-12-15");
+        let accounts = [
+            account(1, AccountKind::Checking),
+            account(2, AccountKind::CreditCard),
+            account(3, AccountKind::Investment),
+        ];
+        let bills = [
+            CardBill {
+                account_id: Uuid::from_u128(2),
+                due_date: day("2026-12-20"),
+                total: d("1842.30"),
+                minimum: None,
+            },
+            CardBill {
+                account_id: Uuid::from_u128(2),
+                due_date: day("2026-11-20"),
+                total: d("900"),
+                minimum: None,
+            },
+        ];
+        let sub = |name: &str, account: u128, next: &str, period| Recurring {
+            name: name.into(),
+            account_id: Uuid::from_u128(account),
+            currency: "BRL".into(),
+            period,
+            amount: d("55.90"),
+            previous_amount: None,
+            last_date: day("2026-11-01"),
+            next_date: day(next),
+            monthly: d("55.90"),
+        };
+        let recurring = [
+            sub("NETFLIX", 2, "2026-12-28", Period::Monthly),
+            sub("ALUGUEL", 1, "2026-12-14", Period::Monthly), // a day late: still coming
+            sub("IPVA", 1, "2027-03-01", Period::Yearly),     // outside the window
+        ];
+        let trades = [
+            income("MXRF11", "2026-10-14", "10.00"),
+            income("MXRF11", "2026-11-14", "10.50"),
+            income("HGLG11", "2026-11-14", "15.00"), // only one month: no guess
+            income("KNRI11", "2026-10-14", "8.00"),
+            income("KNRI11", "2026-11-14", "8.00"), // sold since: no guess
+        ];
+        let events = upcoming(
+            &accounts,
+            &bills,
+            &recurring,
+            &trades,
+            &[holding("MXRF11"), holding("HGLG11")],
+            today,
+            30,
+        );
+        let got: Vec<(NaiveDate, &str, bool, bool)> = events
+            .iter()
+            .map(|e| (e.date, e.name.as_str(), e.on_card, e.estimated))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (day("2026-12-15"), "ALUGUEL", false, false),
+                (day("2026-12-20"), "a2", false, false),
+                (day("2026-12-28"), "NETFLIX", true, false),
+                (day("2027-01-14"), "ALUGUEL", false, false),
+                (day("2027-01-14"), "MXRF11", false, true),
+            ]
+        );
+        assert_eq!(events[1].amount, d("-1842.30"));
+        assert_eq!(events[4].amount, d("10.50"));
+        // The Netflix charge is on the card: only the bill and the two rents go out.
+        assert_eq!(
+            totals(&events)["BRL"],
+            Totals {
+                out: d("1954.10"),
+                income: d("10.50")
+            }
+        );
+    }
+}

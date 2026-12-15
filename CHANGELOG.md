@@ -9,6 +9,12 @@
   how much to save a month; with accounts, their recent growth says when you get there.
 - Goals sync to the paired devices, which need this version too.
 
+**Calendar**
+- A Calendar page (and "Coming up" on Home): card bills, charges that repeat and investment
+  income paid every month, over the next 30 days, with what goes out and what comes in.
+  Charges on a card show but aren't added twice (the bill has them); income is a guess from
+  the last payments. Salary isn't predicted yet.
+
 ## [0.6.0]
 
 **Name**

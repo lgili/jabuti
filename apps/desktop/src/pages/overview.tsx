@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Amount } from "@/components/amount";
 import { CategoryIcon } from "@/components/category-icon";
 import { Fact } from "@/components/fact";
+import { Agenda } from "@/components/calendar";
 import { GoalBar, goalStatus } from "@/components/goals";
 import { ImportStatement } from "@/components/import-statement";
 import { MoneyFlow } from "@/components/money-flow";
@@ -293,25 +294,33 @@ export function Overview({
         </SectionCard>
       </div>
 
-      <SectionCard title={t("Goals")} action={data.goals.length ? t("See all") : t("New goal")} onAction={() => onNavigate("goals")}>
-        <div className="grid gap-x-8 gap-y-4 px-5 pb-5 sm:grid-cols-2">
-          {data.goals.length === 0 && (
-            <p className="text-muted-foreground text-sm sm:col-span-2">
-              {t("Saving for something, or building an emergency fund? Set a goal and see how much a month gets you there.")}
-            </p>
-          )}
-          {data.goals.slice(0, 4).map((g) => (
-            <div key={g.goal.id} className="space-y-1.5">
-              <div className="flex justify-between gap-3 text-sm">
-                <span className="truncate font-medium">{g.goal.name}</span>
-                <span className="text-muted-foreground shrink-0 tabular-nums">{formatMoney(g.target, g.goal.currency)}</span>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <SectionCard title={t("Coming up")} action={t("Calendar")} onAction={() => onNavigate("calendar")}>
+          <div className="px-5 pb-4">
+            <Agenda events={data.calendar} accounts={data.accounts} limit={5} />
+          </div>
+        </SectionCard>
+
+        <SectionCard title={t("Goals")} action={data.goals.length ? t("See all") : t("New goal")} onAction={() => onNavigate("goals")}>
+          <div className="space-y-4 px-5 pb-5">
+            {data.goals.length === 0 && (
+              <p className="text-muted-foreground text-sm">
+                {t("Saving for something, or building an emergency fund? Set a goal and see how much a month gets you there.")}
+              </p>
+            )}
+            {data.goals.slice(0, 4).map((g) => (
+              <div key={g.goal.id} className="space-y-1.5">
+                <div className="flex justify-between gap-3 text-sm">
+                  <span className="truncate font-medium">{g.goal.name}</span>
+                  <span className="text-muted-foreground shrink-0 tabular-nums">{formatMoney(g.target, g.goal.currency)}</span>
+                </div>
+                <GoalBar line={g} className="h-1.5" />
+                <p className="text-muted-foreground truncate text-xs">{goalStatus(g)}</p>
               </div>
-              <GoalBar line={g} className="h-1.5" />
-              <p className="text-muted-foreground truncate text-xs">{goalStatus(g)}</p>
-            </div>
-          ))}
-        </div>
-      </SectionCard>
+            ))}
+          </div>
+        </SectionCard>
+      </div>
 
       {data.flows && <MoneyFlow flows={data.flows} month={data.flows_month} categories={data.categories} />}
     </div>

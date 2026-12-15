@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Devices } from "@/components/devices";
 import { Goals } from "@/components/goals";
+import { Calendar } from "@/components/calendar";
 import { mainCurrency } from "@/pages/overview";
 import { About } from "@/components/update";
 import { YourData } from "@/components/your-data";
@@ -88,6 +89,15 @@ export function GoalsPage({ data, onChanged, onError }: Props) {
         onChanged={onChanged}
         onError={onError}
       />
+    </div>
+  );
+}
+
+export function CalendarPage({ data }: Props) {
+  return (
+    <div className="space-y-6">
+      <PageHeader title={t("Calendar")} description={t("What's due and what's coming in over the next 30 days.")} />
+      <Calendar events={data.calendar} totals={data.calendar_total} accounts={data.accounts} />
     </div>
   );
 }
