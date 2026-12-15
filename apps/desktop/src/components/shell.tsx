@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { useVersion } from "@/components/update";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { timeAgo } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -100,6 +101,7 @@ export function Sidebar({
   syncing: boolean;
   onSync: () => void;
 }) {
+  const version = useVersion();
   return (
     <aside className="bg-sidebar border-sidebar-border hidden w-60 shrink-0 flex-col border-r md:flex">
       {/* Room for the macOS traffic lights; dragging here moves the window. */}
@@ -109,6 +111,7 @@ export function Sidebar({
           <Turtle className="size-5" aria-hidden />
         </span>
         <span className="text-lg font-semibold tracking-tight">Jabuti</span>
+        {version && <span className="text-muted-foreground mt-1 text-xs tabular-nums">{version}</span>}
       </div>
 
       {people.length >= 2 && (

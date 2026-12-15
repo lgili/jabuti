@@ -18,6 +18,7 @@ import { Transactions } from "@/components/transactions";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Devices } from "@/components/devices";
+import { About } from "@/components/update";
 import { YourData } from "@/components/your-data";
 import type { Dashboard } from "@/lib/api";
 import { lang, setLang, t } from "@/lib/i18n";
@@ -249,6 +250,7 @@ export function SettingsPage({ data, onChanged }: Props) {
       </section>
       {!isPhone && <Devices />}
       {!isPhone && <YourData />}
+      <About />
     </div>
   );
 }

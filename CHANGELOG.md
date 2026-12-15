@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+**Updates**
+- The version shows next to the name in the sidebar and in a new About section in
+  Settings, with "What's new" (the release notes) and "Check for updates": checking, up
+  to date, available, downloading with progress, installing.
+- After an update, a banner says which version Jabuti was updated to.
+
 **Sync**
 - Pairing a phone now brings the Pluggy keys along, both ways, inside the encrypted
   channel: set up the bank on the computer or on the phone, and the other one needn't type
