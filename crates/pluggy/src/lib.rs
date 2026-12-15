@@ -20,6 +20,7 @@ use jabuti_core::{
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use uuid::Uuid;
 
 pub const PROVIDER: &str = "pluggy";
 const BASE: &str = "https://api.pluggy.ai";
@@ -269,6 +270,19 @@ impl Client {
 
     /// Fetches the item, its accounts and their transactions dated on/after `since`
     /// (all available history when `None`).
+    /// Deletes the item at Pluggy (its bank link); one already gone is fine.
+    pub fn delete_item(&self, item_id: &str) -> Result<()> {
+        match self
+            .agent
+            .delete(format!("{BASE}/items/{item_id}"))
+            .header("X-API-KEY", &self.api_key)
+            .call()
+        {
+            Ok(_) | Err(ureq::Error::StatusCode(404)) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// The item's status alone (e.g. "WAITING_USER_INPUT", "UPDATING", "UPDATED").
     pub fn item_status(&self, item_id: &str) -> Result<Option<String>> {
         let item: Item = self.get(&format!("{BASE}/items/{item_id}"), &[])?;
@@ -715,6 +729,78 @@ fn map_transaction(pt: &PTransaction, pa: &PAccount, account: &Account) -> Optio
     })
 }
 
+/// Opaque fingerprints of an item's accounts, the same for one bank account whichever item or
+/// device fetched it: a hash of the bank account's transfer number (bank/branch/account), or of
+/// a card's bank, name and level. Not the numbers themselves: they're kept in synced settings.
+pub fn account_keys(fetched: &Fetched) -> Vec<String> {
+    let bank = fetched
+        .item
+        .connector
+        .as_ref()
+        .map_or("", |c| c.name.as_str());
+    let mut keys: Vec<String> = fetched
+        .accounts
+        .iter()
+        .filter_map(|(pa, _)| {
+            let number = pa
+                .bank_data
+                .as_ref()
+                .and_then(|b| b.transfer_number.as_deref())
+                .map(|n| {
+                    n.chars()
+                        .filter(char::is_ascii_alphanumeric)
+                        .collect::<String>()
+                })
+                .filter(|n| !n.is_empty());
+            let key = match number {
+                Some(n) => format!("bank:{n}"),
+                None if is_card(pa) => {
+                    let credit = pa.credit_data.as_ref();
+                    format!(
+                        "card:{}:{}:{}:{}",
+                        account_institution(pa, bank),
+                        pa.marketing_name.as_deref().unwrap_or(&pa.name),
+                        credit.and_then(|c| c.brand.as_deref()).unwrap_or(""),
+                        credit.and_then(|c| c.level.as_deref()).unwrap_or(""),
+                    )
+                }
+                None => return None,
+            };
+            Some(stable_id(&format!("{PROVIDER}:account-key:{key}")).to_string())
+        })
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+/// Connections of one person that reach the same bank accounts twice (each device connected
+/// the bank on its own): (the one to keep, the repeat). Only a connection whose accounts are all
+/// in another one counts as a repeat, so removing it loses nothing; with equal sets the older is
+/// kept (ids are time-ordered). `connections` is (id, owner, account keys).
+// shortcut: two connections that only partly overlap (a Meu Pluggy item with several banks plus a
+// direct one) aren't flagged; their shared accounts show twice until one is removed by hand.
+pub fn duplicates(connections: &[(Uuid, &str, &[String])]) -> Vec<(Uuid, Uuid)> {
+    let mut sorted: Vec<&(Uuid, &str, &[String])> = connections.iter().collect();
+    sorted.sort_by_key(|c| c.0);
+    let within = |a: &[String], b: &[String]| !a.is_empty() && a.iter().all(|k| b.contains(k));
+    let mut out: Vec<(Uuid, Uuid)> = Vec::new();
+    for (i, a) in sorted.iter().enumerate() {
+        for b in &sorted[i + 1..] {
+            let taken = |id: Uuid| out.iter().any(|(_, extra)| *extra == id);
+            if a.1 != b.1 || taken(a.0) || taken(b.0) {
+                continue;
+            }
+            if within(b.2, a.2) {
+                out.push((a.0, b.0));
+            } else if within(a.2, b.2) {
+                out.push((b.0, a.0));
+            }
+        }
+    }
+    out
+}
+
 /// CPF/CNPJ digits of the account holder: the payer of money sent, the receiver of money got.
 /// Kept so a PIX between the couple's own accounts is recognized as a transfer.
 pub fn own_documents(fetched: &Fetched) -> BTreeSet<String> {
@@ -780,6 +866,52 @@ fn decimal(value: f64) -> Decimal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_bank_account_in_two_items_is_a_repeat() {
+        let mut a = fixture();
+        let number = |f: &mut Fetched, n: &str| {
+            f.accounts[0].0.bank_data = Some(BankData {
+                transfer_number: Some(n.into()),
+            });
+        };
+        number(&mut a, "260/0001/12345678-9");
+        let mut b = a.clone();
+        b.item.id = "item-2".into();
+        number(&mut b, "260 0001 123456789"); // spelled differently, same account
+        let mut pj = a.clone();
+        number(&mut pj, "260/0001/99999999-0");
+        pj.accounts.truncate(1); // another account at the same bank, no card in common
+        let keys = [account_keys(&a), account_keys(&b), account_keys(&pj)];
+        assert_eq!(keys[0], keys[1]);
+        assert_eq!(keys[0].len(), 2, "the account and the card");
+        let ids: Vec<Uuid> = (0..5).map(|_| jabuti_core::new_id()).collect();
+        let list = [
+            (ids[0], "Ana", keys[0].as_slice()),
+            (ids[1], "Ana", keys[2].as_slice()), // her other account: kept
+            (ids[2], "Ana", keys[1].as_slice()), // the repeat
+            (ids[3], "Luiz", keys[0].as_slice()), // someone else's link: not hers
+        ];
+        assert_eq!(duplicates(&list), vec![(ids[0], ids[2])]);
+        // A newer link that holds more than the old one: the old one is the repeat.
+        let more: Vec<String> = keys[0].iter().chain(&keys[2]).cloned().collect();
+        let list = [
+            (ids[0], "Ana", &keys[0][..1]),
+            (ids[4], "Ana", more.as_slice()),
+        ];
+        assert_eq!(duplicates(&list), vec![(ids[4], ids[0])]);
+        // Partial overlap: removing either would lose an account, so nothing is flagged.
+        let other = vec![keys[0][0].clone(), keys[2][0].clone()];
+        let list = [
+            (ids[1], "Ana", keys[0].as_slice()),
+            (ids[2], "Ana", other.as_slice()),
+        ];
+        assert!(duplicates(&list).is_empty());
+        assert!(
+            !keys[0].iter().any(|k| k.contains("12345678")),
+            "no numbers in the keys"
+        );
+    }
 
     fn conn(last_synced_at: Option<i64>) -> BankConnection {
         BankConnection {

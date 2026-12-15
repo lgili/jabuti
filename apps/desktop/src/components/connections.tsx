@@ -181,7 +181,50 @@ function ManualItem({ owner, onAdded }: { owner: string; onAdded: () => void }) 
   );
 }
 
-function ConnectWizard({ owners, onConnected }: { owners: string[]; onConnected: () => void }) {
+/** A bank connected twice: offers to remove the newer link and the accounts it repeated. */
+function RepeatNotice({ extra, onRemoved }: { extra: BankConnection; onRemoved: (atPluggy: boolean) => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const remove = () => {
+    setBusy(true);
+    api
+      .removeConnection(extra.id)
+      .then(onRemoved)
+      .catch((e) => setMessage(String(e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="space-y-2 bg-amber-500/10 px-6 py-4 text-sm">
+      <p>
+        {t(
+          "{bank} ({owner}) is connected twice, probably once on each device, so its accounts and transactions show twice.",
+          { bank: extra.institution ?? t("a bank"), owner: extra.owner },
+        )}
+      </p>
+      <Button
+        size="sm"
+        variant={confirm ? "destructive" : "outline"}
+        disabled={busy}
+        onClick={() => (confirm ? remove() : setConfirm(true))}
+        onBlur={() => setConfirm(false)}
+      >
+        {confirm ? t("Confirm: delete the repeat and its accounts") : t("Remove the repeated connection")}
+      </Button>
+      {message && <p className="text-muted-foreground">{message}</p>}
+    </div>
+  );
+}
+
+function ConnectWizard({
+  owners,
+  connections,
+  onConnected,
+}: {
+  owners: string[];
+  connections: BankConnection[];
+  onConnected: () => void;
+}) {
   const [name, setName] = useState(owners.length === 1 ? owners[0] : "");
   const [owner, setOwner] = useState<string | null>(null);
   const [hasCreds, setHasCreds] = useState(false);
@@ -251,6 +294,20 @@ function ConnectWizard({ owners, onConnected }: { owners: string[]; onConnected:
               "Pluggy's login opens here. Sign in with your Meu Pluggy account and Jabuti imports everything you connected there.",
             )}
           </p>
+          {connections.some((c) => c.owner === owner) && (
+            <p className="text-sm text-amber-700 dark:text-amber-400">
+              {t(
+                "Already connected for {owner}: {banks}. They sync to every paired device, so connect only a bank that isn't listed.",
+                {
+                  owner,
+                  banks: connections
+                    .filter((c) => c.owner === owner)
+                    .map((c) => c.institution ?? t("a bank"))
+                    .join(", "),
+                },
+              )}
+            </p>
+          )}
           <Button onClick={() => connect(owner)} disabled={busy}>
             <Landmark /> {busy ? t("Connecting…") : t("Connect bank")}
           </Button>
@@ -274,11 +331,20 @@ function investmentsIssue(code: string): string {
   return t("Investments couldn't be read ({code}).", { code });
 }
 
-export function Connections({ connections, onChanged }: { connections: BankConnection[]; onChanged: () => void }) {
+export function Connections({
+  connections,
+  repeats,
+  onChanged,
+}: {
+  connections: BankConnection[];
+  repeats: { keep: string; extra: string }[];
+  onChanged: () => void;
+}) {
   const [syncing, setSyncing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [outcomes, setOutcomes] = useState<SyncOutcome[]>([]);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [removed, setRemoved] = useState<string | null>(null);
   const owners = [...new Set(connections.map((c) => c.owner))];
   const ownersKey = owners.join("\n");
   // Owners whose Pluggy access is on this device; null until checked, so no hint flashes.
@@ -323,6 +389,15 @@ export function Connections({ connections, onChanged }: { connections: BankConne
         </div>
       </CardHeader>
       <div className="divide-y border-t">
+        {repeats.map((r) => {
+          const extra = connections.find((c) => c.id === r.extra);
+          const done = (atPluggy: boolean) => {
+            setRemoved(atPluggy ? null : t("Removed here. Also remove the repeated bank in Meu Pluggy."));
+            onChanged();
+          };
+          return extra && <RepeatNotice key={r.extra} extra={extra} onRemoved={done} />;
+        })}
+        {removed && <p className="text-muted-foreground px-6 py-3 text-sm">{removed}</p>}
         {connections.map((c) => (
           <ConnectionRow key={c.id} c={c} here={here?.has(c.owner) ?? true} onReauthorized={sync} />
         ))}
@@ -345,6 +420,7 @@ export function Connections({ connections, onChanged }: { connections: BankConne
           <CardContent className="py-5">
             <ConnectWizard
               owners={owners}
+              connections={connections}
               onConnected={() => {
                 setAdding(false);
                 onChanged();

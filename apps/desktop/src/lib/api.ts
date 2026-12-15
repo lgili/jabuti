@@ -389,6 +389,8 @@ export type ScreenerWatch =
 
 export interface Dashboard {
   alerts: Alert[];
+  /** Banks one person connected twice (once per device, say): the one to keep and the repeat. */
+  repeats: { keep: string; extra: string }[];
   flows: MonthFlows | null;
   flows_month: string;
   fact: Fact | null;
@@ -486,6 +488,8 @@ export const api = {
   setAccountOwner: (id: string, owner: string | null) => invoke<void>("set_account_owner", { id, owner }),
   loadDemoData: () => invoke<void>("load_demo_data"),
   addConnection: (owner: string, itemId: string) => invoke<void>("add_connection", { owner, itemId }),
+  /** True when Pluggy confirmed the link is gone too. */
+  removeConnection: (id: string) => invoke<boolean>("remove_connection", { id }),
   setAccountPrefs: (id: string, name: string | null, hidden: boolean) =>
     invoke<void>("set_account_prefs", { id, name, hidden }),
   hasPluggyCredentials: (owner: string) => invoke<boolean>("has_pluggy_credentials", { owner }),

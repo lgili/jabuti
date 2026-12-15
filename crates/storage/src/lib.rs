@@ -19,7 +19,7 @@ use jabuti_core::{
     Holding, NaiveDate, Rule, Snapshot, Transaction, new_id,
 };
 use rusqlite::types::Type;
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -261,6 +261,9 @@ CREATE TABLE targets (
     PRIMARY KEY (owner, ticker)
 ) STRICT;
 "#,
+    // What a bank connection brought in (JSON, written by the app): synced, so either device
+    // can tell when the same bank was connected twice.
+    "ALTER TABLE bank_connections ADD COLUMN link TEXT;",
 ];
 
 /// Devices sync only when both run the same schema.
@@ -1214,6 +1217,36 @@ impl Store {
         upsert_connection(&self.conn, c)
     }
 
+    /// The app's note on what a connection brought in (see the `link` column).
+    pub fn connection_link(&self, id: Uuid) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT link FROM bank_connections WHERE id = ?1",
+                [id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+    }
+
+    /// Saves the link only when it changed, so an unchanged bank sends nothing to other devices.
+    pub fn set_connection_link(&self, id: Uuid, link: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE bank_connections SET link = ?2, updated_at = ?3 WHERE id = ?1 AND link IS NOT ?2",
+            params![id.to_string(), link, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Tombstones a bank connection (its accounts go with `delete_accounts`).
+    pub fn delete_connection(&self, id: Uuid) -> Result<()> {
+        self.conn.execute(
+            "UPDATE bank_connections SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            params![id.to_string(), now_ms()],
+        )?;
+        Ok(())
+    }
+
     pub fn list_connections(&self) -> Result<Vec<BankConnection>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, owner, provider, item_id, institution, status, consent_expires_at,
@@ -1651,6 +1684,32 @@ mod tests {
         }
         to.set_setting(&key, &after.to_string()).unwrap();
         changed
+    }
+
+    #[test]
+    fn a_connection_link_reaches_the_other_device_and_survives_bank_syncs() {
+        let (mut mac, mut phone) = (
+            Store::open_in_memory().unwrap(),
+            Store::open_in_memory().unwrap(),
+        );
+        let c = connection();
+        mac.upsert_connection(&c).unwrap();
+        mac.set_connection_link(c.id, r#"{"keys":["k"]}"#).unwrap();
+        mac.upsert_connection(&c).unwrap(); // the next bank sync rewrites the row
+        sync_one_way(&mac, &mut phone);
+        assert_eq!(
+            phone.connection_link(c.id).unwrap().as_deref(),
+            Some(r#"{"keys":["k"]}"#)
+        );
+        mac.set_connection_link(c.id, r#"{"keys":["k"]}"#).unwrap();
+        assert_eq!(
+            sync_one_way(&mac, &mut phone),
+            0,
+            "an unchanged link sends nothing"
+        );
+        phone.delete_connection(c.id).unwrap();
+        sync_one_way(&phone, &mut mac);
+        assert!(mac.list_connections().unwrap().is_empty());
     }
 
     #[test]

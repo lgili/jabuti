@@ -7,6 +7,13 @@
   channel: set up the bank on the computer or on the phone, and the other one needn't type
   the Client ID and Secret again. A key a device already has is never overwritten, and a
   device only accepts Pluggy keys this way. Both devices need this version.
+- A bank one person connected separately on each device (so its accounts showed twice) is
+  now spotted after the next bank sync: Accounts shows a notice with a button that removes
+  the repeated connection and its accounts, here and on the paired devices, and deletes the
+  link at Pluggy. Only a connection whose accounts are all in the other one is flagged, so
+  nothing unique is lost.
+- Connecting a bank again for someone who already has banks lists them first: they reach
+  every paired device on their own.
 
 **Screener alerts (Mac, Windows, Linux)**
 - With notifications on, a stock or FII you hold that gets a red flag (distress, earnings

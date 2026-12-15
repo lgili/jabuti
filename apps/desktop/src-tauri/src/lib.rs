@@ -41,6 +41,8 @@ const KEYCHAIN_SERVICE: &str = "com.lgili.jabuti";
 struct Dashboard {
     /// What to tell the person about today (notifications); see `jabuti_core::alerts`.
     alerts: Vec<jabuti_core::alerts::Alert>,
+    /// Banks connected twice by the same person.
+    repeats: Vec<Repeat>,
     accounts: Vec<Account>,
     hidden_accounts: Vec<Account>,
     /// Currency -> total, as decimal strings (summed in Rust, never in JS).
@@ -233,6 +235,7 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     });
     Ok(Dashboard {
         alerts,
+        repeats: repeats(&store, &connections),
         flows,
         flows_month,
         fact,
@@ -905,6 +908,13 @@ fn sync_one(db: &Db, c: &BankConnection) -> Result<SyncOutcome, String> {
         .map_err(err)?;
     let ids: Vec<Uuid> = inv_accounts.iter().map(|a| a.id).collect();
     store.replace_holdings(&ids, &holdings).map_err(err)?;
+    let link = BankLink {
+        keys: jabuti_pluggy::account_keys(&fetched),
+        accounts: accounts.iter().map(|a| a.id).chain(ids).collect(),
+    };
+    store
+        .set_connection_link(c.id, &serde_json::to_string(&link).map_err(err)?)
+        .map_err(err)?;
     Ok(SyncOutcome {
         owner: c.owner.clone(),
         institution: updated.institution,
@@ -915,6 +925,87 @@ fn sync_one(db: &Db, c: &BankConnection) -> Result<SyncOutcome, String> {
         investments_issue: fetched.investments_issue,
         error: None,
     })
+}
+
+/// What a connection brought in, saved with it at each bank sync (and synced to other devices):
+/// its accounts, and fingerprints that tell when two connections reach the same bank account.
+#[derive(Serialize, Deserialize, Default)]
+struct BankLink {
+    keys: Vec<String>,
+    accounts: Vec<Uuid>,
+}
+
+fn bank_link(store: &Store, connection: Uuid) -> BankLink {
+    store
+        .connection_link(connection)
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default()
+}
+
+/// A bank one person connected twice (on two devices, say).
+#[derive(Serialize)]
+struct Repeat {
+    keep: Uuid,
+    extra: Uuid,
+}
+
+fn repeats(store: &Store, connections: &[BankConnection]) -> Vec<Repeat> {
+    let links: Vec<(Uuid, &str, Vec<String>)> = connections
+        .iter()
+        .map(|c| (c.id, c.owner.as_str(), bank_link(store, c.id).keys))
+        .collect();
+    let list: Vec<(Uuid, &str, &[String])> = links
+        .iter()
+        .map(|(id, owner, keys)| (*id, *owner, keys.as_slice()))
+        .collect();
+    jabuti_pluggy::duplicates(&list)
+        .into_iter()
+        .map(|(keep, extra)| Repeat { keep, extra })
+        .collect()
+}
+
+/// Removes a bank connection with its accounts, here and (through sync) on the other devices,
+/// and deletes the link at Pluggy. Returns whether Pluggy confirmed; if not (offline, or no
+/// keys on this device), the person can remove it in Meu Pluggy.
+#[tauri::command]
+async fn remove_connection(app: AppHandle, id: Uuid) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Db>();
+        let (connection, accounts, shared_item) = {
+            let store = db.0.lock().map_err(err)?;
+            let all = store.list_connections().map_err(err)?;
+            let c = all
+                .iter()
+                .find(|c| c.id == id)
+                .cloned()
+                .ok_or("this bank connection no longer exists")?;
+            let others: Vec<&BankConnection> = all.iter().filter(|o| o.id != id).collect();
+            // Two rows for one item (both devices added it) share their accounts: keep those.
+            let kept: Vec<Uuid> = others
+                .iter()
+                .flat_map(|o| bank_link(&store, o.id).accounts)
+                .collect();
+            let mut accounts = bank_link(&store, id).accounts;
+            accounts.retain(|a| !kept.contains(a));
+            let shared = others.iter().any(|o| o.item_id == c.item_id);
+            (c, accounts, shared)
+        };
+        // Pluggy first: once the item is gone no device can bring its accounts back.
+        let at_pluggy = shared_item
+            || login(&connection.owner)
+                .and_then(|c| c.delete_item(&connection.item_id).map_err(err))
+                .is_ok();
+        let mut store = db.0.lock().map_err(err)?;
+        store.delete_accounts(&accounts).map_err(err)?;
+        store.delete_connection(id).map_err(err)?;
+        drop(store);
+        let _ = app.emit("synced", ());
+        Ok(at_pluggy)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// One copy of the database per day in `dir`, keeping the newest 30. Returns the copies on disk,
@@ -1285,6 +1376,7 @@ pub fn run() {
             ai::ai_chat,
             ai::set_ai_chat,
             ai::ai_ask,
+            remove_connection,
             screener::screener,
             screener::screener_alerts
         ])

@@ -97,6 +97,11 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Removed here. Also remove the repeated bank in Meu Pluggy.": "Removido aqui. Remova também o banco repetido no Meu Pluggy.",
+  "{bank} ({owner}) is connected twice, probably once on each device, so its accounts and transactions show twice.": "{bank} ({owner}) está conectado duas vezes, provavelmente uma em cada aparelho, e por isso as contas e transações aparecem repetidas.",
+  "Confirm: delete the repeat and its accounts": "Confirmar: apagar a cópia e as contas dela",
+  "Remove the repeated connection": "Remover a conexão repetida",
+  "Already connected for {owner}: {banks}. They sync to every paired device, so connect only a bank that isn't listed.": "Já conectados para {owner}: {banks}. Eles sincronizam em todos os aparelhos pareados, então conecte só um banco que não está na lista.",
   "{ticker}: screener score fell": "{ticker}: nota no screener caiu",
   "From {from} to {to}; {factor} worsened the most.": "De {from} para {to}; {factor} foi o que mais piorou.",
   "From {from} to {to}.": "De {from} para {to}.",

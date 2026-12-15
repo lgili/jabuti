@@ -123,7 +123,7 @@ export function AccountsPage({ data, onChanged }: Props) {
       {data.accounts.length > 0 && (
         <NetWorth netWorth={data.net_worth} history={data.history} changes={data.changes} />
       )}
-      <Connections connections={data.connections} onChanged={onChanged} />
+      <Connections connections={data.connections} repeats={data.repeats} onChanged={onChanged} />
       {visible && (
         <Accounts
           accounts={data.accounts}
