@@ -1,10 +1,20 @@
-# Publishes site/ (with the README screenshots) and the web demo (/demo/) to GitHub Pages.
+# Publishes the project site to GitHub Pages: site/ with the README screenshots, the web
+# demo (/demo/) and, every night, the screener's public data (/data/screener.json, what
+# the app's refresh downloads first) with a demo regenerated for that day.
 name: pages
 
 on:
   push:
     branches: [main]
-    paths: [site/**, docs/screenshots/**, apps/desktop/src/**, apps/desktop/package.json, .github/workflows/pages.yml]
+    paths:
+      - site/**
+      - docs/screenshots/**
+      - apps/desktop/**
+      - crates/**
+      - .github/workflows/pages.yml
+  schedule:
+    # 01:00 UTC = 22:00 in Brasília, after B3 publishes the day's prices.
+    - cron: "0 1 * * *"
   workflow_dispatch:
 
 permissions:
@@ -16,6 +26,9 @@ concurrency:
   group: pages
   cancel-in-progress: true
 
+env:
+  LINUX_DEPS: libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -24,20 +37,40 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Linux system dependencies
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
-      # The app's own UI over canned demo answers (apps/desktop/src/demo).
+      # Tauri needs dist/ to compile the shell the tests below run in.
+      - run: pnpm --dir apps/desktop build
+      # The CVM's filings and B3's prices (~55 MB). If they can't be had tonight, the site
+      # goes out without the file and apps download the data themselves.
+      - name: Screener data
+        continue-on-error: true
+        run: |
+          mkdir -p _data
+          JABUTI_SCREENER_OUT="$PWD/_data/screener.json" \
+            cargo test -q -p jabuti-desktop real_screener -- --ignored
+      # The demo's answers for today, from the real commands over the demo data.
+      - name: Demo data
+        run: |
+          if [ -s _data/screener.json ]; then export JABUTI_SCREENER_JSON="$PWD/_data/screener.json"; fi
+          JABUTI_DEMO_OUT="$PWD/apps/desktop/src/demo/data.json" \
+            cargo test -q -p jabuti-desktop dump_web_demo -- --ignored
       - run: pnpm --dir apps/desktop build:demo
       - name: Assemble
         run: |
-          mkdir -p _site/screenshots
+          mkdir -p _site/screenshots _site/data
           cp site/* _site/
           cp docs/screenshots/*.png _site/screenshots/
           cp -r apps/desktop/dist-demo _site/demo
+          if [ -s _data/screener.json ]; then cp _data/screener.json _site/data/; fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

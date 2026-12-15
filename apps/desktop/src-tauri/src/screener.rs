@@ -1,5 +1,7 @@
 //! The stock screener's inputs: the CVM's annual filings and B3's daily price files,
 //! downloaded only when the user asks and kept as one JSON file beside the database.
+//! A refresh first tries the copy the project site rebuilds every night from the same
+//! files (~4 MB instead of ~55 MB), then falls back to downloading them itself.
 //! Public market data: nothing of the user's goes out, and nothing here is synced.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,7 +77,11 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
             .map_err(err)?
             .join("screener.json");
         let cache = if refresh {
-            let mut cache = fetch(Local::now().date_naive())?;
+            let today = Local::now().date_naive();
+            let mut cache = match published(today) {
+                Some(cache) => cache,
+                None => fetch(today)?,
+            };
             if let Some(old) = read(&path) {
                 let (rows, funds) = scored(&old, false)?;
                 cache.before = snapshot(&[rows, funds].concat());
@@ -239,6 +245,26 @@ pub fn issuers(app: &AppHandle) -> Issuers {
     map
 }
 
+/// The nightly copy on the project site, built by `.github/workflows/pages.yml`.
+const PUBLISHED: &str = "https://lgili.github.io/jabuti/data/screener.json";
+
+/// The site's copy when it is readable by this version and at most 3 days old.
+fn published(today: NaiveDate) -> Option<Cache> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(60)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let cache: Cache = serde_json::from_slice(&download(&agent, PUBLISHED).ok()??).ok()?;
+    fresh(&cache, today).then_some(cache)
+}
+
+fn fresh(cache: &Cache, today: NaiveDate) -> bool {
+    !cache.companies.is_empty()
+        && !cache.prices.is_empty()
+        && cache.fetched + chrono::Days::new(3) >= today
+}
+
 /// A missing or unreadable file (an older format, say) just means downloading again.
 fn read(path: &Path) -> Option<Cache> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
@@ -386,6 +412,22 @@ fn fetch(today: NaiveDate) -> Result<Cache, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_recent_full_published_copy_is_used() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let mut cache: Cache = serde_json::from_str(
+            r#"{"fetched":"2026-12-12","companies":[],"prices":{"PETR4":[]}}"#,
+        )
+        .unwrap();
+        assert!(!fresh(&cache, day(12)), "no companies");
+        cache.companies = serde_json::from_str(
+            r#"[{"cnpj":"1","name":"A","sector":"x","listings":[],"filing":null}]"#,
+        )
+        .unwrap();
+        assert!(fresh(&cache, day(15)));
+        assert!(!fresh(&cache, day(16)), "four days old");
+    }
 
     /// Downloads the real files (~55 MB) and prints the top of the list:
     /// `JABUTI_SCREENER_OUT=/tmp/x.json cargo test -p jabuti-desktop real_screener -- --ignored --nocapture`

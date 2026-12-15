@@ -37,6 +37,10 @@
   over the demo data, answered from a file the Rust code dumps (`dump_web_demo`). Nothing is
   saved there.
 - The README opens with a short tour of the app (a GIF of the web demo).
+- Updating the screener first downloads a copy the project site rebuilds every night from
+  the same public CVM and B3 files (~4 MB instead of ~55 MB); if it is missing or more than
+  3 days old, the app downloads the files itself as before. The web demo is rebuilt with it,
+  so its dates and screener stay current.
 
 ## [0.6.0]
 
