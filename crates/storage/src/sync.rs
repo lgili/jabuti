@@ -36,6 +36,7 @@ pub const TABLES: &[(&str, &[&str])] = &[
     ("price_history", &["code", "date"]),
     ("rates", &["series", "date"]),
     ("targets", &["owner", "ticker"]),
+    ("goals", &["id"]),
 ];
 
 /// One row as it is now on the sender; `row: None` means it was deleted there.

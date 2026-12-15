@@ -220,6 +220,37 @@ pub fn holdings(accounts: &[Account]) -> Vec<Holding> {
 }
 
 /// The demo B3 portfolio; its holdings and history come from `b3_trades` and `b3_prices`.
+/// An emergency fund filled by the savings account, and a trip typed by hand.
+pub fn goals(accounts: &[Account], today: NaiveDate) -> Vec<crate::goals::Goal> {
+    let savings = accounts
+        .iter()
+        .filter(|a| a.kind == AccountKind::Savings)
+        .map(|a| a.id)
+        .collect();
+    vec![
+        crate::goals::Goal {
+            id: stable_id("demo:goal:emergency"),
+            name: "Reserva de emergência".into(),
+            currency: "BRL".into(),
+            target: None,
+            months: Some(6),
+            due: None,
+            accounts: savings,
+            saved: Decimal::ZERO,
+        },
+        crate::goals::Goal {
+            id: stable_id("demo:goal:trip"),
+            name: "Viagem ao Japão".into(),
+            currency: "BRL".into(),
+            target: Some(Decimal::from(30_000)),
+            months: None,
+            due: today.checked_add_months(chrono::Months::new(18)),
+            accounts: Vec::new(),
+            saved: Decimal::from(8_400),
+        },
+    ]
+}
+
 pub fn b3_account() -> Account {
     Account {
         id: stable_id("demo:account:B3:B3 portfolio"),

@@ -10,6 +10,7 @@ use chrono::{Datelike, Local, Months, NaiveDate};
 use jabuti_core::budgets::{budget_lines, parse_amount};
 use jabuti_core::categories::spending_by_category;
 use jabuti_core::flows::{MonthFlows, month_flows};
+use jabuti_core::goals::{Goal, GoalLine, goal_lines};
 use jabuti_core::history::{changes, net_worth_history};
 use jabuti_core::investments::allocation;
 use jabuti_core::{
@@ -86,6 +87,10 @@ struct Dashboard {
     allocation: Vec<ClassTotal>,
     /// Currency -> holdings total.
     investments_total: BTreeMap<String, Decimal>,
+    /// Savings goals of the whole household, whatever the view.
+    goals: Vec<GoalLine>,
+    /// Currency -> average spending per month over the last 3 full months (whole household).
+    avg_spending: BTreeMap<String, Decimal>,
 }
 
 #[derive(Serialize)]
@@ -153,9 +158,11 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     store.record_snapshots(today).map_err(err)?;
     let owners = store.account_owners().map_err(err)?;
     let view = owner.as_deref();
-    let mut accounts = store.list_accounts().map_err(err)?;
+    let all_accounts = store.list_accounts().map_err(err)?;
+    let mut accounts = all_accounts.clone();
     accounts.retain(|a| belongs(&owners, a.id, view));
-    let mut snapshots = store.list_snapshots().map_err(err)?;
+    let all_snapshots = store.list_snapshots().map_err(err)?;
+    let mut snapshots = all_snapshots.clone();
     snapshots.retain(|s| accounts.iter().any(|a| a.id == s.account_id));
     let history = net_worth_history(&snapshots);
     let connections = store.list_connections().map_err(err)?;
@@ -184,6 +191,26 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
             .entry(b.currency.clone())
             .or_insert(Decimal::ZERO) += b.amount;
     }
+    // Goals belong to the household, so they're filled and sized from every account.
+    let three_ago = month.checked_sub_months(Months::new(3)).unwrap_or(month);
+    let mut recent = store.transactions_between(three_ago, month).map_err(err)?;
+    recent.retain(|t| all_accounts.iter().any(|a| a.id == t.account_id));
+    let avg_spending = spending_by_category(&recent, &categories)
+        .iter()
+        .fold(BTreeMap::new(), |mut m, c| {
+            *m.entry(c.currency.clone()).or_insert(Decimal::ZERO) += c.spent;
+            m
+        })
+        .into_iter()
+        .map(|(c, total)| (c, (total / Decimal::from(3)).round_dp(2)))
+        .collect();
+    let goals = goal_lines(
+        &store.list_goals().map_err(err)?,
+        &all_accounts,
+        &all_snapshots,
+        &avg_spending,
+        today,
+    );
     let mut holdings = store.list_holdings().map_err(err)?;
     holdings.retain(|h| accounts.iter().any(|a| a.id == h.account_id));
     let spending_only: Vec<Transaction> = store
@@ -269,6 +296,8 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
             })
             .collect(),
         month,
+        goals,
+        avg_spending,
     })
 }
 
@@ -300,6 +329,9 @@ fn load_demo_data(db: State<'_, Db>) -> Result<(), String> {
     store
         .replace_holdings(&investment, &demo::holdings(&accounts))
         .map_err(err)?;
+    for g in demo::goals(&accounts, today) {
+        store.set_goal(&g).map_err(err)?;
+    }
     b3::load_demo(&mut store, today).map_err(err)
 }
 
@@ -642,6 +674,68 @@ fn set_budget(
         .map_err(err)
 }
 
+#[derive(Deserialize)]
+struct GoalInput {
+    /// `None` = a new goal.
+    id: Option<Uuid>,
+    name: String,
+    currency: String,
+    /// A fixed amount, as typed; or `months` of spending for an emergency fund.
+    target: Option<String>,
+    months: Option<u32>,
+    due: Option<NaiveDate>,
+    accounts: Vec<Uuid>,
+    /// As typed; only used when no account is linked.
+    saved: Option<String>,
+}
+
+#[tauri::command]
+fn set_goal(db: State<'_, Db>, goal: GoalInput) -> Result<(), String> {
+    let name = goal.name.trim();
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err("give the goal a name (up to 60 characters)".into());
+    }
+    let currency = goal.currency.trim().to_uppercase();
+    if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Err("currency must be a 3-letter code like BRL".into());
+    }
+    let (target, months) = match (goal.target.as_deref(), goal.months) {
+        (_, Some(m)) if (1..=36).contains(&m) => (None, Some(m)),
+        (_, Some(_)) => return Err("an emergency fund covers 1 to 36 months".into()),
+        (Some(t), None) => (
+            Some(
+                parse_amount(t)
+                    .filter(|a| *a > Decimal::ZERO)
+                    .ok_or("type a positive amount, e.g. 15000 or 15.000,00")?,
+            ),
+            None,
+        ),
+        (None, None) => return Err("say how much the goal is".into()),
+    };
+    let saved = match goal.saved.as_deref().map(str::trim) {
+        None | Some("") => Decimal::ZERO,
+        Some(s) => parse_amount(s).ok_or("type what you have saved, e.g. 2000 or 2.000,00")?,
+    };
+    db.0.lock()
+        .map_err(err)?
+        .set_goal(&Goal {
+            id: goal.id.unwrap_or_else(jabuti_core::new_id),
+            name: name.into(),
+            currency,
+            target,
+            months,
+            due: goal.due,
+            accounts: goal.accounts,
+            saved,
+        })
+        .map_err(err)
+}
+
+#[tauri::command]
+fn delete_goal(db: State<'_, Db>, id: Uuid) -> Result<(), String> {
+    db.0.lock().map_err(err)?.delete_goal(id).map_err(err)
+}
+
 #[tauri::command]
 fn delete_budget(db: State<'_, Db>, category_id: Uuid, currency: String) -> Result<(), String> {
     let id = Budget::new(category_id, &currency, Decimal::ZERO).id;
@@ -734,6 +828,9 @@ fn clear_demo(store: &mut Store) -> Result<(), String> {
         // The demo's prices are made up: real holdings must never be valued with them.
         store.clear_market_data().map_err(err)?;
         store.set_setting(b3::QUOTES_CHECKED, "0").map_err(err)?;
+    }
+    for g in demo::goals(&[], Local::now().date_naive()) {
+        store.delete_goal(g.id).map_err(err)?;
     }
     let mut ids: Vec<Uuid> = demo::accounts().iter().map(|a| a.id).collect();
     ids.push(b3);
@@ -1411,6 +1508,8 @@ pub fn run() {
             undo_rule,
             set_budget,
             delete_budget,
+            set_goal,
+            delete_goal,
             import_file,
             b3::import_b3,
             b3::refresh_quotes,

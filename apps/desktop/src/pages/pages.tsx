@@ -18,6 +18,8 @@ import { Transactions } from "@/components/transactions";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Devices } from "@/components/devices";
+import { Goals } from "@/components/goals";
+import { mainCurrency } from "@/pages/overview";
 import { About } from "@/components/update";
 import { YourData } from "@/components/your-data";
 import type { Dashboard } from "@/lib/api";
@@ -66,6 +68,25 @@ export function BudgetPage({ data, onChanged }: Props) {
         budgetTotal={data.budget_total}
         categories={data.categories}
         onChanged={onChanged}
+      />
+    </div>
+  );
+}
+
+export function GoalsPage({ data, onChanged, onError }: Props) {
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t("Goals")}
+        description={t("What you're saving for, how far along you are, and how much a month gets you there.")}
+      />
+      <Goals
+        goals={data.goals}
+        accounts={data.accounts}
+        avgSpending={data.avg_spending}
+        currency={mainCurrency(data.net_worth)}
+        onChanged={onChanged}
+        onError={onError}
       />
     </div>
   );

@@ -15,6 +15,7 @@ import { Overview } from "@/pages/overview";
 import {
   AccountsPage,
   BudgetPage,
+  GoalsPage,
   InvestmentsPage,
   SettingsPage,
   SubscriptionsPage,
@@ -155,6 +156,7 @@ export default function App() {
           {props && page === "overview" && <Overview {...props} onDemo={loadDemo} />}
           {props && page === "transactions" && <TransactionsPage {...props} />}
           {props && page === "budget" && <BudgetPage {...props} />}
+          {props && page === "goals" && <GoalsPage {...props} />}
           {props && page === "subscriptions" && <SubscriptionsPage {...props} />}
           {props && page === "investments" && <InvestmentsPage {...props} />}
           {props && page === "accounts" && <AccountsPage {...props} />}

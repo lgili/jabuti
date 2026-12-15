@@ -14,6 +14,7 @@ use std::collections::HashSet;
 
 use jabuti_core::b3::{Quote, Trade, TradeKind};
 use jabuti_core::categories::{RETIRED_RULES, categorize, defaults, from_pluggy};
+use jabuti_core::goals::Goal;
 use jabuti_core::{
     Account, AccountKind, AssetClass, BankConnection, Budget, CardBill, Category, CategoryKind,
     Holding, NaiveDate, Rule, Snapshot, Transaction, new_id,
@@ -264,6 +265,21 @@ CREATE TABLE targets (
     // What a bank connection brought in (JSON, written by the app): synced, so either device
     // can tell when the same bank was connected twice.
     "ALTER TABLE bank_connections ADD COLUMN link TEXT;",
+    // Savings goals; `accounts` is a comma-separated list of account ids.
+    r#"
+CREATE TABLE goals (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    currency   TEXT NOT NULL,
+    target     TEXT,
+    months     INTEGER,
+    due        TEXT,
+    accounts   TEXT NOT NULL,
+    saved      TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+) STRICT;
+"#,
 ];
 
 /// Devices sync only when both run the same schema.
@@ -1189,6 +1205,65 @@ impl Store {
             )?;
         }
         tx.commit()
+    }
+
+    pub fn list_goals(&self) -> Result<Vec<Goal>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, currency, target, months, due, accounts, saved FROM goals
+             WHERE deleted_at IS NULL ORDER BY name",
+        )?;
+        stmt.query_map([], |row| {
+            let opt = |idx: usize| -> Result<Option<String>> { row.get(idx) };
+            Ok(Goal {
+                id: parse(row, 0, Uuid::parse_str)?,
+                name: row.get(1)?,
+                currency: row.get(2)?,
+                target: opt(3)?.and_then(|t| Decimal::from_str(&t).ok()),
+                months: row.get(4)?,
+                due: opt(5)?.and_then(|d| d.parse().ok()),
+                accounts: parse(row, 6, |s: &str| {
+                    s.split(',')
+                        .filter(|id| !id.is_empty())
+                        .map(Uuid::parse_str)
+                        .collect::<std::result::Result<Vec<_>, _>>()
+                })?,
+                saved: parse(row, 7, Decimal::from_str)?,
+            })
+        })?
+        .collect()
+    }
+
+    /// Creates or replaces a goal (revives a deleted one).
+    pub fn set_goal(&self, g: &Goal) -> Result<()> {
+        let accounts: Vec<String> = g.accounts.iter().map(Uuid::to_string).collect();
+        self.conn.execute(
+            "INSERT INTO goals (id, name, currency, target, months, due, accounts, saved, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name, currency = excluded.currency, target = excluded.target,
+                months = excluded.months, due = excluded.due, accounts = excluded.accounts,
+                saved = excluded.saved, updated_at = excluded.updated_at, deleted_at = NULL",
+            params![
+                g.id.to_string(),
+                g.name,
+                g.currency,
+                g.target.map(|t| t.to_string()),
+                g.months,
+                g.due.map(|d| d.to_string()),
+                accounts.join(","),
+                g.saved.to_string(),
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_goal(&self, id: Uuid) -> Result<()> {
+        self.conn.execute(
+            "UPDATE goals SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![id.to_string(), now_ms()],
+        )?;
+        Ok(())
     }
 
     pub fn delete_budget(&self, id: Uuid) -> Result<()> {
@@ -2398,6 +2473,32 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[test]
+    fn a_goal_round_trips_is_replaced_and_deleted() {
+        let store = Store::open_in_memory().unwrap();
+        let mut g = Goal {
+            id: Uuid::from_u128(7),
+            name: "Reserva".into(),
+            currency: "BRL".into(),
+            target: None,
+            months: Some(6),
+            due: Some("2027-06-01".parse().unwrap()),
+            accounts: vec![Uuid::from_u128(1), Uuid::from_u128(2)],
+            saved: Decimal::ZERO,
+        };
+        store.set_goal(&g).unwrap();
+        assert_eq!(store.list_goals().unwrap(), vec![g.clone()]);
+        g.target = Some("15000.50".parse().unwrap());
+        g.months = None;
+        g.due = None;
+        g.accounts.clear();
+        g.saved = "300".parse().unwrap();
+        store.set_goal(&g).unwrap();
+        assert_eq!(store.list_goals().unwrap(), vec![g.clone()]); // replaced, not duplicated
+        store.delete_goal(g.id).unwrap();
+        assert!(store.list_goals().unwrap().is_empty());
     }
 
     #[test]

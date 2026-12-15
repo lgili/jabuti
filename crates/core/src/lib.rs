@@ -17,6 +17,7 @@ pub mod budgets;
 pub mod categories;
 pub mod demo;
 pub mod flows;
+pub mod goals;
 pub mod history;
 pub mod investments;
 pub mod plan;

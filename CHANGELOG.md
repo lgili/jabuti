@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+**Goals**
+- A Goals page (and a card on Home): save for something with a target and maybe a date, or
+  build an emergency fund sized as months of your average spending (last 3 months).
+- A goal is filled by the accounts you tick, or by an amount you type. With a date, it says
+  how much to save a month; with accounts, their recent growth says when you get there.
+- Goals sync to the paired devices, which need this version too.
+
 ## [0.6.0]
 
 **Name**

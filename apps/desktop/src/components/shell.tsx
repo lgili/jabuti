@@ -11,6 +11,7 @@ import {
   ScanSearch,
   Settings,
   Sparkles,
+  Target,
   TrendingUp,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -73,12 +74,13 @@ function JabutiMark({ className }: { className?: string }) {
   );
 }
 
-export type Page = "overview" | "transactions" | "budget" | "subscriptions" | "investments" | "accounts" | "screener" | "assistant" | "settings";
+export type Page = "overview" | "transactions" | "budget" | "goals" | "subscriptions" | "investments" | "accounts" | "screener" | "assistant" | "settings";
 
 export const NAV: [Page, string, LucideIcon][] = [
   ["overview", t("Home"), LayoutDashboard],
   ["transactions", t("Transactions"), ArrowLeftRight],
   ["budget", t("Budget"), ChartPie],
+  ["goals", t("Goals"), Target],
   ["subscriptions", t("Subscriptions"), Repeat],
   ["investments", t("Investments"), TrendingUp],
   ["screener", t("Screener"), ScanSearch],
@@ -234,7 +236,7 @@ export function Sidebar({
 
 const TABS: Page[] = ["overview", "transactions", "investments", "accounts", "settings"];
 
-/** The phone's navigation: five tabs at the bottom (budget and subscriptions open from Home). */
+/** The phone's navigation: five tabs at the bottom (budget, goals and subscriptions open from Home). */
 export function TabBar({ page, onNavigate, toReview }: { page: Page; onNavigate: (p: Page) => void; toReview: number }) {
   const items: [Page, string, LucideIcon][] = [...NAV, ["settings", t("Settings"), Settings]];
   return (

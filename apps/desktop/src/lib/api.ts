@@ -419,6 +419,46 @@ export interface Dashboard {
   spending: BudgetLine[];
   spending_total: Record<string, string>;
   budget_total: Record<string, string>;
+  /** The household's savings goals, whatever the view. */
+  goals: GoalLine[];
+  /** Currency -> average monthly spending over the last 3 full months. */
+  avg_spending: Record<string, string>;
+}
+
+export interface Goal {
+  id: string;
+  name: string;
+  currency: string;
+  /** Fixed amount; null for an emergency fund (`months` of spending). */
+  target: string | null;
+  months: number | null;
+  /** "YYYY-MM-DD". */
+  due: string | null;
+  /** Linked accounts; empty = `saved` typed by hand. */
+  accounts: string[];
+  saved: string;
+}
+
+/** A goal as it stands today (all amounts computed in Rust). */
+export interface GoalLine {
+  goal: Goal;
+  target: string;
+  saved: string;
+  remaining: string;
+  monthly_needed: string | null;
+  monthly_pace: string | null;
+  eta: string | null;
+}
+
+export interface GoalInput {
+  id: string | null;
+  name: string;
+  currency: string;
+  target: string | null;
+  months: number | null;
+  due: string | null;
+  accounts: string[];
+  saved: string | null;
 }
 
 export interface SyncOutcome {
@@ -531,4 +571,6 @@ export const api = {
   setBudget: (categoryId: string, currency: string, amount: string) =>
     invoke<void>("set_budget", { categoryId, currency, amount }),
   deleteBudget: (categoryId: string, currency: string) => invoke<void>("delete_budget", { categoryId, currency }),
+  setGoal: (goal: GoalInput) => invoke<void>("set_goal", { goal }),
+  deleteGoal: (id: string) => invoke<void>("delete_goal", { id }),
 };
