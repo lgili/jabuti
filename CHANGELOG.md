@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0]
 
 **Name**
 - The app now shows as "Jabuti Finanças" (sidebar, window title, About). Its identifier,
