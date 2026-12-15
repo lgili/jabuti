@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+**Screener alerts (Mac, Windows, Linux)**
+- With notifications on, a stock or FII you hold that gets a red flag (distress, earnings
+  quality, debt, vacancy, leverage, a yield spike) is notified once, with the reason.
+- After each screener update, a holding whose score fell 25 points or more since the
+  update before is notified with the factor that worsened the most.
+
 ## [0.5.0]
 
 **Screener (Mac, Windows, Linux)**

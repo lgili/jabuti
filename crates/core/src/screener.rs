@@ -858,6 +858,98 @@ pub fn diversifiers(rows: &[Row], held: &[(String, f64)], n: usize) -> Vec<Strin
         .collect()
 }
 
+/// A row's place and factor z-scores at one download, kept to compare the next with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub percentile: f64,
+    pub factors: BTreeMap<String, f64>,
+}
+
+/// CNPJ -> snapshot, for every row.
+pub fn snapshot(rows: &[Row]) -> BTreeMap<String, Snapshot> {
+    rows.iter()
+        .map(|r| {
+            let factors = r.factors.iter().map(|f| (f.key.to_owned(), f.z)).collect();
+            let s = Snapshot {
+                percentile: r.percentile,
+                factors,
+            };
+            (r.cnpj.clone(), s)
+        })
+        .collect()
+}
+
+/// Percentile points a held asset must lose between downloads to be worth a nudge.
+pub const DROP: f64 = 25.0;
+
+/// What changed for something the person holds: a red flag, or a score that fell.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Watch {
+    Flag {
+        /// The same while the flag stays, so a device tells the person once.
+        key: String,
+        ticker: String,
+        name: String,
+        flag: &'static str,
+    },
+    Drop {
+        key: String,
+        ticker: String,
+        name: String,
+        from: f64,
+        to: f64,
+        /// The factor that fell the most.
+        factor: Option<&'static str>,
+    },
+}
+
+/// Alerts for the held codes among `rows`, against the `before` snapshot of the previous
+/// download (`fetched` is this one's date, so each drop is told once).
+pub fn watch(
+    rows: &[Row],
+    before: &BTreeMap<String, Snapshot>,
+    held: &[String],
+    fetched: NaiveDate,
+) -> Vec<Watch> {
+    let mut out = Vec::new();
+    for r in rows {
+        let Some(ticker) = r.tickers.iter().find(|t| held.contains(t)) else {
+            continue;
+        };
+        for f in &r.flags {
+            out.push(Watch::Flag {
+                key: format!("screener:{}:{}", r.cnpj, f.key),
+                ticker: ticker.clone(),
+                name: r.name.clone(),
+                flag: f.key,
+            });
+        }
+        let Some(b) = before.get(&r.cnpj) else {
+            continue;
+        };
+        if b.percentile - r.percentile >= DROP {
+            let fall = |f: &FactorScore| b.factors.get(f.key).map(|z| z - f.z);
+            let factor = r
+                .factors
+                .iter()
+                .filter_map(|f| Some((f.key, fall(f)?)))
+                .filter(|(_, d)| *d > 0.0)
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(k, _)| k);
+            out.push(Watch::Drop {
+                key: format!("screener-drop:{}:{fetched}", r.cnpj),
+                ticker: ticker.clone(),
+                name: r.name.clone(),
+                from: b.percentile,
+                to: r.percentile,
+                factor,
+            });
+        }
+    }
+    out
+}
+
 /// Spearman correlation between the score's rank and the Magic Formula's: well above
 /// zero means two independent methods broadly agree. `None` with fewer than 3 in common.
 pub fn magic_agreement(rows: &[Row]) -> Option<f64> {
@@ -1153,6 +1245,53 @@ mod tests {
             diversifiers(&rows, &held, 5),
             vec![t(3), t(1), t(2), t(4), t(7)]
         );
+    }
+
+    #[test]
+    fn held_assets_report_flags_and_big_drops_once() {
+        let companies: Vec<Company> = (0..6)
+            .map(|i| company(i, "Energia", 60.0 + i as f64 * 30.0, 1000.0))
+            .collect();
+        let prices = companies
+            .iter()
+            .map(|c| (c.listings[0].code.clone(), months(10.0)))
+            .collect();
+        let mut rows = screen(&companies, &prices);
+        let mut before = snapshot(&rows);
+        let day = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        assert!(watch(&rows, &before, &[rows[0].ticker.clone()], day).is_empty());
+        // The top row was 30 points higher, its quality much better; another held row
+        // fell 10 points; a row not held fell a lot and carries a flag.
+        let top = &rows[0];
+        let was = before.get_mut(&top.cnpj).unwrap();
+        was.percentile = top.percentile + 30.0;
+        was.factors
+            .insert(top.factors[0].key.into(), top.factors[0].z + 2.0);
+        before.get_mut(&rows[1].cnpj).unwrap().percentile = rows[1].percentile + 10.0;
+        before.get_mut(&rows[5].cnpj).unwrap().percentile = 100.0;
+        rows[0].flags.push(Flag {
+            key: "distress",
+            severity: Severity::Veto,
+        });
+        rows[5].flags.push(Flag {
+            key: "distress",
+            severity: Severity::Veto,
+        });
+        let held = [rows[0].ticker.clone(), rows[1].ticker.clone()];
+        let w = watch(&rows, &before, &held, day);
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(
+            matches!(&w[0], Watch::Flag { flag: "distress", ticker, .. } if *ticker == held[0])
+        );
+        let Watch::Drop {
+            key, from, factor, ..
+        } = &w[1]
+        else {
+            panic!("{w:?}")
+        };
+        assert_eq!(*key, format!("screener-drop:{}:2026-12-14", rows[0].cnpj));
+        assert!((from - rows[0].percentile - 30.0).abs() < 1e-9);
+        assert_eq!(*factor, Some(rows[0].factors[0].key));
     }
 
     #[test]

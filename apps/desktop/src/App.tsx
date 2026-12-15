@@ -5,7 +5,8 @@ import { AssistantPage } from "@/components/assistant";
 import { ScreenerPage } from "@/components/screener";
 import { type Page, Sidebar, TabBar } from "@/components/shell";
 import { Card, CardContent } from "@/components/ui/card";
-import { notifyNew } from "@/lib/alerts";
+import { alertsOn, notifyNew } from "@/lib/alerts";
+import { notifyScreener } from "@/components/screener";
 import { api, type Dashboard } from "@/lib/api";
 import { privacy } from "@/lib/format";
 import { UpdateBanner } from "@/components/update";
@@ -52,6 +53,11 @@ export default function App() {
   }, [owner]);
 
   useEffect(refresh, [refresh]);
+  // Held stocks and funds that got a red flag or fell in the screener since the download
+  // before (the screener's data stays on the computer).
+  useEffect(() => {
+    if (!isPhone && alertsOn()) notifyScreener().catch(() => {});
+  }, []);
   // New alerts become notifications, once each (see lib/alerts).
   useEffect(() => {
     if (data) notifyNew(data).catch(() => {});

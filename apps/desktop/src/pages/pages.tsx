@@ -217,7 +217,7 @@ export function SettingsPage({ data, onChanged }: Props) {
           <Setting
             title={t("Notifications")}
             description={t(
-              "A card bill due in 3 days, a budget at 80% or used up, a subscription that got pricier, a charge far above usual. Checked on this device when it syncs.",
+              "A card bill due in 3 days, a budget at 80% or used up, a subscription that got pricier, a charge far above usual, and on the computer, a stock or fund you hold that got a red flag or fell in the screener. Checked on this device when it syncs.",
             )}
           >
             <Choice

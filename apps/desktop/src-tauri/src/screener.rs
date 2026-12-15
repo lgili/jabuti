@@ -9,7 +9,10 @@ use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate};
 use jabuti_core::screener::fii::{Fund, screen_fiis};
-use jabuti_core::screener::{Company, PricePoint, Row, diversifiers, magic_agreement, screen};
+use jabuti_core::screener::{
+    Company, PricePoint, Row, Snapshot, Watch, diversifiers, magic_agreement, screen, snapshot,
+    watch,
+};
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -33,6 +36,9 @@ struct Cache {
     /// The ~10-year NTN-B's real yield, what fund yields are compared with.
     #[serde(default)]
     real_rate: Option<f64>,
+    /// Every row's place at the download before this one, to tell what fell since.
+    #[serde(default)]
+    before: BTreeMap<String, Snapshot>,
     /// Code -> closes on the sampled days, oldest first.
     prices: BTreeMap<String, Vec<PricePoint>>,
 }
@@ -69,7 +75,11 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
             .map_err(err)?
             .join("screener.json");
         let cache = if refresh {
-            let cache = fetch(Local::now().date_naive())?;
+            let mut cache = fetch(Local::now().date_naive())?;
+            if let Some(old) = read(&path) {
+                let (rows, funds) = scored(&old, false)?;
+                cache.before = snapshot(&[rows, funds].concat());
+            }
             let tmp = path.with_extension("json.tmp");
             std::fs::write(&tmp, serde_json::to_vec(&cache).map_err(err)?).map_err(err)?;
             std::fs::rename(&tmp, &path).map_err(err)?;
@@ -88,30 +98,8 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
                 real_rate: None,
             });
         };
-        let (rows, funds) = {
-            let mut memo = SCORED.lock().map_err(err)?;
-            match memo.as_ref() {
-                Some((date, rows, funds)) if *date == cache.fetched && !refresh => {
-                    (rows.clone(), funds.clone())
-                }
-                _ => {
-                    let rows = screen(&cache.companies, &cache.prices);
-                    let funds = screen_fiis(&cache.funds, &cache.prices, cache.real_rate);
-                    *memo = Some((cache.fetched, rows.clone(), funds.clone()));
-                    (rows, funds)
-                }
-            }
-        };
-        let held: Vec<(String, f64)> = app
-            .state::<Db>()
-            .0
-            .lock()
-            .map_err(err)?
-            .list_holdings()
-            .map_err(err)?
-            .into_iter()
-            .filter_map(|h| Some((h.code?, h.value.to_f64()?)))
-            .collect();
+        let (rows, funds) = scored(&cache, refresh)?;
+        let held = held(&app)?;
         Ok(Screen {
             fetched: Some(cache.fetched),
             magic_agreement: magic_agreement(&rows),
@@ -124,6 +112,60 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
     })
     .await
     .map_err(err)?
+}
+
+/// What changed for the stocks and funds the person holds since the download before.
+#[tauri::command]
+pub async fn screener_alerts(app: AppHandle) -> Result<Vec<Watch>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = app
+            .path()
+            .app_data_dir()
+            .map_err(err)?
+            .join("screener.json");
+        let Some(cache) = read(&path) else {
+            return Ok(Vec::new());
+        };
+        let (rows, funds) = scored(&cache, false)?;
+        let held: Vec<String> = held(&app)?.into_iter().map(|(c, _)| c).collect();
+        Ok(watch(
+            &[rows, funds].concat(),
+            &cache.before,
+            &held,
+            cache.fetched,
+        ))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Stocks and funds, scored once per download (`fresh` scores again).
+fn scored(cache: &Cache, fresh: bool) -> Result<(Vec<Row>, Vec<Row>), String> {
+    let mut memo = SCORED.lock().map_err(err)?;
+    if let Some((date, rows, funds)) = memo.as_ref()
+        && *date == cache.fetched
+        && !fresh
+    {
+        return Ok((rows.clone(), funds.clone()));
+    }
+    let rows = screen(&cache.companies, &cache.prices);
+    let funds = screen_fiis(&cache.funds, &cache.prices, cache.real_rate);
+    *memo = Some((cache.fetched, rows.clone(), funds.clone()));
+    Ok((rows, funds))
+}
+
+/// (code, value) of every listed holding.
+fn held(app: &AppHandle) -> Result<Vec<(String, f64)>, String> {
+    Ok(app
+        .state::<Db>()
+        .0
+        .lock()
+        .map_err(err)?
+        .list_holdings()
+        .map_err(err)?
+        .into_iter()
+        .filter_map(|h| Some((h.code?, h.value.to_f64()?)))
+        .collect())
 }
 
 /// A missing or unreadable file (an older format, say) just means downloading again.
@@ -265,6 +307,7 @@ fn fetch(today: NaiveDate) -> Result<Cache, String> {
         companies,
         funds,
         real_rate,
+        before: BTreeMap::new(),
         prices,
     })
 }

@@ -53,11 +53,16 @@ function text(a: Alert, data: Dashboard): { title: string; body: string } {
 }
 
 /** Shows each alert once per device, when notifications are on. */
-export async function notifyNew(data: Dashboard): Promise<void> {
-  if (!alertsOn() || data.alerts.length === 0) return;
+export async function notifyOnce<A extends { key: string }>(
+  alerts: A[],
+  text: (a: A) => { title: string; body: string },
+): Promise<void> {
+  if (!alertsOn() || alerts.length === 0) return;
   const sent: string[] = JSON.parse(localStorage.getItem(SENT_KEY) ?? "[]");
-  const fresh = data.alerts.filter((a) => !sent.includes(a.key));
+  const fresh = alerts.filter((a) => !sent.includes(a.key));
   if (fresh.length === 0 || !(await isPermissionGranted())) return;
-  for (const a of fresh) sendNotification(text(a, data));
+  for (const a of fresh) sendNotification(text(a));
   localStorage.setItem(SENT_KEY, JSON.stringify([...sent, ...fresh.map((a) => a.key)].slice(-SENT_KEPT)));
 }
+
+export const notifyNew = (data: Dashboard) => notifyOnce(data.alerts, (a) => text(a, data));

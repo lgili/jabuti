@@ -382,6 +382,11 @@ export type Alert =
   | { kind: "price_rise"; key: string; name: string; currency: string; from: string; to: string }
   | { kind: "unusual"; key: string; description: string; currency: string; date: string; amount: string; typical: string };
 
+/** Something that changed for a held stock or fund since the screener's previous download. */
+export type ScreenerWatch =
+  | { kind: "flag"; key: string; ticker: string; name: string; flag: ScreenerRow["flags"][number]["key"] }
+  | { kind: "drop"; key: string; ticker: string; name: string; from: number; to: number; factor: ScreenerFactor | null };
+
 export interface Dashboard {
   alerts: Alert[];
   flows: MonthFlows | null;
@@ -476,6 +481,7 @@ export const api = {
     invoke<void>("set_ai_chat", { provider, model, key }),
   aiAsk: (messages: AiMessage[]) => invoke<AiMessage[]>("ai_ask", { messages }),
   screener: (refresh = false) => invoke<Screen>("screener", { refresh }),
+  screenerAlerts: () => invoke<ScreenerWatch[]>("screener_alerts"),
   dashboard: (owner: string | null = null) => invoke<Dashboard>("dashboard", { owner }),
   setAccountOwner: (id: string, owner: string | null) => invoke<void>("set_account_owner", { id, owner }),
   loadDemoData: () => invoke<void>("load_demo_data"),

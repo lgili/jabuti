@@ -1285,7 +1285,8 @@ pub fn run() {
             ai::ai_chat,
             ai::set_ai_chat,
             ai::ai_ask,
-            screener::screener
+            screener::screener,
+            screener::screener_alerts
         ])
         .run(tauri::generate_context!())
         .expect("error while running Jabuti");

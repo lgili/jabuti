@@ -31,7 +31,9 @@ import {
   type Screen,
   type ScreenerFactor,
   type ScreenerRow,
+  type ScreenerWatch,
 } from "@/lib/api";
+import { notifyOnce } from "@/lib/alerts";
 import {
   formatCompactMoney,
   formatFullDate,
@@ -40,7 +42,7 @@ import {
 import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-const FACTOR: Record<ScreenerFactor, string> = {
+export const FACTOR: Record<ScreenerFactor, string> = {
   quality: t("Quality"),
   value: t("Value"),
   risk: t("Balance sheet"),
@@ -147,6 +149,29 @@ export const FLAG: Record<
     ),
   ],
 };
+
+/** The notification for a change in a held stock or fund. */
+function watchText(w: ScreenerWatch): { title: string; body: string } {
+  if (w.kind === "flag")
+    return {
+      title: `${w.ticker}: ${FLAG[w.flag][0]}`,
+      body: FLAG[w.flag][1],
+    };
+  const scores = { from: Math.round(w.from), to: Math.round(w.to) };
+  return {
+    title: t("{ticker}: screener score fell", { ticker: w.ticker }),
+    body: w.factor
+      ? t("From {from} to {to}; {factor} worsened the most.", {
+          ...scores,
+          factor: FACTOR[w.factor],
+        })
+      : t("From {from} to {to}.", scores),
+  };
+}
+
+/** Notifies, once each, what changed for held stocks and funds since the last download. */
+export const notifyScreener = () =>
+  api.screenerAlerts().then((w) => notifyOnce(w, watchText));
 
 /** Red for flags that cost points, amber for a warning that doesn't. */
 export const flagTone = (f: ScreenerRow["flags"][number]) =>
@@ -348,7 +373,10 @@ export function ScreenerPage({ holdings }: { holdings: Holding[] }) {
     setError(null);
     api
       .screener(true)
-      .then(setScreen)
+      .then((s) => {
+        setScreen(s);
+        notifyScreener().catch(() => {});
+      })
       .catch((e) => setError(t(String(e))))
       .finally(() => setBusy(false));
   };

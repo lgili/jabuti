@@ -97,6 +97,9 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "{ticker}: screener score fell": "{ticker}: nota no screener caiu",
+  "From {from} to {to}; {factor} worsened the most.": "De {from} para {to}; {factor} foi o que mais piorou.",
+  "From {from} to {to}.": "De {from} para {to}.",
   "Latest payout yield vs its own 12 months (deviations)": "Rendimento do último mês frente aos próprios 12 meses (desvios)",
   "Vacancy (empty area of its rented buildings)": "Vacância (área vaga dos imóveis para renda)",
   "High vacancy": "Vacância alta",
@@ -219,7 +222,7 @@ export const PT: Record<string, string> = {
   "{what}: {amount}, usually about {typical}": "{what}: {amount}, o normal \u00e9 cerca de {typical}",
   "Alerts": "Avisos",
   "Notifications": "Notifica\u00e7\u00f5es",
-  "A card bill due in 3 days, a budget at 80% or used up, a subscription that got pricier, a charge far above usual. Checked on this device when it syncs.": "Fatura do cart\u00e3o vencendo em 3 dias, or\u00e7amento em 80% ou esgotado, assinatura que ficou mais cara, gasto bem acima do normal. Verificado neste aparelho quando ele sincroniza.",
+  "A card bill due in 3 days, a budget at 80% or used up, a subscription that got pricier, a charge far above usual, and on the computer, a stock or fund you hold that got a red flag or fell in the screener. Checked on this device when it syncs.": "Fatura do cartão vencendo em 3 dias, orçamento em 80% ou esgotado, assinatura que ficou mais cara, gasto bem acima do normal e, no computador, ação ou FII da carteira que ganhou alerta ou caiu no screener. Verificado neste aparelho quando ele sincroniza.",
   "On": "Ligado",
   "The system blocked Jabuti's notifications: allow them in its settings, then turn this on again.": "O sistema bloqueou as notifica\u00e7\u00f5es do Jabuti: permita nos ajustes do sistema e ligue de novo.",
   Close: "Fechar",
