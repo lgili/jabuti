@@ -5,6 +5,8 @@
 **Name**
 - The app now shows as "Jabuti Finanças" (sidebar, window title, About). Its identifier,
   data folder and file names stay the same, so data, updates and paired devices carry on.
+- New icon: the jabuti seen from above, its shell a hexagon. On Mac, Windows, Linux,
+  Android, iPhone, the sidebar and the site.
 
 **AI assistants**
 - One click to use Jabuti from Claude Desktop: **Add to Claude Desktop** (Settings → Your

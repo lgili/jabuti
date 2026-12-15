@@ -12,7 +12,6 @@ import {
   Settings,
   Sparkles,
   TrendingUp,
-  Turtle,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -21,6 +20,58 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { timeAgo } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+
+/** The app icon's turtle (seen from above), in the current text color. */
+function JabutiMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="212 206 600 600" className={className} aria-hidden>
+      <mask id="jml" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+        <rect width="1024" height="1024" fill="#fff" />
+        <polygon
+          points="735,522 624,716 400,716 289,522 400,328 624,328"
+          stroke="#000"
+          strokeWidth="40"
+          strokeLinejoin="round"
+        />
+      </mask>
+      <mask id="jms" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+        <rect width="1024" height="1024" fill="#fff" />
+        <g stroke="#000" strokeWidth="20" strokeLinecap="round">
+          <line x1="590" y1="522" x2="701" y2="522" />
+          <line x1="551" y1="590" x2="606" y2="686" />
+          <line x1="473" y1="590" x2="418" y2="686" />
+          <line x1="434" y1="522" x2="323" y2="522" />
+          <line x1="473" y1="454" x2="417" y2="358" />
+          <line x1="551" y1="454" x2="606" y2="358" />
+        </g>
+        <polygon
+          points="590,522 551,590 473,590 434,522 473,454 551,454"
+          stroke="#000"
+          strokeWidth="20"
+          strokeLinejoin="round"
+        />
+      </mask>
+      <g fill="currentColor" stroke="currentColor">
+        <g mask="url(#jml)" stroke="none">
+          <ellipse cx="719" cy="642" rx="50" ry="38" transform="rotate(30 719 642)" />
+          <ellipse cx="305" cy="642" rx="50" ry="38" transform="rotate(150 305 642)" />
+          <ellipse cx="305" cy="402" rx="50" ry="38" transform="rotate(210 305 402)" />
+          <ellipse cx="719" cy="402" rx="50" ry="38" transform="rotate(330 719 402)" />
+          <circle cx="512" cy="274" r="56" />
+        </g>
+        <g mask="url(#jml)">
+          <path d="M482 720 L512 786 L542 720 Z" strokeWidth="16" strokeLinejoin="round" />
+        </g>
+        <polygon
+          points="717,522 614,700 410,700 307,522 409,344 614,344"
+          strokeWidth="40"
+          strokeLinejoin="round"
+          mask="url(#jms)"
+        />
+      </g>
+    </svg>
+  );
+}
 
 export type Page = "overview" | "transactions" | "budget" | "subscriptions" | "investments" | "accounts" | "screener" | "assistant" | "settings";
 
@@ -108,7 +159,7 @@ export function Sidebar({
       <div data-tauri-drag-region className="h-11 shrink-0" />
       <div className="flex items-center gap-2.5 px-5 pb-5">
         <span className="bg-sidebar-primary text-sidebar-primary-foreground flex size-8 items-center justify-center rounded-lg">
-          <Turtle className="size-5" aria-hidden />
+          <JabutiMark className="size-6" />
         </span>
         <div className="leading-tight">
           <p className="text-lg font-semibold tracking-tight">Jabuti</p>
@@ -221,7 +272,15 @@ export function TabBar({ page, onNavigate, toReview }: { page: Page; onNavigate:
 }
 
 /** Title, one line of context and the page's own actions. */
-export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
+export function PageHeader({
+  title,
+  description,
+  actions,
+}: {
+  title: string;
+  description?: ReactNode;
+  actions?: ReactNode;
+}) {
   return (
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div className="space-y-1">
