@@ -560,15 +560,14 @@ fn one_persons_trades(store: &Store, owner: Option<&str>) -> Result<Vec<Trade>, 
         .collect())
 }
 
-fn return_sheet(
-    app: &AppHandle,
+pub(crate) fn return_sheet(
+    issuers: &BTreeMap<String, jabuti_core::irpf::Issuer>,
     store: &Store,
     owner: Option<&str>,
     year: i32,
 ) -> Result<jabuti_core::irpf::Sheet, String> {
     let trades = one_persons_trades(store, owner)?;
     let prices = store.prices().map_err(err)?;
-    let issuers = crate::screener::issuers(app);
     Ok(jabuti_core::irpf::sheet(
         &trades,
         year,
@@ -587,7 +586,12 @@ pub async fn tax_sheet(
     tauri::async_runtime::spawn_blocking(move || {
         let db = app.state::<Db>();
         let store = db.0.lock().map_err(err)?;
-        return_sheet(&app, &store, owner.as_deref(), year)
+        return_sheet(
+            &crate::screener::issuers(&app),
+            &store,
+            owner.as_deref(),
+            year,
+        )
     })
     .await
     .map_err(err)?
@@ -604,7 +608,12 @@ pub async fn export_tax_sheet(
         let csv = {
             let db = app.state::<Db>();
             let store = db.0.lock().map_err(err)?;
-            jabuti_core::irpf::sheet_csv(&return_sheet(&app, &store, owner.as_deref(), year)?)
+            jabuti_core::irpf::sheet_csv(&return_sheet(
+                &crate::screener::issuers(&app),
+                &store,
+                owner.as_deref(),
+                year,
+            )?)
         };
         let dir = app.path().download_dir().map_err(err)?;
         std::fs::create_dir_all(&dir).map_err(err)?;

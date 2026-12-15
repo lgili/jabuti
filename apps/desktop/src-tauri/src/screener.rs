@@ -98,20 +98,29 @@ pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
                 real_rate: None,
             });
         };
-        let (rows, funds) = scored(&cache, refresh)?;
-        let held = held(&app)?;
-        Ok(Screen {
-            fetched: Some(cache.fetched),
-            magic_agreement: magic_agreement(&rows),
-            ideas: diversifiers(&rows, &held, 4),
-            fund_ideas: diversifiers(&funds, &held, 4),
-            real_rate: cache.real_rate,
-            rows,
-            funds,
-        })
+        build(&cache, refresh, &held(&app)?)
     })
     .await
     .map_err(err)?
+}
+
+fn build(cache: &Cache, fresh: bool, held: &[(String, f64)]) -> Result<Screen, String> {
+    let (rows, funds) = scored(cache, fresh)?;
+    Ok(Screen {
+        fetched: Some(cache.fetched),
+        magic_agreement: magic_agreement(&rows),
+        ideas: diversifiers(&rows, held, 4),
+        fund_ideas: diversifiers(&funds, held, 4),
+        real_rate: cache.real_rate,
+        rows,
+        funds,
+    })
+}
+
+/// The screen from a saved download (`screener.json`) for `held`: the web demo's dump.
+#[cfg(test)]
+pub(crate) fn screen_file(path: &Path, held: &[(String, f64)]) -> Result<Screen, String> {
+    build(&read(path).ok_or("unreadable screener file")?, false, held)
 }
 
 /// What changed for the stocks and funds the person holds since the download before.

@@ -1671,6 +1671,89 @@ pub fn run() {
 mod tests {
     use super::*;
 
+    /// The answers the web demo (`pnpm build:demo`) shows instead of calling Rust:
+    /// `JABUTI_DEMO_OUT=apps/desktop/src/demo/data.json cargo test -p jabuti-desktop dump_web_demo -- --ignored`
+    #[test]
+    #[ignore]
+    fn dump_web_demo() {
+        use serde_json::{Map, Value, json};
+        let out = std::env::var("JABUTI_DEMO_OUT").expect("set JABUTI_DEMO_OUT");
+        let app = tauri::test::mock_app();
+        app.manage(Db(Mutex::new(Store::open_in_memory().unwrap())));
+        load_demo_data(app.state()).unwrap();
+        fn v<T: Serialize>(x: Result<T, String>) -> Value {
+            serde_json::to_value(x.unwrap()).unwrap()
+        }
+        let household = v(dashboard(app.state(), None));
+        let people: Vec<String> = serde_json::from_value(household["people"].clone()).unwrap();
+        // "" = the whole household; then each person.
+        let owners: Vec<Option<String>> = std::iter::once(None)
+            .chain(people.into_iter().map(Some))
+            .collect();
+        let key = |o: &Option<String>| o.clone().unwrap_or_default();
+        let (mut dash, mut txs, mut reports, mut plans, mut sheets) =
+            (Map::new(), Map::new(), Map::new(), Map::new(), Map::new());
+        for o in &owners {
+            dash.insert(key(o), v(dashboard(app.state(), o.clone())));
+            let filter = TransactionFilter {
+                owner: o.clone(),
+                ..Default::default()
+            };
+            txs.insert(key(o), v(search_transactions(app.state(), Some(filter))));
+            let report = v(b3::investment_report(app.state(), o.clone(), None));
+            let years: Vec<i32> = serde_json::from_value(report["years"].clone()).unwrap();
+            for y in years {
+                let r = v(b3::investment_report(app.state(), o.clone(), Some(y)));
+                reports.insert(format!("{}|{y}", key(o)), r);
+                let db = app.state::<Db>();
+                let store = db.0.lock().unwrap();
+                if let Ok(sheet) = b3::return_sheet(&Default::default(), &store, o.as_deref(), y) {
+                    sheets.insert(
+                        format!("{}|{y}", key(o)),
+                        serde_json::to_value(sheet).unwrap(),
+                    );
+                }
+            }
+            reports.insert(key(o), report);
+            plans.insert(
+                key(o),
+                v(b3::contribution_plan(app.state(), o.clone(), String::new())),
+            );
+        }
+        // Optional: the screener over a saved download of the public CVM and B3 data.
+        let screener = std::env::var("JABUTI_SCREENER_JSON").ok().map(|path| {
+            let held: Vec<(String, f64)> = app
+                .state::<Db>()
+                .0
+                .lock()
+                .unwrap()
+                .list_holdings()
+                .unwrap()
+                .into_iter()
+                .filter_map(|h| {
+                    Some((
+                        h.code?,
+                        rust_decimal::prelude::ToPrimitive::to_f64(&h.value)?,
+                    ))
+                })
+                .collect();
+            v(screener::screen_file(std::path::Path::new(&path), &held))
+        });
+        let data = json!({
+            "dashboard": dash,
+            "search_transactions": txs,
+            "investment_report": reports,
+            "contribution_plan": plans,
+            "tax_sheet": sheets,
+            // The real one names this machine's binary path.
+            "ai_access": { "level": "off", "claude": "missing", "command": "/Applications/Jabuti.app/Contents/MacOS/jabuti-desktop" },
+            "ai_chat": v(ai::ai_chat(app.state())),
+            "screener": screener,
+        });
+        let text: Value = data;
+        std::fs::write(&out, serde_json::to_string(&text).unwrap()).unwrap();
+    }
+
     #[test]
     fn a_device_syncs_only_its_own_connections_and_not_too_often() {
         let now = 100 * SYNC_EVERY_MS;

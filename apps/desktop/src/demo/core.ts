@@ -1,0 +1,74 @@
+// The web demo's stand-in for Tauri's `invoke`: answers come from `data.json`, dumped from the
+// real Rust code over the demo data (see `dump_web_demo`). Nothing is saved.
+import type { TransactionPage } from "@/lib/api";
+import { t } from "@/lib/i18n";
+
+import data from "./data.json";
+
+type Args = Record<string, unknown> | undefined;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const d = data as Record<string, Record<string, any>>;
+
+const fold = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+
+/** The demo's transactions, filtered here: the dump holds the first page of each view. */
+function transactions(filter: Record<string, string | boolean | undefined> = {}): TransactionPage {
+  // shortcut: filters the dumped first page only, enough for the demo's few hundred rows.
+  const page: TransactionPage = d.search_transactions[String(filter.owner ?? "")] ?? d.search_transactions[""];
+  const words = fold(String(filter.query ?? ""))
+    .split(/\s+/)
+    .filter(Boolean);
+  const rows = page.rows.filter(
+    (r) =>
+      words.every((w) => fold(`${r.description} ${r.note ?? ""}`).includes(w)) &&
+      (!filter.account_id || r.account_id === filter.account_id) &&
+      (!filter.category || (filter.category === "none" ? r.category_id === null : r.category_id === filter.category)) &&
+      (!filter.review || r.needs_review),
+  );
+  return { ...page, rows, total: rows.length };
+}
+
+const notSaved = () => t("This is the web demo: nothing is saved. Download Jabuti to use your own data.");
+
+export async function invoke<T>(cmd: string, args?: Args): Promise<T> {
+  const owner = String(args?.owner ?? "");
+  const answer = (() => {
+    switch (cmd) {
+      case "dashboard":
+        return d.dashboard[owner] ?? d.dashboard[""];
+      case "search_transactions":
+        return transactions(args?.filter as Record<string, string>);
+      case "investment_report":
+        return d.investment_report[args?.year ? `${owner}|${args.year}` : owner] ?? d.investment_report[""];
+      case "tax_sheet":
+        return d.tax_sheet[`${owner}|${args?.year}`] ?? { year: args?.year, assets: [], income: [] };
+      case "contribution_plan":
+        if (String(args?.amount ?? "").trim()) throw notSaved();
+        return d.contribution_plan[owner] ?? d.contribution_plan[""];
+      case "screener":
+        if (!d.screener) throw notSaved();
+        return d.screener;
+      case "ai_access":
+      case "ai_chat":
+        return d[cmd];
+      case "backup_info":
+        return { last: null, kept: 0 };
+      case "sync_devices":
+      case "screener_alerts":
+        return [];
+      case "has_pluggy_credentials":
+        return false;
+      case "refresh_quotes":
+      case "preview_rule":
+      case "pluggy_item_status":
+        return null;
+      default:
+        throw notSaved();
+    }
+  })();
+  return answer as T;
+}

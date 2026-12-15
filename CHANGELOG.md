@@ -32,6 +32,11 @@
   needs) and what it's worth, per person. It counts in the portfolio and net worth. No price
   is fetched from anywhere; crypto ETFs on B3 keep their exchange prices.
 
+**Web demo**
+- Try Jabuti in the browser at https://lgili.github.io/jabuti/demo/: the app's own screens
+  over the demo data, answered from a file the Rust code dumps (`dump_web_demo`). Nothing is
+  saved there.
+
 ## [0.6.0]
 
 **Name**

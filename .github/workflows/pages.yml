@@ -1,10 +1,10 @@
-# Publishes site/ (with the README screenshots) to GitHub Pages.
+# Publishes site/ (with the README screenshots) and the web demo (/demo/) to GitHub Pages.
 name: pages
 
 on:
   push:
     branches: [main]
-    paths: [site/**, docs/screenshots/**, .github/workflows/pages.yml]
+    paths: [site/**, docs/screenshots/**, apps/desktop/src/**, apps/desktop/package.json, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -24,11 +24,20 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The app's own UI over canned demo answers (apps/desktop/src/demo).
+      - run: pnpm --dir apps/desktop build:demo
       - name: Assemble
         run: |
           mkdir -p _site/screenshots
           cp site/* _site/
           cp docs/screenshots/*.png _site/screenshots/
+          cp -r apps/desktop/dist-demo _site/demo
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

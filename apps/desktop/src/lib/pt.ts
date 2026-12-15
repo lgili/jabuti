@@ -97,6 +97,9 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Web demo with made-up data: look around, nothing you do is saved.": "Demo no navegador com dados inventados: explore à vontade, nada do que você fizer é salvo.",
+  "Download Jabuti": "Baixar o Jabuti",
+  "This is the web demo: nothing is saved. Download Jabuti to use your own data.": "Isto é a demo no navegador: nada é salvo. Baixe o Jabuti para usar com os seus dados.",
   "Coin": "Moeda",
   "Worth now (R$)": "Vale hoje (R$)",
   "Delete {name}?": "Apagar {name}?",

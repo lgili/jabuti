@@ -38,3 +38,7 @@ tauri-plugin-barcode-scanner = "2"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
+
+[dev-dependencies]
+# The web demo's data is dumped through a mock app (`dump_web_demo`).
+tauri = { version = "2.13", features = ["test"] }

@@ -9,6 +9,9 @@ First-class Brazil: Open Finance bank sync, B3 investments and income tax (IR).
 🇧🇷 **[Site em português](https://lgili.github.io/jabuti/)** · *App de finanças pessoais e investimentos, gratuito e open source, com a sua própria IA. Sincroniza bancos pelo
 Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu computador.*
 
+▶️ **[Try it in your browser](https://lgili.github.io/jabuti/demo/)**: the real app with made-up
+data, nothing to install.
+
 ![Overview: net worth, spending, next card bill and subscriptions](docs/screenshots/overview.png)
 
 <sub>All screenshots use the built-in demo data: fake people, fake balances.</sub>
@@ -21,9 +24,13 @@ Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu co
 - **Where the money went.** Categories that learn from your corrections, a review queue,
   budgets, a money-flow diagram, and subscriptions found in your history, with price
   rises flagged.
+- **Goals and what's coming.** Savings goals and an emergency fund (N months of your own
+  spending), each with the pace you're saving at and when you'll get there; a calendar of
+  the next 30 days of bills, repeating charges and expected dividends.
 - **Investments, with returns that mean something.** Import your B3 statements: positions
   at weighted average cost, valued at the exchange's close, and a time-weighted return
-  next to the CDI and the Ibovespa, so contributions don't count as profit.
+  next to the CDI and the Ibovespa, so contributions don't count as profit. Tesouro Direto
+  bonds at the Treasury's daily price; crypto typed in by hand.
 - **What to buy this month.** Set the mix you want (e.g. BOVA11 50%, HGLG11 30%) and type
   how much you'll invest: it goes to what is furthest below target, in whole shares,
   without selling anything.
@@ -36,7 +43,8 @@ Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu co
   study, not advice.
 - **Income tax (IR).** Assets on 31 December at cost, exempt and taxable income, and the
   monthly tax on sales: day trades, the R$ 20,000 stock exemption, losses carried forward
-  and the DARF to pay, with its due date.
+  and the DARF to pay, with its due date. Each asset's return fields (group, code, CNPJ, a
+  description to paste) with copy buttons and a CSV export.
 - **Alerts.** Optional notifications for a card bill due in 3 days, a budget at 80% or used
   up, a subscription that got pricier, or a charge far above what its category usually
   costs. Worked out on your device.

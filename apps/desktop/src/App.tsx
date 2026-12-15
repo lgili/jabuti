@@ -10,6 +10,7 @@ import { notifyScreener } from "@/components/screener";
 import { api, type Dashboard } from "@/lib/api";
 import { privacy } from "@/lib/format";
 import { UpdateBanner } from "@/components/update";
+import { t } from "@/lib/i18n";
 import { isPhone } from "@/lib/platform";
 import { Overview } from "@/pages/overview";
 import {
@@ -151,6 +152,21 @@ export default function App() {
           {error && (
             <Card className="border-red-500/50 py-4" role="alert">
               <CardContent className="text-sm text-red-600 dark:text-red-400">{error}</CardContent>
+            </Card>
+          )}
+          {import.meta.env.MODE === "demo" && (
+            <Card className="border-primary/40 py-3" role="note">
+              <CardContent className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <p className="min-w-0 flex-1">
+                  {t("Web demo with made-up data: look around, nothing you do is saved.")}
+                </p>
+                <a
+                  className="text-primary font-medium underline-offset-4 hover:underline"
+                  href="https://github.com/lgili/jabuti/releases/latest"
+                >
+                  {t("Download Jabuti")}
+                </a>
+              </CardContent>
             </Card>
           )}
           <UpdateBanner />
