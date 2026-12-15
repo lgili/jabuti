@@ -36,6 +36,7 @@
 - Try Jabuti in the browser at https://lgili.github.io/jabuti/demo/: the app's own screens
   over the demo data, answered from a file the Rust code dumps (`dump_web_demo`). Nothing is
   saved there.
+- The README opens with a short tour of the app (a GIF of the web demo).
 
 ## [0.6.0]
 
