@@ -97,6 +97,12 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Coin": "Moeda",
+  "Worth now (R$)": "Vale hoje (R$)",
+  "Delete {name}?": "Apagar {name}?",
+  "Type what you hold and what it's worth; update the value when you want. Crypto ETFs on B3 get prices on their own.": "Digite o que você tem e quanto vale; atualize o valor quando quiser. ETFs de cripto da B3 já têm preço sozinhos.",
+  "Add coin": "Adicionar moeda",
+  "Delete": "Apagar",
   "Assets and rights": "Bens e Direitos",
   "Copy {field}": "Copiar {field}",
   "Exempt and non-taxable income": "Rendimentos Isentos e Não Tributáveis",

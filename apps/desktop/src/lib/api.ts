@@ -606,6 +606,9 @@ export const api = {
   refreshQuotes: (force: boolean) => invoke<string | null>("refresh_quotes", { force }),
   investmentReport: (owner: string | null, year: number | null) =>
     invoke<InvestmentReport>("investment_report", { owner, year }),
+  setCoin: (owner: string | null, coin: { id: string | null; name: string; quantity: string; value: string }) =>
+    invoke<void>("set_coin", { owner, coin }),
+  deleteCoin: (id: string) => invoke<void>("delete_coin", { id }),
   taxSheet: (owner: string | null, year: number) => invoke<TaxSheet>("tax_sheet", { owner, year }),
   exportTaxSheet: (owner: string | null, year: number) => invoke<string>("export_tax_sheet", { owner, year }),
   contributionPlan: (owner: string | null, amount: string) =>

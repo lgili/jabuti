@@ -98,9 +98,39 @@ pub fn parse_amount(input: &str) -> Option<Decimal> {
     normalized.parse().ok()
 }
 
+/// A quantity as typed, with as many decimals as a coin needs: with a comma, the comma is the
+/// decimal point ("0,00123", "1.500,5"); without one, the dot is ("0.00123").
+pub fn parse_quantity(input: &str) -> Option<Decimal> {
+    let s: String = input.chars().filter(|c| !c.is_whitespace()).collect();
+    let s = if s.contains(',') {
+        s.replace('.', "").replace(',', ".")
+    } else {
+        s
+    };
+    s.parse().ok().filter(|q: &Decimal| *q > Decimal::ZERO)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quantities_keep_every_decimal() {
+        for (input, want) in [
+            ("0,00123", "0.00123"),
+            ("0.00123", "0.00123"),
+            ("1.500,5", "1500.5"),
+            ("2", "2"),
+        ] {
+            assert_eq!(
+                parse_quantity(input),
+                Some(want.parse().unwrap()),
+                "{input}"
+            );
+        }
+        assert_eq!(parse_quantity("0"), None);
+        assert_eq!(parse_quantity("abc"), None);
+    }
 
     #[test]
     fn parses_brazilian_and_english_amounts() {

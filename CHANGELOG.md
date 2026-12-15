@@ -27,6 +27,11 @@
   month-ends too, so returns include them. Renda+ and Educa+ still show at cost. On the tax
   sheet they go in group 04, code 02.
 
+**Crypto**
+- A Crypto card on Investments: type each coin, how many you have (as many decimals as it
+  needs) and what it's worth, per person. It counts in the portfolio and net worth. No price
+  is fetched from anywhere; crypto ETFs on B3 keep their exchange prices.
+
 ## [0.6.0]
 
 **Name**

@@ -102,7 +102,10 @@ export function Investments({
                   {h.name !== h.code && h.name}
                 </p>
                 <p className="text-muted-foreground text-xs">
-                  {h.quantity && t("{n} units", { n: Number(h.quantity).toLocaleString(locale) })}
+                  {h.quantity &&
+                    (h.class === "crypto"
+                      ? Number(h.quantity).toLocaleString(locale, { maximumFractionDigits: 10 })
+                      : t("{n} units", { n: Number(h.quantity).toLocaleString(locale) }))}
                   {h.quantity && h.due_date && " · "}
                   {h.due_date && t("matures {date}", { date: formatFullDate(h.due_date) })}
                 </p>

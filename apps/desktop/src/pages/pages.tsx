@@ -14,6 +14,7 @@ import { PageHeader } from "@/components/shell";
 import { Spending } from "@/components/spending";
 import { Subscriptions } from "@/components/subscriptions";
 import { InvestmentInsights } from "@/components/tax-report";
+import { Crypto } from "@/components/crypto";
 import { Transactions } from "@/components/transactions";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -137,6 +138,13 @@ export function InvestmentsPage({ data, owner, onChanged }: Props) {
           )}
         </Empty>
       )}
+      <Crypto
+        holdings={data.holdings}
+        accounts={data.accounts}
+        people={data.people}
+        owner={owner}
+        onChanged={onChanged}
+      />
       <Contribution owner={owner} version={data} />
       <InvestmentInsights owner={owner} version={data} />
     </div>

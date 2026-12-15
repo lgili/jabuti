@@ -14,8 +14,9 @@ use jabuti_core::goals::{Goal, GoalLine, goal_lines};
 use jabuti_core::history::{changes, net_worth_history};
 use jabuti_core::investments::allocation;
 use jabuti_core::{
-    Account, AccountKind, BankConnection, Budget, BudgetLine, CardBill, Category, CategoryKind,
-    Change, ClassTotal, Holding, NetWorthPoint, Recurring, Rule, Transaction, demo, net_worth,
+    Account, AccountKind, AssetClass, BankConnection, Budget, BudgetLine, CardBill, Category,
+    CategoryKind, Change, ClassTotal, Holding, NetWorthPoint, Recurring, Rule, Snapshot,
+    Transaction, demo, net_worth, stable_id,
 };
 use jabuti_storage::{Store, TransactionRow};
 use rust_decimal::Decimal;
@@ -740,6 +741,129 @@ fn set_goal(db: State<'_, Db>, goal: GoalInput) -> Result<(), String> {
             saved,
         })
         .map_err(err)
+}
+
+#[derive(Deserialize)]
+struct CoinInput {
+    id: Option<Uuid>,
+    name: String,
+    quantity: String,
+    /// What it's worth now, in reais, as typed.
+    value: String,
+}
+
+/// One person's coins, typed by hand: no public price source is used.
+fn crypto_account(owner: Option<&str>) -> Account {
+    Account {
+        id: stable_id(&format!("crypto:account:{}", owner.unwrap_or(""))),
+        name: "Crypto".into(),
+        institution: "Jabuti".into(),
+        kind: AccountKind::Investment,
+        currency: "BRL".into(),
+        balance: Decimal::ZERO,
+    }
+}
+
+/// Stores a crypto account's coins, its balance and today's snapshot for the net worth chart.
+fn save_coins(store: &mut Store, mut account: Account, coins: Vec<Holding>) -> Result<(), String> {
+    store.replace_holdings(&[account.id], &coins).map_err(err)?;
+    account.balance = coins.iter().map(|h| h.value).sum();
+    store.upsert_account(&account).map_err(err)?;
+    store
+        .upsert_snapshots(&[Snapshot {
+            account_id: account.id,
+            date: Local::now().date_naive(),
+            currency: account.currency.clone(),
+            balance: account.balance,
+        }])
+        .map_err(err)
+}
+
+#[tauri::command]
+fn set_coin(db: State<'_, Db>, owner: Option<String>, coin: CoinInput) -> Result<(), String> {
+    let name = coin.name.trim().to_uppercase();
+    if name.is_empty() || name.chars().count() > 30 {
+        return Err("name the coin, e.g. BTC (up to 30 characters)".into());
+    }
+    let quantity = jabuti_core::budgets::parse_quantity(&coin.quantity)
+        .ok_or("type how many you have, e.g. 0,05 or 0.05")?;
+    let value = parse_amount(&coin.value)
+        .ok_or("type what it is worth in reais, e.g. 15000 or 15.000,00")?;
+    let mut store = db.0.lock().map_err(err)?;
+    clear_demo(&mut store)?;
+    let owner = owner.as_deref().map(str::trim).filter(|o| !o.is_empty());
+    let account = match coin.id {
+        // Editing keeps the coin in the account it's in.
+        Some(id) => {
+            let held = store.list_holdings().map_err(err)?;
+            let at = held
+                .iter()
+                .find(|h| h.id == id)
+                .ok_or("that coin is gone")?
+                .account_id;
+            store
+                .list_accounts()
+                .map_err(err)?
+                .into_iter()
+                .find(|a| a.id == at)
+                .ok_or("that coin's account is gone")?
+        }
+        None => {
+            let account = crypto_account(owner);
+            if !store
+                .list_accounts()
+                .map_err(err)?
+                .iter()
+                .any(|a| a.id == account.id)
+            {
+                store.upsert_account(&account).map_err(err)?;
+                store.set_account_owner(account.id, owner).map_err(err)?;
+            }
+            account
+        }
+    };
+    let id = coin.id.unwrap_or_else(jabuti_core::new_id);
+    let mut coins: Vec<Holding> = store
+        .list_holdings()
+        .map_err(err)?
+        .into_iter()
+        .filter(|h| h.account_id == account.id && h.id != id)
+        .collect();
+    coins.push(Holding {
+        id,
+        account_id: account.id,
+        name: name.clone(),
+        code: Some(name),
+        class: AssetClass::Crypto,
+        quantity: Some(quantity),
+        value,
+        cost: None,
+        currency: "BRL".into(),
+        due_date: None,
+    });
+    save_coins(&mut store, account, coins)
+}
+
+#[tauri::command]
+fn delete_coin(db: State<'_, Db>, id: Uuid) -> Result<(), String> {
+    let mut store = db.0.lock().map_err(err)?;
+    let held = store.list_holdings().map_err(err)?;
+    let Some(at) = held.iter().find(|h| h.id == id).map(|h| h.account_id) else {
+        return Ok(());
+    };
+    let Some(account) = store
+        .list_accounts()
+        .map_err(err)?
+        .into_iter()
+        .find(|a| a.id == at)
+    else {
+        return Ok(());
+    };
+    let coins = held
+        .into_iter()
+        .filter(|h| h.account_id == at && h.id != id)
+        .collect();
+    save_coins(&mut store, account, coins)
 }
 
 #[tauri::command]
@@ -1520,6 +1644,8 @@ pub fn run() {
             set_budget,
             delete_budget,
             set_goal,
+            set_coin,
+            delete_coin,
             b3::tax_sheet,
             b3::export_tax_sheet,
             delete_goal,
