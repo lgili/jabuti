@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { CLASS_LABEL } from "@/components/investments";
 import { Performance } from "@/components/performance";
+import { TaxSheet } from "@/components/tax-sheet";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, type InvestmentReport, type Losses, type TaxYear, type TradeKind } from "@/lib/api";
@@ -186,7 +187,19 @@ function NextDarf({ darf }: { darf: NonNullable<InvestmentReport["next_darf"]> }
   );
 }
 
-function Tax({ tax, years, year, onYear }: { tax: TaxYear; years: number[]; year: number; onYear: (y: number) => void }) {
+function Tax({
+  tax,
+  years,
+  year,
+  onYear,
+  owner,
+}: {
+  tax: TaxYear;
+  years: number[];
+  year: number;
+  onYear: (y: number) => void;
+  owner: string | null;
+}) {
   const income = INCOME_GROUPS.map((g) => ({ ...g, lines: tax.income.filter((l) => g.kinds.includes(l.kind)) })).filter(
     (g) => g.lines.length > 0,
   );
@@ -267,6 +280,8 @@ function Tax({ tax, years, year, onYear }: { tax: TaxYear; years: number[]; year
           </div>
         </Section>
 
+        <TaxSheet owner={owner} year={year} />
+
         <TaxMonths tax={tax} />
 
         <p className="text-muted-foreground border-t pt-4 text-xs">
@@ -314,7 +329,9 @@ export function InvestmentInsights({ owner, version }: { owner: string | null; v
           </CardContent>
         </Card>
       ) : (
-        report.tax && <Tax tax={report.tax} years={report.years} year={report.tax.year} onYear={setYear} />
+        report.tax && (
+          <Tax tax={report.tax} years={report.years} year={report.tax.year} onYear={setYear} owner={owner} />
+        )
       )}
     </>
   );

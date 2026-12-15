@@ -15,6 +15,12 @@
   Charges on a card show but aren't added twice (the bill has them); income is a guess from
   the last payments. Salary isn't predicted yet.
 
+**Income tax**
+- "For the tax program": each B3 asset's fields the way the return asks for them (group and
+  code, the issuer's CNPJ and name from the CVM's lists, a description ready to paste, the cost
+  on 31 Dec of both years) and each income line with its form and code, with a copy button on
+  every field and a CSV export. ETF codes are left to check in the program; the guides disagree.
+
 ## [0.6.0]
 
 **Name**

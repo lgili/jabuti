@@ -1520,6 +1520,8 @@ pub fn run() {
             set_budget,
             delete_budget,
             set_goal,
+            b3::tax_sheet,
+            b3::export_tax_sheet,
             delete_goal,
             import_file,
             b3::import_b3,

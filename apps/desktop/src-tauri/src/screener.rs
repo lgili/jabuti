@@ -168,6 +168,68 @@ fn held(app: &AppHandle) -> Result<Vec<(String, f64)>, String> {
         .collect())
 }
 
+#[derive(Deserialize)]
+struct IssuerFile {
+    companies: Vec<IssuerCompany>,
+    #[serde(default)]
+    funds: Vec<IssuerFund>,
+}
+#[derive(Deserialize)]
+struct IssuerCompany {
+    cnpj: String,
+    name: String,
+    listings: Vec<IssuerListing>,
+}
+#[derive(Deserialize)]
+struct IssuerListing {
+    code: String,
+}
+#[derive(Deserialize)]
+struct IssuerFund {
+    cnpj: String,
+    name: String,
+    ticker: String,
+}
+
+type Issuers = BTreeMap<String, jabuti_core::irpf::Issuer>;
+/// Kept while the file doesn't change: reading it means going through tens of MB.
+static ISSUERS: Mutex<Option<(std::time::SystemTime, Issuers)>> = Mutex::new(None);
+
+/// Ticker -> CNPJ and name, from the screener's last download; empty when there is none.
+pub fn issuers(app: &AppHandle) -> Issuers {
+    let Ok(path) = app.path().app_data_dir().map(|d| d.join("screener.json")) else {
+        return Issuers::new();
+    };
+    let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) else {
+        return Issuers::new();
+    };
+    let mut memo = ISSUERS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, map)) = memo.as_ref().filter(|(at, _)| *at == modified) {
+        return map.clone();
+    }
+    let Some(file) = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<IssuerFile>(&b).ok())
+    else {
+        return Issuers::new();
+    };
+    let issuer = |cnpj: &str, name: &str| jabuti_core::irpf::Issuer {
+        cnpj: cnpj.into(),
+        name: name.into(),
+    };
+    let mut map = Issuers::new();
+    for c in &file.companies {
+        for l in &c.listings {
+            map.insert(l.code.clone(), issuer(&c.cnpj, &c.name));
+        }
+    }
+    for f in &file.funds {
+        map.insert(f.ticker.clone(), issuer(&f.cnpj, &f.name));
+    }
+    *memo = Some((modified, map.clone()));
+    map
+}
+
 /// A missing or unreadable file (an older format, say) just means downloading again.
 fn read(path: &Path) -> Option<Cache> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()

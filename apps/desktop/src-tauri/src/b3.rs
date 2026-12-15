@@ -509,6 +509,82 @@ pub fn investment_report(
     })
 }
 
+/// The trades of one view, or an error when the view mixes people (a return is per person).
+fn one_persons_trades(store: &Store, owner: Option<&str>) -> Result<Vec<Trade>, String> {
+    let owners = store.account_owners().map_err(err)?;
+    let all = store.list_trades().map_err(err)?;
+    let people: BTreeSet<&String> = all
+        .iter()
+        .filter_map(|t| owners.get(&t.account_id))
+        .collect();
+    if owner.is_none() && people.len() > 1 {
+        return Err("income tax is per person: pick someone first".into());
+    }
+    Ok(all
+        .into_iter()
+        .filter(|t| belongs(&owners, t.account_id, owner))
+        .collect())
+}
+
+fn return_sheet(
+    app: &AppHandle,
+    store: &Store,
+    owner: Option<&str>,
+    year: i32,
+) -> Result<jabuti_core::irpf::Sheet, String> {
+    let trades = one_persons_trades(store, owner)?;
+    let prices = store.prices().map_err(err)?;
+    let issuers = crate::screener::issuers(app);
+    Ok(jabuti_core::irpf::sheet(
+        &trades,
+        year,
+        |t| prices.class(t),
+        |t| issuers.get(t).cloned(),
+    ))
+}
+
+/// The tax return's fields for one person's B3 assets and income in `year`.
+#[tauri::command]
+pub async fn tax_sheet(
+    app: AppHandle,
+    owner: Option<String>,
+    year: i32,
+) -> Result<jabuti_core::irpf::Sheet, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Db>();
+        let store = db.0.lock().map_err(err)?;
+        return_sheet(&app, &store, owner.as_deref(), year)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// The same, as a CSV in Downloads; returns its path.
+#[tauri::command]
+pub async fn export_tax_sheet(
+    app: AppHandle,
+    owner: Option<String>,
+    year: i32,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let csv = {
+            let db = app.state::<Db>();
+            let store = db.0.lock().map_err(err)?;
+            jabuti_core::irpf::sheet_csv(&return_sheet(&app, &store, owner.as_deref(), year)?)
+        };
+        let dir = app.path().download_dir().map_err(err)?;
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        let path = dir.join(format!("jabuti-ir-{year}.csv"));
+        // A BOM so Excel reads the accents as UTF-8.
+        std::fs::write(&path, format!("\u{feff}{csv}")).map_err(err)?;
+        #[cfg(desktop)]
+        let _ = tauri_plugin_opener::reveal_item_in_dir(&path);
+        Ok(path.display().to_string())
+    })
+    .await
+    .map_err(err)?
+}
+
 /// What to buy with `amount` (as typed; empty = just show the mix) to move this view
 /// towards its target mix. Only what the exchange prices takes part.
 #[tauri::command]

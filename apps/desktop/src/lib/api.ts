@@ -127,6 +127,32 @@ export interface TaxYear {
   carried_before: string;
 }
 
+/** The tax return's own fields: one "Bens e Direitos" entry per asset and the income lines. */
+export interface TaxSheet {
+  year: number;
+  assets: {
+    ticker: string;
+    class: AssetClass;
+    /** null when the code depends on the asset (ETFs): check it in the program. */
+    group: string | null;
+    code: string | null;
+    cnpj: string | null;
+    description: string;
+    /** Cost on 31 Dec of the year before, and of the year. */
+    before: string;
+    after: string;
+  }[];
+  income: {
+    ticker: string;
+    kind: TradeKind;
+    section: "exempt" | "exclusive" | "unknown";
+    code: string | null;
+    cnpj: string | null;
+    payer: string | null;
+    total: string;
+  }[];
+}
+
 export interface Losses {
   ordinary: string;
   day_trade: string;
@@ -580,6 +606,8 @@ export const api = {
   refreshQuotes: (force: boolean) => invoke<string | null>("refresh_quotes", { force }),
   investmentReport: (owner: string | null, year: number | null) =>
     invoke<InvestmentReport>("investment_report", { owner, year }),
+  taxSheet: (owner: string | null, year: number) => invoke<TaxSheet>("tax_sheet", { owner, year }),
+  exportTaxSheet: (owner: string | null, year: number) => invoke<string>("export_tax_sheet", { owner, year }),
   contributionPlan: (owner: string | null, amount: string) =>
     invoke<ContributionPlan>("contribution_plan", { owner, amount }),
   setTargets: (owner: string | null, targets: { ticker: string; weight: string }[]) =>
