@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+**Name**
+- The app now shows as "Jabuti Finanças" (sidebar, window title, About). Its identifier,
+  data folder and file names stay the same, so data, updates and paired devices carry on.
+
 **AI assistants**
 - One click to use Jabuti from Claude Desktop: **Add to Claude Desktop** (Settings → Your
   data) writes Jabuti into Claude's MCP servers, keeping the rest of its settings and a

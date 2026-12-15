@@ -97,6 +97,8 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Finances": "Finanças",
+  "Jabuti Finances": "Jabuti Finanças",
   "Jabuti couldn't add itself to Claude Desktop, so its settings were left as they were. If you edited them by hand, open Claude → Settings → Developer → Edit Config, undo that change and try again.": "O Jabuti não conseguiu se adicionar ao Claude Desktop, então as configurações dele ficaram como estavam. Se você editou o arquivo à mão, abra no Claude Configurações → Aplicativo para desktop → Editar configuração, desfaça a mudança e tente de novo.",
   "Jabuti is in Claude Desktop. Quit Claude (⌘Q) and open it again to start using it.": "O Jabuti está no Claude Desktop. Feche o Claude (⌘Q) e abra de novo para começar a usar.",
   "Adding…": "Adicionando…",

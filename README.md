@@ -1,4 +1,4 @@
-# Jabuti 🐢
+# Jabuti Finanças 🐢
 
 **Local-first money & investments app with your own AI — Mac, Windows, Linux, Android and iPhone.**
 First-class Brazil: Open Finance bank sync, B3 investments and income tax (IR).
@@ -6,7 +6,7 @@ First-class Brazil: Open Finance bank sync, B3 investments and income tax (IR).
 > Like the jabuti (a Brazilian tortoise): slow and steady wins, it carries its home on its
 > back, and its shell keeps what's inside safe. Your data lives on your devices.
 
-*App de finanças e investimentos local-first, com a sua própria IA. Sincroniza bancos pelo
+🇧🇷 **[Site em português](https://lgili.github.io/jabuti/)** · *App de finanças pessoais e investimentos, gratuito e open source, com a sua própria IA. Sincroniza bancos pelo
 Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu computador.*
 
 ![Overview: net worth, spending, next card bill and subscriptions](docs/screenshots/overview.png)

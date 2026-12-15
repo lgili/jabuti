@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jabuti Finanças — app de finanças pessoais e investimentos, gratuito e open source</title>
+<meta name="description" content="Controle financeiro gratuito e open source: junta bancos e cartões pelo Open Finance, importa a B3, calcula rentabilidade contra o CDI e o Ibovespa e monta a base do Imposto de Renda. Seus dados ficam no seu computador.">
+<link rel="canonical" href="https://lgili.github.io/jabuti/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:title" content="Jabuti Finanças — finanças pessoais e investimentos, open source">
+<meta property="og:description" content="Bancos pelo Open Finance, investimentos da B3, Imposto de Renda e IA própria. Gratuito, sem conta e com os dados no seu computador.">
+<meta property="og:url" content="https://lgili.github.io/jabuti/">
+<meta property="og:image" content="https://lgili.github.io/jabuti/screenshots/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐢</text></svg>">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Jabuti Finanças",
+  "alternateName": "Jabuti",
+  "applicationCategory": "FinanceApplication",
+  "operatingSystem": "macOS, Windows, Linux, Android, iOS",
+  "description": "App de finanças pessoais e investimentos, gratuito e open source, com Open Finance, B3 e Imposto de Renda. Os dados ficam no seu computador.",
+  "url": "https://lgili.github.io/jabuti/",
+  "downloadUrl": "https://github.com/lgili/jabuti/releases/latest",
+  "license": "https://opensource.org/licenses/MIT",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "BRL" }
+}
+</script>
+<style>
+  :root {
+    --bg: #fbfbf9; --fg: #17201c; --muted: #5d6963; --card: #fff; --line: #e3e7e4;
+    --primary: #0f7a5c; --primary-fg: #fff; --soft: #e8f3ee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1412; --fg: #e8eeea; --muted: #9aa8a1; --card: #161d1a; --line: #26302c; --primary: #2fae84; --primary-fg: #06130e; --soft: #15261f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
+  a { color: var(--primary); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+  header { padding: 20px 0; }
+  header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--fg); text-decoration: none; }
+  .brand span { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--primary); font-size: 20px; }
+  nav a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 15px; }
+  nav a:hover, nav a:focus-visible { color: var(--fg); }
+  .hero { padding: 48px 0 32px; text-align: center; }
+  h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.15; margin: 0 auto 16px; max-width: 820px; letter-spacing: -0.02em; }
+  .lead { font-size: clamp(17px, 2.2vw, 20px); color: var(--muted); max-width: 720px; margin: 0 auto 28px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 20px; border-radius: 10px; font-weight: 600; text-decoration: none; border: 1px solid var(--line); color: var(--fg); background: var(--card); }
+  .btn.primary { background: var(--primary); color: var(--primary-fg); border-color: transparent; }
+  .btn:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+  .small { font-size: 14px; color: var(--muted); margin-top: 14px; }
+  .shot { margin: 36px auto 0; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 20px 60px rgba(0,0,0,.18); width: 100%; height: auto; display: block; }
+  section { padding: 56px 0; }
+  h2 { font-size: clamp(24px, 3.4vw, 32px); margin: 0 0 8px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 28px; max-width: 720px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .split { display: grid; gap: 32px; grid-template-columns: 1fr; align-items: center; }
+  @media (min-width: 860px) { .split { grid-template-columns: 1fr 1fr; } }
+  .split img { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); }
+  ul.checks { padding: 0; list-style: none; margin: 0; }
+  ul.checks li { padding-left: 28px; position: relative; margin: 10px 0; }
+  ul.checks li::before { content: "✓"; position: absolute; left: 0; color: var(--primary); font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; font-size: 15px; }
+  th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  th { background: var(--soft); }
+  .table-scroll { overflow-x: auto; }
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin: 10px 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { color: var(--muted); margin: 10px 0 0; }
+  .band { background: var(--soft); }
+  footer { padding: 36px 0 48px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+  @media (max-width: 600px) { nav { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <a class="brand" href="#"><span aria-hidden="true">🐢</span>Jabuti Finanças</a>
+    <nav aria-label="Seções">
+      <a href="#recursos">Recursos</a>
+      <a href="#privacidade">Privacidade</a>
+      <a href="#baixar">Baixar</a>
+      <a href="#perguntas">Perguntas</a>
+      <a href="https://github.com/lgili/jabuti">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <h1>Suas finanças e investimentos num app só, com os dados no seu computador</h1>
+    <p class="lead">O Jabuti é um app de finanças pessoais gratuito e open source. Junta bancos e cartões pelo Open Finance, importa seus investimentos da B3, mostra a rentabilidade contra o CDI e o Ibovespa e monta a base do Imposto de Renda. Sem conta, sem servidor e sem anúncios.</p>
+    <div class="buttons">
+      <a class="btn primary" href="https://github.com/lgili/jabuti/releases/latest">Baixar grátis</a>
+      <a class="btn" href="https://github.com/lgili/jabuti">Ver o código no GitHub</a>
+    </div>
+    <p class="small">Mac, Windows, Linux, Android e iPhone · Licença MIT</p>
+    <img class="shot" src="screenshots/overview.png" width="1600" height="1066" alt="Tela inicial do Jabuti: patrimônio, gastos do mês, próxima fatura do cartão e assinaturas (dados de demonstração)">
+  </div>
+
+  <section id="recursos">
+    <div class="wrap">
+      <h2>O que o Jabuti faz</h2>
+      <p class="sub">Feito para o Brasil: Open Finance, B3, CDI, FIIs e as regras do Imposto de Renda.</p>
+      <div class="grid">
+        <div class="card"><h3>Todas as contas num lugar</h3><p>Bancos e cartões pelo Open Finance com o Meu Pluggy (gratuito), ou extratos OFX e CSV. Saldos, patrimônio ao longo do tempo e várias moedas.</p></div>
+        <div class="card"><h3>Para onde foi o dinheiro</h3><p>Categorias que aprendem com as suas correções, orçamento, fluxo do dinheiro e assinaturas encontradas no histórico, com aviso quando ficam mais caras.</p></div>
+        <div class="card"><h3>Investimentos com rentabilidade de verdade</h3><p>Importe os extratos da B3: preço médio, cotação de fechamento e rentabilidade ponderada no tempo ao lado do CDI e do Ibovespa, sem contar aporte como lucro.</p></div>
+        <div class="card"><h3>Quanto comprar de cada ativo</h3><p>Defina a carteira que você quer e digite quanto vai aportar: o valor vai para o que está mais abaixo da meta, em cotas inteiras, sem vender nada.</p></div>
+        <div class="card"><h3>Screener de ações e FIIs</h3><p>No computador, cada ação líquida e cada FII recebe notas de qualidade, preço, balanço e momento contra o próprio setor, com dados públicos da CVM e da B3. Números para estudar, não recomendação.</p></div>
+        <div class="card"><h3>Base do Imposto de Renda</h3><p>Bens e direitos em 31 de dezembro pelo custo, rendimentos isentos e tributáveis e o imposto mensal sobre vendas, com isenção de R$ 20 mil, prejuízo a compensar e DARF.</p></div>
+        <div class="card"><h3>Avisos</h3><p>Fatura vencendo, orçamento estourando, assinatura mais cara, gasto fora do comum e alertas do screener nos ativos que você tem.</p></div>
+        <div class="card"><h3>Para o casal</h3><p>Cada pessoa tem as próprias conexões; veja tudo junto ou uma pessoa de cada vez. O celular sincroniza direto com o computador pelo Wi-Fi.</p></div>
+        <div class="card"><h3>Sua própria IA</h3><p>Pergunte sobre seu dinheiro ao Claude ou a outro assistente, só leitura e no nível que você escolher, ou use o Ollama no seu computador.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap split">
+      <div>
+        <h2>Rentabilidade contra o CDI e o Ibovespa</h2>
+        <p class="sub">Veja quanto a carteira rendeu por conta própria, mês a mês, ao lado dos índices que importam. Proventos, JCP e rendimentos de FIIs entram separados.</p>
+        <ul class="checks">
+          <li>Preço médio pela regra brasileira</li>
+          <li>Cotação de fechamento da B3, baixada do arquivo público da bolsa</li>
+          <li>Imposto mensal de ações, ETFs, BDRs, FIIs e day trade</li>
+        </ul>
+      </div>
+      <img src="screenshots/returns.png" width="1600" height="1066" loading="lazy" alt="Gráfico de rentabilidade da carteira ao lado do CDI e do Ibovespa (dados de demonstração)">
+    </div>
+  </section>
+
+  <section id="privacidade">
+    <div class="wrap split">
+      <img src="screenshots/money-flow.png" width="1600" height="1066" loading="lazy" alt="Fluxo do dinheiro: entradas à esquerda e categorias de gasto à direita (dados de demonstração)">
+      <div>
+        <h2>Seus dados ficam com você</h2>
+        <p class="sub">Como o jabuti, que carrega a casa nas costas: tudo fica num arquivo no seu computador.</p>
+        <ul class="checks">
+          <li>Sem conta no Jabuti, sem servidor e sem rastreamento</li>
+          <li>Senhas e chaves no chaveiro do sistema, nunca no banco de dados</li>
+          <li>O celular sincroniza direto com o computador, com criptografia de ponta a ponta</li>
+          <li>Código aberto: qualquer pessoa pode conferir o que o app faz</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="baixar" class="band">
+    <div class="wrap">
+      <h2>Baixar</h2>
+      <p class="sub">Escolha o arquivo do seu sistema na <a href="https://github.com/lgili/jabuti/releases/latest">página da última versão</a>. Na primeira vez, use os dados de demonstração para conhecer o app.</p>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">Sistema</th><th scope="col">Arquivo</th><th scope="col">Primeira vez</th></tr></thead>
+          <tbody>
+            <tr><td>macOS</td><td><code>.dmg</code></td><td>Enquanto o app não é assinado: clique com o botão direito no Jabuti em Aplicativos → Abrir</td></tr>
+            <tr><td>Windows 10/11</td><td><code>-setup.exe</code></td><td>Enquanto não é assinado: SmartScreen → Mais informações → Executar assim mesmo</td></tr>
+            <tr><td>Linux</td><td><code>.AppImage</code>, <code>.deb</code> ou <code>.rpm</code></td><td>Guarda as senhas pelo Secret Service (GNOME Keyring, KWallet)</td></tr>
+            <tr><td>Android 7+</td><td><code>_android.apk</code></td><td>Abra o arquivo no celular e permita a instalação quando o Android pedir</td></tr>
+            <tr><td>iPhone</td><td>compilado no seu Mac</td><td>Ainda não está na App Store: <a href="https://github.com/lgili/jabuti#install-on-your-iphone">veja como instalar</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="perguntas">
+    <div class="wrap">
+      <h2>Perguntas frequentes</h2>
+      <details><summary>O Jabuti é gratuito?</summary><p>Sim. O app é open source (licença MIT) e o Meu Pluggy, usado para conectar os bancos, também é gratuito para uso pessoal.</p></details>
+      <details><summary>Quais bancos funcionam?</summary><p>Os bancos que participam do Open Finance e aparecem no Meu Pluggy, como Nubank, Itaú, Bradesco, Banco do Brasil, Inter e Santander. Também dá para importar extratos OFX e CSV de qualquer banco.</p></details>
+      <details><summary>Meus dados vão para algum servidor?</summary><p>Não para um servidor do Jabuti, que não existe. O app só acessa a internet para sincronizar bancos pelo Pluggy (com as suas credenciais), baixar cotações públicas da B3 e o CDI do Banco Central, procurar atualizações e, se você pedir, falar com a IA que escolher.</p></details>
+      <details><summary>O Jabuti recomenda investimentos?</summary><p>Não. O screener e a sugestão de aporte mostram números calculados a partir de dados públicos e da carteira que você definiu. A decisão é sua.</p></details>
+      <details><summary>Ele faz a declaração do Imposto de Renda?</summary><p>Ele monta a base para conferir: bens e direitos em 31 de dezembro, rendimentos e o imposto mensal sobre vendas. A declaração continua sendo feita no programa da Receita.</p></details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    Jabuti Finanças · código aberto sob a licença MIT · <a href="https://github.com/lgili/jabuti">github.com/lgili/jabuti</a><br>
+    As telas usam os dados de demonstração do app. Nada aqui é recomendação de investimento.
+  </div>
+</footer>
+</body>
+</html>

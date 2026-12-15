@@ -110,8 +110,13 @@ export function Sidebar({
         <span className="bg-sidebar-primary text-sidebar-primary-foreground flex size-8 items-center justify-center rounded-lg">
           <Turtle className="size-5" aria-hidden />
         </span>
-        <span className="text-lg font-semibold tracking-tight">Jabuti</span>
-        {version && <span className="text-muted-foreground mt-1 text-xs tabular-nums">{version}</span>}
+        <div className="leading-tight">
+          <p className="text-lg font-semibold tracking-tight">Jabuti</p>
+          <p className="text-muted-foreground text-xs">
+            {t("Finances")}
+            {version && <span className="tabular-nums"> · {version}</span>}
+          </p>
+        </div>
       </div>
 
       {people.length >= 2 && (

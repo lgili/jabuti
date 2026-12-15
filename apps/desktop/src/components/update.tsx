@@ -227,7 +227,8 @@ export function About() {
       <Card className="py-0">
         <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-5">
           <div className="space-y-0.5">
-            <p className="font-medium">{version ? `Jabuti ${version}` : "Jabuti"}</p>
+            <p className="font-medium">{t("Jabuti Finances")}
+              {version && ` ${version}`}</p>
             <p className="text-muted-foreground text-sm" role="status">
               {description}
             </p>
