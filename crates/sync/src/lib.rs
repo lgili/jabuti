@@ -3,8 +3,9 @@
 //! Pairing: the Mac shows a QR code with its address and a fresh 32-byte key. Every
 //! connection opens with the pairing id in the clear (which key to use), then a Noise
 //! `NNpsk0` handshake: only a device holding the key gets through, and each session has
-//! its own keys. After that the phone pulls the Mac's changes and pushes its own, a page
-//! at a time, until neither side has anything new.
+//! its own keys. After that the two swap the secrets one has and the other lacks (bank
+//! aggregator keys), then the phone pulls the Mac's changes and pushes its own, a page at
+//! a time, until neither side has anything new.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -137,6 +138,28 @@ pub struct Hello {
     pub device_id: String,
     pub name: String,
     pub schema: usize,
+    /// Swaps secrets; false from versions before it did (they'd reject the message).
+    #[serde(default)]
+    pub secrets: bool,
+}
+
+/// A secret both devices should hold, sent only inside the encrypted channel: the
+/// keychain entry name and its value.
+pub type Secret = (String, String);
+
+/// The secrets this device can share and keeps.
+pub trait Secrets {
+    fn secrets(&self) -> Vec<Secret>;
+    /// Stores those this device lacks; one it already holds stays as it is.
+    fn keep(&self, secrets: Vec<Secret>);
+}
+
+/// No secrets to share or keep.
+impl Secrets for () {
+    fn secrets(&self) -> Vec<Secret> {
+        Vec::new()
+    }
+    fn keep(&self, _: Vec<Secret>) {}
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -147,6 +170,8 @@ enum Request {
         after: i64,
     },
     Push(Batch),
+    /// The client's secrets; the answer carries the server's.
+    Secrets(Vec<Secret>),
     Bye,
 }
 
@@ -155,6 +180,7 @@ enum Response {
     Hello(Hello),
     Batch(Batch),
     Applied(usize),
+    Secrets(Vec<Secret>),
 }
 
 /// An encrypted, framed channel.
@@ -233,6 +259,7 @@ fn hello(store: &Mutex<Store>, name: &str) -> Result<Hello> {
         device_id: store.device_id()?,
         name: name.into(),
         schema: schema_version(),
+        secrets: true,
     })
 }
 
@@ -265,6 +292,7 @@ pub fn serve(
     store: &Mutex<Store>,
     name: &str,
     keys: &dyn Keys,
+    secrets: &dyn Secrets,
 ) -> Result<Hello> {
     stream.set_read_timeout(Some(Duration::from_secs(60)))?;
     let pair = String::from_utf8(read_frame(&mut stream, 64)?).map_err(|_| Error::NotPaired)?;
@@ -295,6 +323,10 @@ pub fn serve(
             Request::Push(batch) => {
                 let n = lock(store)?.sync_apply(&batch, &peer.device_id)?;
                 ch.send(&Response::Applied(n))?;
+            }
+            Request::Secrets(theirs) => {
+                secrets.keep(theirs);
+                ch.send(&Response::Secrets(secrets.secrets()))?;
             }
             Request::Bye => break,
             Request::Hello(_) => return Err(Error::Protocol("hello twice".into())),
@@ -354,7 +386,12 @@ fn connect(invite: &Invite) -> Result<TcpStream> {
 
 /// Syncs this device with the one that issued `invite` (the phone's side): pulls its
 /// changes, then pushes ours, and remembers how far both got.
-pub fn sync_with(invite: &Invite, store: &Mutex<Store>, name: &str) -> Result<Report> {
+pub fn sync_with(
+    invite: &Invite,
+    store: &Mutex<Store>,
+    name: &str,
+    secrets: &dyn Secrets,
+) -> Result<Report> {
     let mut stream = connect(invite)?;
     stream.set_read_timeout(Some(Duration::from_secs(60)))?;
     write_frame(&mut stream, invite.pair.as_bytes())?;
@@ -375,6 +412,13 @@ pub fn sync_with(invite: &Invite, store: &Mutex<Store>, name: &str) -> Result<Re
         return Err(Error::Protocol("expected hello".into()));
     };
     check(&peer)?;
+    if peer.secrets {
+        ch.send(&Request::Secrets(secrets.secrets()))?;
+        let Response::Secrets(theirs) = ch.recv()? else {
+            return Err(Error::Protocol("expected secrets".into()));
+        };
+        secrets.keep(theirs);
+    }
     let mut state = lock(store)?
         .sync_peers()?
         .into_iter()
@@ -445,6 +489,24 @@ mod tests {
         }
     }
 
+    /// A keychain in memory.
+    #[derive(Default)]
+    struct Vault(Mutex<Vec<Secret>>);
+
+    impl Secrets for Vault {
+        fn secrets(&self) -> Vec<Secret> {
+            self.0.lock().unwrap().clone()
+        }
+        fn keep(&self, secrets: Vec<Secret>) {
+            let mut mine = self.0.lock().unwrap();
+            for (name, value) in secrets {
+                if !mine.iter().any(|(n, _)| *n == name) {
+                    mine.push((name, value));
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_paired_phone_syncs_both_ways_and_a_stranger_does_not() {
         let mac = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
@@ -460,14 +522,40 @@ mod tests {
             invite.key_bytes().unwrap(),
             Mutex::new(None),
         ));
-        let (m, k) = (mac.clone(), keys.clone());
+        // The Mac has Ana's bank keys and a key of its own for Luiz; the phone, Luiz's.
+        let mac_vault = Arc::new(Vault::default());
+        mac_vault.keep(vec![
+            ("pluggy:Ana".into(), "a".into()),
+            ("pluggy:Luiz".into(), "mac".into()),
+        ]);
+        let phone_vault = Vault::default();
+        phone_vault.keep(vec![
+            ("pluggy:Luiz".into(), "phone".into()),
+            ("pluggy:Bia".into(), "b".into()),
+        ]);
+        let (m, k, v) = (mac.clone(), keys.clone(), mac_vault.clone());
         let server = std::thread::spawn(move || {
             for stream in listener.incoming().take(3) {
-                let _ = serve(stream.unwrap(), &m, "Mac", &*k);
+                let _ = serve(stream.unwrap(), &m, "Mac", &*k, &*v);
             }
         });
 
-        let report = sync_with(&invite, &phone, "iPhone").unwrap();
+        let report = sync_with(&invite, &phone, "iPhone", &phone_vault).unwrap();
+        let sorted = |v: &Vault| {
+            let mut s = v.secrets();
+            s.sort();
+            s
+        };
+        // Each side gains what it lacked; a key either already had stays.
+        let both = |luiz: &str| {
+            vec![
+                ("pluggy:Ana".to_string(), "a".to_string()),
+                ("pluggy:Bia".into(), "b".into()),
+                ("pluggy:Luiz".into(), luiz.into()),
+            ]
+        };
+        assert_eq!(sorted(&phone_vault), both("phone"));
+        assert_eq!(sorted(&mac_vault), both("mac"));
         assert!(report.received > 0);
         assert_eq!(
             phone.lock().unwrap().list_accounts().unwrap()[0].id,
@@ -481,7 +569,7 @@ mod tests {
             .unwrap()
             .set_account_prefs(account.id, Some("Conta da casa"), false)
             .unwrap();
-        let report = sync_with(&invite, &phone, "iPhone").unwrap();
+        let report = sync_with(&invite, &phone, "iPhone", &()).unwrap();
         assert_eq!((report.received, report.sent), (0, 1));
         let names: Vec<String> = mac
             .lock()
@@ -496,7 +584,7 @@ mod tests {
         let mut stranger = invite.clone();
         stranger.key = hex(&[7u8; 32]);
         assert!(matches!(
-            sync_with(&stranger, &phone, "iPhone"),
+            sync_with(&stranger, &phone, "iPhone", &phone_vault),
             Err(Error::NotPaired)
         ));
         server.join().unwrap();

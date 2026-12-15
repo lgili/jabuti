@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+**Sync**
+- Pairing a phone now brings the Pluggy keys along, both ways, inside the encrypted
+  channel: set up the bank on the computer or on the phone, and the other one needn't type
+  the Client ID and Secret again. A key a device already has is never overwritten, and a
+  device only accepts Pluggy keys this way. Both devices need this version.
+
 **Screener alerts (Mac, Windows, Linux)**
 - With notifications on, a stock or FII you hold that gets a red flag (distress, earnings
   quality, debt, vacancy, leverage, a yield spike) is notified once, with the reason.

@@ -85,7 +85,7 @@ function MacDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => vo
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-4">
           <p className="text-muted-foreground max-w-md text-sm">
-            {t("Jabuti on your phone (iPhone or Android) syncs straight with this computer over your Wi-Fi: no account, no server in between.")}
+            {t("Jabuti on your phone (iPhone or Android) syncs straight with this computer over your Wi-Fi: no account, no server in between. Data and Pluggy keys go both ways, so it doesn't matter which one you set up first.")}
           </p>
           <Button
             size="sm"
@@ -172,7 +172,7 @@ function PhoneDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => 
           />
         )}
         <p className="text-muted-foreground text-sm">
-          {t("On the computer, open Jabuti → Settings → Pair phone, then scan the code it shows.")}
+          {t("On the computer, open Jabuti → Settings → Pair phone, then scan the code it shows. Your data and Pluggy keys go to the computer too, so there's nothing to type again.")}
         </p>
         <Button size="sm" disabled={busy} onClick={() => setScanning(true)}>
           <QrCode /> {busy ? t("Pairing…") : t("Scan the computer's code")}

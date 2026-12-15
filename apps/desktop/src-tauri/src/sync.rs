@@ -8,11 +8,11 @@ use std::net::{TcpListener, UdpSocket};
 use std::sync::Mutex;
 
 use jabuti_storage::{Store, SyncPeer};
-use jabuti_sync::{DEFAULT_PORT, Hello, Invite, Keys, Report, unhex};
+use jabuti_sync::{DEFAULT_PORT, Hello, Invite, Keys, Report, Secret, Secrets, unhex};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{Db, KEYCHAIN_SERVICE, err};
+use crate::{Db, KEYCHAIN_SERVICE, PluggyCredentials, err, keychain};
 
 /// Settings key: the pairings this Mac accepts, `[{pair, device_id}]` (keys are in the keychain).
 const PAIRS: &str = "sync_pairs";
@@ -102,6 +102,52 @@ impl Keys for AppKeys<'_> {
     }
 }
 
+/// Pluggy keys travel with the sync, so a second device needn't type them again.
+struct AppSecrets<'a>(&'a AppHandle);
+
+impl Secrets for AppSecrets<'_> {
+    fn secrets(&self) -> Vec<Secret> {
+        let Ok(connections) = self.0.state::<Db>().0.lock().map(|s| s.list_connections()) else {
+            return Vec::new();
+        };
+        let mut owners: Vec<String> = connections
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| c.owner)
+            .collect();
+        owners.sort();
+        owners.dedup();
+        owners
+            .into_iter()
+            .filter_map(|o| {
+                let value = keychain(&o).ok()?.get_password().ok()?;
+                Some((format!("pluggy:{o}"), value))
+            })
+            .collect()
+    }
+
+    fn keep(&self, secrets: Vec<Secret>) {
+        for (name, value) in secrets {
+            // Only Pluggy keys, well formed, and never over one this device has.
+            let Some(owner) = name
+                .strip_prefix("pluggy:")
+                .filter(|o| !o.trim().is_empty())
+            else {
+                continue;
+            };
+            if serde_json::from_str::<PluggyCredentials>(&value).is_err() {
+                continue;
+            }
+            let Ok(entry) = keychain(owner) else { continue };
+            if entry.get_password().is_err()
+                && let Err(e) = entry.set_password(&value)
+            {
+                eprintln!("sync: cannot keep the Pluggy keys for a person: {e}");
+            }
+        }
+    }
+}
+
 /// This computer's display name and Bonjour host, for the phone.
 fn mac_names() -> (String, Option<String>) {
     #[cfg(target_os = "macos")]
@@ -168,7 +214,7 @@ pub fn listen(app: &AppHandle) -> Result<u16, String> {
             let (app, name) = (app.clone(), name.clone());
             std::thread::spawn(move || {
                 let db = app.state::<Db>();
-                match jabuti_sync::serve(stream, &db.0, &name, &AppKeys(&app)) {
+                match jabuti_sync::serve(stream, &db.0, &name, &AppKeys(&app), &AppSecrets(&app)) {
                     Ok(peer) => {
                         let _ = app.emit("synced", &peer.name);
                     }
@@ -248,8 +294,13 @@ pub fn unpair_device(db: State<'_, Db>, device_id: String) -> Result<(), String>
 }
 
 fn run_sync(app: &AppHandle, invite: &Invite) -> Result<Report, String> {
-    let report =
-        jabuti_sync::sync_with(invite, &app.state::<Db>().0, &device_name()).map_err(err)?;
+    let report = jabuti_sync::sync_with(
+        invite,
+        &app.state::<Db>().0,
+        &device_name(),
+        &AppSecrets(app),
+    )
+    .map_err(err)?;
     let _ = app.emit("synced", &report.peer);
     Ok(report)
 }

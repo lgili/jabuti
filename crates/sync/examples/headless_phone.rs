@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::io::stdin().read_to_string(&mut code)?;
     let invite: jabuti_sync::Invite = serde_json::from_str(code.trim())?;
     let store = Mutex::new(jabuti_storage::Store::open(path)?);
-    let report = jabuti_sync::sync_with(&invite, &store, "Headless phone")?;
+    let report = jabuti_sync::sync_with(&invite, &store, "Headless phone", &())?;
     let store = store.lock().map_err(|_| "lock")?;
     println!(
         "{}: received {}, sent {}; accounts here: {}, transactions: {}",

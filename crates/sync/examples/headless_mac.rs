@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("listening on {port}");
     let keys = One(invite);
     for stream in listener.incoming().flatten() {
-        match jabuti_sync::serve(stream, &store, "Headless Mac", &keys) {
+        match jabuti_sync::serve(stream, &store, "Headless Mac", &keys, &()) {
             Ok(peer) => println!("synced with {}", peer.name),
             Err(e) => println!("connection: {e}"),
         }

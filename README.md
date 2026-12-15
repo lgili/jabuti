@@ -100,9 +100,11 @@ between. On the computer, Settings → Pair phone shows a QR code; scan it in th
 - Every change is logged per row; each side sends what the other hasn't seen yet. When the
   same row changed on both, the later edit wins. Deletions sync too.
 - Banks connect on either device, and the phone syncs them on its own when it opens (at
-  most every 6 hours), so a phone alone is enough. Each device keeps its own copy of the
-  Pluggy keys; a bank is synced by the devices that have them, and the result reaches the
-  other through this sync. Statements and B3 imports are set up on the computer.
+  most every 6 hours), so a phone alone is enough. The Pluggy keys travel inside the
+  encrypted sync to a paired device that lacks them (never over one it has), so whichever
+  device you set up first, the other needn't type them. A bank is synced by the devices
+  that have the keys, and the result reaches the other through this sync. Statements and
+  B3 imports are set up on the computer.
 - Both devices need the same Jabuti version; an older one is asked to update.
 
 ### Install on your iPhone
