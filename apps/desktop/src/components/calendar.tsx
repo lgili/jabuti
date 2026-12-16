@@ -1,4 +1,4 @@
-import { Coins, CreditCard, Repeat } from "lucide-react";
+import { Coins, CreditCard, Landmark, Repeat } from "lucide-react";
 
 import { Amount } from "@/components/amount";
 import { Card } from "@/components/ui/card";
@@ -7,7 +7,7 @@ import { formatMoney } from "@/lib/format";
 import { locale, t, tName } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-const ICON = { bill: CreditCard, recurring: Repeat, income: Coins } as const;
+const ICON = { bill: CreditCard, recurring: Repeat, income: Coins, installment: Landmark } as const;
 
 /** "Hoje", "Amanhã" or "seg., 22 de dez.". */
 function dayLabel(iso: string): string {
@@ -26,6 +26,7 @@ function EventRow({ event, accounts }: { event: CalendarEvent; accounts: Account
   const name = event.kind === "bill" ? t("{card} bill", { card: tName(event.name) }) : event.name;
   const notes = [
     account && event.kind !== "bill" && tName(account.name),
+    event.kind === "installment" && t("loan installment"),
     event.on_card && t("paid with the card bill"),
     event.estimated && t("expected, from past payments"),
   ].filter(Boolean);

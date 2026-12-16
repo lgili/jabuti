@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Devices } from "@/components/devices";
 import { Goals } from "@/components/goals";
+import { Loans } from "@/components/loans";
 import { Calendar } from "@/components/calendar";
 import { mainCurrency } from "@/pages/overview";
 import { About } from "@/components/update";
@@ -151,7 +152,7 @@ export function InvestmentsPage({ data, owner, onChanged }: Props) {
   );
 }
 
-export function AccountsPage({ data, onChanged }: Props) {
+export function AccountsPage({ data, owner, onChanged, onError }: Props) {
   const visible = data.accounts.length > 0 || data.hidden_accounts.length > 0;
   return (
     <div className="space-y-6">
@@ -161,7 +162,7 @@ export function AccountsPage({ data, onChanged }: Props) {
         actions={!isPhone && <ImportStatement accounts={data.accounts} onImported={onChanged} />}
       />
       {data.accounts.length > 0 && (
-        <NetWorth netWorth={data.net_worth} history={data.history} changes={data.changes} />
+        <NetWorth netWorth={data.net_worth} history={data.history} changes={data.changes} debt={data.debt_total} />
       )}
       <Connections connections={data.connections} repeats={data.repeats} onChanged={onChanged} />
       {visible && (
@@ -173,6 +174,16 @@ export function AccountsPage({ data, onChanged }: Props) {
           owners={data.owners}
           people={data.people}
           onChanged={onChanged}
+        />
+      )}
+      {visible && (
+        <Loans
+          loans={data.loans}
+          people={data.people}
+          owner={owner}
+          currency={mainCurrency(data.net_worth)}
+          onChanged={onChanged}
+          onError={onError}
         />
       )}
     </div>

@@ -19,6 +19,8 @@ pub enum EventKind {
     Bill,
     Recurring,
     Income,
+    /// A loan's installment (`account_id` is the loan's id).
+    Installment,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -42,6 +44,29 @@ fn step(date: NaiveDate, period: Period) -> Option<NaiveDate> {
         Period::Monthly => 1,
         Period::Yearly => 12,
     }))
+}
+
+/// Loan installments from `today` to `today + days`.
+pub fn installments(loans: &[crate::loans::LoanLine], today: NaiveDate, days: u64) -> Vec<Event> {
+    let end = today + chrono::Days::new(days);
+    loans
+        .iter()
+        .flat_map(|l| {
+            l.schedule
+                .iter()
+                .filter(move |s| s.due >= today && s.due <= end)
+                .map(|s| Event {
+                    date: s.due,
+                    kind: EventKind::Installment,
+                    name: l.loan.name.clone(),
+                    account_id: l.loan.id,
+                    currency: l.loan.currency.clone(),
+                    amount: -s.payment,
+                    on_card: false,
+                    estimated: false,
+                })
+        })
+        .collect()
 }
 
 /// Events from `today` to `today + days`, by date.

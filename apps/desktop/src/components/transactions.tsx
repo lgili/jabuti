@@ -18,6 +18,7 @@ import {
   type TransactionRow,
 } from "@/lib/api";
 import { CategoryIcon } from "@/components/category-icon";
+import { formatMoney } from "@/lib/format";
 import { locale, t, t as tr, tName } from "@/lib/i18n";
 
 // Radix Select can't use "" as a value.
@@ -171,6 +172,37 @@ export function Transactions({
           {page.to_review > 0 && ` (${page.to_review})`}
         </Button>
       </div>
+      {page.tags.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("Tags")}>
+          {page.tags.slice(0, 12).map(({ tag, count }) => {
+            const on = query.trim().toLowerCase() === `#${tag}`;
+            return (
+              <Button
+                key={tag}
+                size="sm"
+                variant={on ? "default" : "outline"}
+                aria-pressed={on}
+                className="h-7 rounded-full px-2.5 text-xs"
+                onClick={() => setQuery(on ? "" : `#${tag}`)}
+              >
+                #{tag}
+                <span className={on ? "opacity-80" : "text-muted-foreground"}>{count}</span>
+              </Button>
+            );
+          })}
+        </div>
+      )}
+      {filtering && page.total > 0 && (
+        <p className="text-muted-foreground text-sm tabular-nums">
+          {t("{n} transactions", { n: page.total })}
+          {page.sums.map((s) => (
+            <span key={s.currency}>
+              {Number(s.spent) > 0 && <> · {t("{amount} out", { amount: formatMoney(s.spent, s.currency) })}</>}
+              {Number(s.received) > 0 && <> · {t("{amount} in", { amount: formatMoney(s.received, s.currency) })}</>}
+            </span>
+          ))}
+        </p>
+      )}
       {filter.review && (
         <p className="text-muted-foreground text-sm">
           {t("Spending with no category, or filed only by the bank's guess. Fix the category, or press ✓ if it is right.")}

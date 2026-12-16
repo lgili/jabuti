@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+**Loans and financing**
+- On the Accounts page: type a loan from its contract (amount, rate per month or per year,
+  installments, first due date, Price or SAC) and see what is still owed, the next
+  installment, when it ends and the interest still to pay.
+- What is owed comes off the net worth and its history; installments show on the calendar.
+  It assumes installments are paid on time (no extra payments yet).
+- Loans sync to the paired devices, which need this version too.
+
+**Tags**
+- Write `#tags` in a transaction's note (`#trip`, `#new-house`) to group spending by project.
+  The tags in use show above the transactions; one click lists that tag's transactions with
+  what went out and came in. Searching `#trip` now matches that tag exactly.
+
 ## [0.7.0]
 
 **Goals**

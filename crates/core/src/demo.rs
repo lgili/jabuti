@@ -221,6 +221,37 @@ pub fn holdings(accounts: &[Account]) -> Vec<Holding> {
 
 /// The demo B3 portfolio; its holdings and history come from `b3_trades` and `b3_prices`.
 /// An emergency fund filled by the savings account, and a trip typed by hand.
+/// Notes for the demo's transactions: (description, how many of the latest, note).
+pub const NOTES: &[(&str, usize, &str)] = &[
+    ("Posto Shell", 2, "Viagem para a praia #viagem"),
+    ("UBER *TRIP", 3, "#viagem"),
+    ("Amazon Marketplace", 2, "Cortinas e luminária #casa-nova"),
+    (
+        "Pix enviado - Maria Souza",
+        1,
+        "Presente de aniversário #familia",
+    ),
+];
+
+/// A car financed a little over a year ago.
+pub fn loans(today: NaiveDate) -> Vec<crate::loans::Loan> {
+    let first_due = today
+        .with_day(10)
+        .and_then(|d| d.checked_sub_months(chrono::Months::new(14)))
+        .unwrap_or(today);
+    vec![crate::loans::Loan {
+        id: stable_id("demo:loan:car"),
+        name: "Financiamento do carro".into(),
+        owner: None,
+        currency: "BRL".into(),
+        principal: Decimal::from(52_000),
+        monthly_rate: Decimal::new(139, 4),
+        months: 48,
+        first_due,
+        system: crate::loans::System::Price,
+    }]
+}
+
 pub fn goals(accounts: &[Account], today: NaiveDate) -> Vec<crate::goals::Goal> {
     let savings = accounts
         .iter()

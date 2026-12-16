@@ -22,6 +22,7 @@ pub mod goals;
 pub mod history;
 pub mod investments;
 pub mod irpf;
+pub mod loans;
 pub mod plan;
 pub mod recurring;
 pub mod returns;

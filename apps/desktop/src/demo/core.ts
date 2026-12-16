@@ -18,7 +18,12 @@ const fold = (s: string) =>
 /** The demo's transactions, filtered here: the dump holds the first page of each view. */
 function transactions(filter: Record<string, string | boolean | undefined> = {}): TransactionPage {
   // shortcut: filters the dumped first page only, enough for the demo's few hundred rows.
-  const page: TransactionPage = d.search_transactions[String(filter.owner ?? "")] ?? d.search_transactions[""];
+  const owner = String(filter.owner ?? "");
+  const query = String(filter.query ?? "").trim().toLowerCase();
+  // A tag alone: its page was saved with the totals Rust added up.
+  const tagged = !filter.account_id && !filter.category && !filter.review && d.search_transactions[`${owner}|${query}`];
+  if (tagged) return tagged;
+  const page: TransactionPage = d.search_transactions[owner] ?? d.search_transactions[""];
   const words = fold(String(filter.query ?? ""))
     .split(/\s+/)
     .filter(Boolean);
@@ -29,7 +34,8 @@ function transactions(filter: Record<string, string | boolean | undefined> = {})
       (!filter.category || (filter.category === "none" ? r.category_id === null : r.category_id === filter.category)) &&
       (!filter.review || r.needs_review),
   );
-  return { ...page, rows, total: rows.length };
+  // No totals for other filters: money is only ever added up in Rust.
+  return { ...page, rows, total: rows.length, sums: [] };
 }
 
 const notSaved = () => t("This is the web demo: nothing is saved. Download Jabuti to use your own data.");

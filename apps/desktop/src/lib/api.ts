@@ -261,6 +261,10 @@ export interface TransactionPage {
   rows: TransactionRow[];
   total: number;
   to_review: number;
+  /** What all the matches add up to, per currency (summed in Rust). */
+  sums: { currency: string; spent: string; received: string }[];
+  /** Every #tag in this view's notes, most used first. */
+  tags: { tag: string; count: number }[];
 }
 
 export interface RuleOffer {
@@ -447,6 +451,9 @@ export interface Dashboard {
   budget_total: Record<string, string>;
   /** The household's savings goals, whatever the view. */
   goals: GoalLine[];
+  loans: LoanLine[];
+  /** Currency -> still owed on loans (already off net_worth and history). */
+  debt_total: Record<string, string>;
   /** Currency -> average monthly spending over the last 3 full months. */
   avg_spending: Record<string, string>;
   calendar: CalendarEvent[];
@@ -479,6 +486,55 @@ export interface GoalLine {
   eta: string | null;
 }
 
+export interface Loan {
+  id: string;
+  name: string;
+  owner: string | null;
+  currency: string;
+  principal: string;
+  /** Per month, as a fraction (1.5% = "0.015"). */
+  monthly_rate: string;
+  months: number;
+  first_due: string;
+  system: "price" | "sac";
+}
+
+export interface Installment {
+  number: number;
+  due: string;
+  payment: string;
+  interest: string;
+  amortization: string;
+  balance: string;
+}
+
+/** A loan as it stands today (all amounts computed in Rust). */
+export interface LoanLine {
+  loan: Loan;
+  schedule: Installment[];
+  paid: number;
+  balance: string;
+  next: Installment | null;
+  interest_paid: string;
+  interest_left: string;
+  yearly_rate: string;
+  last_due: string;
+}
+
+export interface LoanInput {
+  id: string | null;
+  name: string;
+  owner: string | null;
+  currency: string;
+  principal: string;
+  /** Percent as typed. */
+  rate: string;
+  yearly: boolean;
+  months: number;
+  first_due: string;
+  system: "price" | "sac";
+}
+
 export interface GoalInput {
   id: string | null;
   name: string;
@@ -493,7 +549,7 @@ export interface GoalInput {
 /** Something due or expected in the next 30 days. */
 export interface CalendarEvent {
   date: string;
-  kind: "bill" | "recurring" | "income";
+  kind: "bill" | "recurring" | "income" | "installment";
   name: string;
   account_id: string;
   currency: string;
@@ -632,4 +688,6 @@ export const api = {
   deleteBudget: (categoryId: string, currency: string) => invoke<void>("delete_budget", { categoryId, currency }),
   setGoal: (goal: GoalInput) => invoke<void>("set_goal", { goal }),
   deleteGoal: (id: string) => invoke<void>("delete_goal", { id }),
+  setLoan: (loan: LoanInput) => invoke<void>("set_loan", { loan }),
+  deleteLoan: (id: string) => invoke<void>("delete_loan", { id }),
 };

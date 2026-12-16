@@ -7,12 +7,13 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{Datelike, Local, Months, NaiveDate};
-use jabuti_core::budgets::{budget_lines, parse_amount};
+use jabuti_core::budgets::{budget_lines, parse_amount, parse_quantity};
 use jabuti_core::categories::spending_by_category;
 use jabuti_core::flows::{MonthFlows, month_flows};
 use jabuti_core::goals::{Goal, GoalLine, goal_lines};
 use jabuti_core::history::{changes, net_worth_history};
 use jabuti_core::investments::allocation;
+use jabuti_core::loans::{self, Loan, LoanLine, System as LoanSystem, loan_line};
 use jabuti_core::{
     Account, AccountKind, AssetClass, BankConnection, Budget, BudgetLine, CardBill, Category,
     CategoryKind, Change, ClassTotal, Holding, NetWorthPoint, Recurring, Rule, Snapshot,
@@ -92,7 +93,11 @@ struct Dashboard {
     goals: Vec<GoalLine>,
     /// Currency -> average spending per month over the last 3 full months (whole household).
     avg_spending: BTreeMap<String, Decimal>,
-    /// Bills, repeating charges and expected income in the next 30 days.
+    /// Loans and financing in this view, as they stand today.
+    loans: Vec<LoanLine>,
+    /// Currency -> what is still owed on them (already taken off `net_worth` and `history`).
+    debt_total: BTreeMap<String, Decimal>,
+    /// Bills, repeating charges, loan installments and expected income in the next 30 days.
     calendar: Vec<jabuti_core::calendar::Event>,
     /// Currency -> what goes out and comes in over those 30 days.
     calendar_total: BTreeMap<String, jabuti_core::calendar::Totals>,
@@ -169,7 +174,17 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     let all_snapshots = store.list_snapshots().map_err(err)?;
     let mut snapshots = all_snapshots.clone();
     snapshots.retain(|s| accounts.iter().any(|a| a.id == s.account_id));
-    let history = net_worth_history(&snapshots);
+    let mut loans_here = store.list_loans().map_err(err)?;
+    loans_here.retain(|l| owned_by(l.owner.as_deref(), view));
+    let loans: Vec<LoanLine> = loans_here.iter().map(|l| loan_line(l, today)).collect();
+    let debt_total = loans::debt(&loans);
+    let mut history = net_worth_history(&snapshots);
+    // What was owed each day comes off that day's net worth, like an account below zero.
+    for p in &mut history {
+        for l in loans.iter().filter(|l| l.loan.currency == p.currency) {
+            p.total -= loans::balance_on(&l.loan, &l.schedule, p.date);
+        }
+    }
     let connections = store.list_connections().map_err(err)?;
     let mut people: Vec<String> = connections
         .iter()
@@ -263,9 +278,11 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     let alerts = jabuti_core::alerts::alerts(&bills, &spending, &recurring, &spending_only, today);
     let mut trades = store.list_trades().map_err(err)?;
     trades.retain(|t| accounts.iter().any(|a| a.id == t.account_id));
-    let calendar = jabuti_core::calendar::upcoming(
+    let mut calendar = jabuti_core::calendar::upcoming(
         &accounts, &bills, &recurring, &trades, &holdings, today, 30,
     );
+    calendar.extend(jabuti_core::calendar::installments(&loans, today, 30));
+    calendar.sort_by_key(|e| e.date);
     let recurring_total = recurring.iter().fold(BTreeMap::new(), |mut m, r| {
         *m.entry(r.currency.clone()).or_insert(Decimal::ZERO) += r.monthly;
         m
@@ -281,7 +298,13 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         cards: card_outlooks(&store, &accounts, today)?,
         recurring,
         recurring_total,
-        net_worth: net_worth(&accounts),
+        net_worth: {
+            let mut total = net_worth(&accounts);
+            for (currency, owed) in &debt_total {
+                *total.entry(currency.clone()).or_insert(Decimal::ZERO) -= owed;
+            }
+            total
+        },
         changes: changes(&history, today),
         history,
         accounts,
@@ -307,6 +330,8 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
             .collect(),
         month,
         goals,
+        loans,
+        debt_total,
         avg_spending,
         calendar_total: jabuti_core::calendar::totals(&calendar),
         calendar,
@@ -343,6 +368,19 @@ fn load_demo_data(db: State<'_, Db>) -> Result<(), String> {
         .map_err(err)?;
     for g in demo::goals(&accounts, today) {
         store.set_goal(&g).map_err(err)?;
+    }
+    for l in demo::loans(today) {
+        store.set_loan(&l).map_err(err)?;
+    }
+    let rows = store.transaction_rows().map_err(err)?; // newest first
+    for (description, latest, note) in demo::NOTES {
+        for r in rows
+            .iter()
+            .filter(|r| r.transaction.description == *description)
+            .take(*latest)
+        {
+            store.set_note(r.transaction.id, Some(note)).map_err(err)?;
+        }
     }
     b3::load_demo(&mut store, today).map_err(err)
 }
@@ -529,10 +567,15 @@ const SHARED_VIEW: &str = "shared";
 
 /// Whether an account shows in the household view `view` (`None`: everyone).
 fn belongs(owners: &HashMap<Uuid, String>, account: Uuid, view: Option<&str>) -> bool {
+    owned_by(owners.get(&account).map(String::as_str), view)
+}
+
+/// Whether something of `owner` (`None` = shared) shows in `view`.
+fn owned_by(owner: Option<&str>, view: Option<&str>) -> bool {
     match view {
         None => true,
-        Some(SHARED_VIEW) => !owners.contains_key(&account),
-        Some(person) => owners.get(&account).is_some_and(|o| o == person),
+        Some(SHARED_VIEW) => owner.is_none(),
+        Some(person) => owner == Some(person),
     }
 }
 
@@ -564,21 +607,54 @@ struct TransactionPage {
     total: usize,
     /// Across all transactions, so the "To review" count stays put while filtering.
     to_review: usize,
+    /// What the matches add up to, per currency (all of them, not just the rows shown).
+    sums: Vec<Flow>,
+    /// Every `#tag` in this view's notes, most used first.
+    tags: Vec<TagCount>,
+}
+
+#[derive(Serialize)]
+struct Flow {
+    currency: String,
+    spent: Decimal,
+    received: Decimal,
+}
+
+#[derive(Serialize)]
+struct TagCount {
+    tag: String,
+    count: usize,
 }
 
 const PAGE_LIMIT: usize = 300;
 
 fn filter_transactions(all: Vec<TransactionRow>, f: &TransactionFilter) -> TransactionPage {
-    use jabuti_core::categories::normalize;
+    use jabuti_core::categories::{normalize, tags};
     let to_review = all.iter().filter(|r| r.needs_review).count();
-    let words: Vec<String> = f
-        .query
-        .as_deref()
-        .map(normalize)
-        .unwrap_or_default()
-        .split(' ')
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for r in &all {
+        for tag in tags(r.note.as_deref().unwrap_or("")) {
+            *counts.entry(tag).or_default() += 1;
+        }
+    }
+    let mut tag_counts: Vec<TagCount> = counts
+        .into_iter()
+        .map(|(tag, count)| TagCount { tag, count })
+        .collect();
+    tag_counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tag.cmp(&b.tag)));
+    // "#casa" asks for that tag exactly (not "#casamento"); other words match anywhere.
+    let query = f.query.as_deref().unwrap_or("");
+    let wanted_tags = tags(query);
+    let words: Vec<String> = query
+        .split_whitespace()
+        .filter(|w| !w.starts_with('#'))
+        .flat_map(|w| {
+            normalize(w)
+                .split(' ')
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
         .filter(|w| !w.is_empty())
-        .map(str::to_owned)
         .collect();
     let matching: Vec<TransactionRow> = all
         .into_iter()
@@ -590,6 +666,10 @@ fn filter_transactions(all: Vec<TransactionRow>, f: &TransactionFilter) -> Trans
                 r.note.as_deref().unwrap_or("")
             ));
             words.iter().all(|w| text.contains(w.as_str()))
+                && (wanted_tags.is_empty() || {
+                    let have = tags(r.note.as_deref().unwrap_or(""));
+                    wanted_tags.iter().all(|t| have.contains(t))
+                })
                 && f.account_id.is_none_or(|a| a == t.account_id)
                 && f.category.as_deref().is_none_or(|c| match c {
                     "none" => t.category_id.is_none(),
@@ -599,10 +679,29 @@ fn filter_transactions(all: Vec<TransactionRow>, f: &TransactionFilter) -> Trans
         })
         .collect();
     let total = matching.len();
+    let mut sums: BTreeMap<String, (Decimal, Decimal)> = BTreeMap::new();
+    for r in &matching {
+        let t = &r.transaction;
+        let s = sums.entry(t.currency.clone()).or_default();
+        if t.amount < Decimal::ZERO {
+            s.0 -= t.amount;
+        } else {
+            s.1 += t.amount;
+        }
+    }
     TransactionPage {
         rows: matching.into_iter().take(PAGE_LIMIT).collect(),
         total,
         to_review,
+        sums: sums
+            .into_iter()
+            .map(|(currency, (spent, received))| Flow {
+                currency,
+                spent,
+                received,
+            })
+            .collect(),
+        tags: tag_counts,
     }
 }
 
@@ -871,6 +970,83 @@ fn delete_goal(db: State<'_, Db>, id: Uuid) -> Result<(), String> {
     db.0.lock().map_err(err)?.delete_goal(id).map_err(err)
 }
 
+#[derive(Deserialize)]
+struct LoanInput {
+    /// `None` = a new loan.
+    id: Option<Uuid>,
+    name: String,
+    owner: Option<String>,
+    currency: String,
+    /// As typed, e.g. "45.000,00".
+    principal: String,
+    /// Percent as typed, e.g. "1,49".
+    rate: String,
+    /// Whether `rate` is per year (else per month).
+    yearly: bool,
+    months: u32,
+    first_due: NaiveDate,
+    system: String,
+}
+
+#[tauri::command]
+fn set_loan(db: State<'_, Db>, loan: LoanInput) -> Result<(), String> {
+    let name = loan.name.trim();
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err("give the loan a name (up to 60 characters)".into());
+    }
+    let currency = loan.currency.trim().to_uppercase();
+    if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Err("currency must be a 3-letter code like BRL".into());
+    }
+    let principal = parse_amount(&loan.principal)
+        .filter(|a| *a > Decimal::ZERO)
+        .ok_or("type the amount borrowed, e.g. 45000 or 45.000,00")?;
+    // A rate's comma is always the decimal mark ("1,495" is 1.495%, not 1495%).
+    let typed = loan.rate.trim();
+    let zero = !typed.is_empty() && typed.chars().all(|c| matches!(c, '0' | ',' | '.'));
+    let percent = (if zero {
+        Some(Decimal::ZERO)
+    } else {
+        parse_quantity(typed)
+    })
+    .filter(|r| *r >= Decimal::ZERO && *r < Decimal::from(if loan.yearly { 1000 } else { 100 }))
+    .ok_or("type the interest rate in percent, e.g. 1,49")?;
+    let rate = percent / Decimal::from(100);
+    let monthly_rate = if loan.yearly {
+        loans::monthly_from_yearly(rate).ok_or("the yearly rate is out of range")?
+    } else {
+        rate
+    };
+    if !(1..=600).contains(&loan.months) {
+        return Err("a loan runs 1 to 600 months".into());
+    }
+    let system = LoanSystem::parse(&loan.system).ok_or("the system is Price or SAC")?;
+    let owner = loan
+        .owner
+        .as_deref()
+        .map(str::trim)
+        .filter(|o| !o.is_empty());
+    db.0.lock()
+        .map_err(err)?
+        .set_loan(&Loan {
+            id: loan.id.unwrap_or_else(jabuti_core::new_id),
+            name: name.into(),
+            owner: owner.map(str::to_owned),
+            currency,
+            principal,
+            monthly_rate,
+            months: loan.months,
+            first_due: loan.first_due,
+            system,
+        })
+        .map_err(err)
+}
+
+#[tauri::command]
+fn delete_loan(db: State<'_, Db>, id: Uuid) -> Result<(), String> {
+    db.0.lock().map_err(err)?.delete_loan(id).map_err(err)
+}
+
 #[tauri::command]
 fn delete_budget(db: State<'_, Db>, category_id: Uuid, currency: String) -> Result<(), String> {
     let id = Budget::new(category_id, &currency, Decimal::ZERO).id;
@@ -966,6 +1142,9 @@ fn clear_demo(store: &mut Store) -> Result<(), String> {
     }
     for g in demo::goals(&[], Local::now().date_naive()) {
         store.delete_goal(g.id).map_err(err)?;
+    }
+    for l in demo::loans(Local::now().date_naive()) {
+        store.delete_loan(l.id).map_err(err)?;
     }
     let mut ids: Vec<Uuid> = demo::accounts().iter().map(|a| a.id).collect();
     ids.push(b3);
@@ -1651,6 +1830,8 @@ pub fn run() {
             b3::tax_sheet,
             b3::export_tax_sheet,
             delete_goal,
+            set_loan,
+            delete_loan,
             import_file,
             b3::import_b3,
             b3::refresh_quotes,
@@ -1675,6 +1856,42 @@ mod tests {
 
     /// The answers the web demo (`pnpm build:demo`) shows instead of calling Rust:
     /// `JABUTI_DEMO_OUT=apps/desktop/src/demo/data.json cargo test -p jabuti-desktop dump_web_demo -- --ignored`
+    #[test]
+    fn a_loan_is_typed_the_way_contracts_say_it() {
+        let app = tauri::test::mock_app();
+        app.manage(Db(Mutex::new(Store::open_in_memory().unwrap())));
+        let input = |rate: &str, yearly: bool| LoanInput {
+            id: None,
+            name: "Carro".into(),
+            owner: Some(" ".into()),
+            currency: "brl".into(),
+            principal: "45.000,00".into(),
+            rate: rate.into(),
+            yearly,
+            months: 48,
+            first_due: "2027-01-10".parse().unwrap(),
+            system: "price".into(),
+        };
+        set_loan(app.state(), input("18", true)).unwrap();
+        set_loan(app.state(), input("0", false)).unwrap(); // interest-free installments
+        for bad in ["", "abc", "-1", "150"] {
+            assert!(set_loan(app.state(), input(bad, false)).is_err(), "{bad}");
+        }
+        let loans = app.state::<Db>().0.lock().unwrap().list_loans().unwrap();
+        assert_eq!(loans.len(), 2);
+        let yearly = loans.iter().find(|l| !l.monthly_rate.is_zero()).unwrap();
+        // 18% a year compounds from 1.3888% a month.
+        assert!(
+            (yearly.monthly_rate - "0.013888".parse::<Decimal>().unwrap()).abs()
+                < "0.000001".parse().unwrap()
+        );
+        assert_eq!(
+            (yearly.currency.as_str(), yearly.owner.as_deref()),
+            ("BRL", None)
+        );
+        assert_eq!(yearly.principal, Decimal::from(45_000));
+    }
+
     #[test]
     #[ignore]
     fn dump_web_demo() {
@@ -1701,7 +1918,19 @@ mod tests {
                 owner: o.clone(),
                 ..Default::default()
             };
-            txs.insert(key(o), v(search_transactions(app.state(), Some(filter))));
+            let page = v(search_transactions(app.state(), Some(filter)));
+            // Each tag's page too, so the demo shows the totals Rust adds up.
+            for tag in page["tags"].as_array().unwrap() {
+                let query = format!("#{}", tag["tag"].as_str().unwrap());
+                let filter = TransactionFilter {
+                    owner: o.clone(),
+                    query: Some(query.clone()),
+                    ..Default::default()
+                };
+                let tagged = v(search_transactions(app.state(), Some(filter)));
+                txs.insert(format!("{}|{query}", key(o)), tagged);
+            }
+            txs.insert(key(o), page);
             let report = v(b3::investment_report(app.state(), o.clone(), None));
             let years: Vec<i32> = serde_json::from_value(report["years"].clone()).unwrap();
             for y in years {
@@ -1837,7 +2066,22 @@ mod tests {
             filter_transactions(all.clone(), &f).rows.len()
         };
         assert_eq!(find("pao padaria"), 1);
-        assert_eq!(find("#familia"), 1); // accents ignored, tags are just words
+        assert_eq!(find("#familia"), 1); // accents ignored
+        assert_eq!(find("#fam"), 0); // a tag matches whole
+        assert_eq!(find("familia"), 1); // and is a word too
+        let page = filter_transactions(all.clone(), &TransactionFilter::default());
+        assert_eq!(
+            (page.sums.len(), page.sums[0].spent),
+            (1, "2".parse().unwrap())
+        );
+        assert_eq!(page.sums[0].received, Decimal::ZERO);
+        assert_eq!(
+            page.tags
+                .iter()
+                .map(|t| (t.tag.as_str(), t.count))
+                .collect::<Vec<_>>(),
+            [("familia", 1)]
+        );
         assert_eq!(find("padaria presente"), 0);
         let f = TransactionFilter {
             review: Some(true),

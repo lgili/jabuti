@@ -26,7 +26,9 @@ data, nothing to install.
   rises flagged.
 - **Goals and what's coming.** Savings goals and an emergency fund (N months of your own
   spending), each with the pace you're saving at and when you'll get there; a calendar of
-  the next 30 days of bills, repeating charges and expected dividends.
+  the next 30 days of bills, repeating charges, loan installments and expected dividends.
+- **Loans and projects.** Car or house financing (Price or SAC) with what's still owed taken
+  off your net worth, and `#tags` in notes to see what a trip or a renovation cost.
 - **Investments, with returns that mean something.** Import your B3 statements: positions
   at weighted average cost, valued at the exchange's close, and a time-weighted return
   next to the CDI and the Ibovespa, so contributions don't count as profit. Tesouro Direto

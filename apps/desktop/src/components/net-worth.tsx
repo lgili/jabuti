@@ -55,6 +55,7 @@ export function NetWorth({
   changes,
   stale = [],
   hideTotal = false,
+  debt = {},
 }: {
   netWorth: Record<string, string>;
   history: NetWorthPoint[];
@@ -63,6 +64,8 @@ export function NetWorth({
   stale?: string[];
   /** When the total already shows elsewhere on the page: only the chart and the change. */
   hideTotal?: boolean;
+  /** Currency -> still owed on loans, already taken off the total. */
+  debt?: Record<string, string>;
 }) {
   const currencies = Object.keys(netWorth);
   const [currency, setCurrency] = useState(currencies.includes("BRL") ? "BRL" : currencies[0]);
@@ -87,6 +90,11 @@ export function NetWorth({
           <CardDescription>{hideTotal ? t("Net worth over time") : t("Net worth")}</CardDescription>
           {!hideTotal && (
             <p className="text-4xl font-semibold tracking-tight tabular-nums sm:text-5xl">{formatMoney(netWorth[currency], currency)}</p>
+          )}
+          {!hideTotal && Number(debt[currency] ?? 0) > 0 && (
+            <p className="text-muted-foreground text-sm">
+              {t("After {amount} still owed on loans", { amount: formatMoney(debt[currency], currency) })}
+            </p>
           )}
           {stale.length > 0 && (
             <p className="text-sm text-amber-700 dark:text-amber-400">

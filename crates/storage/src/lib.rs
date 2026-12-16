@@ -15,6 +15,7 @@ use std::collections::HashSet;
 use jabuti_core::b3::{Quote, Trade, TradeKind};
 use jabuti_core::categories::{RETIRED_RULES, categorize, defaults, from_pluggy};
 use jabuti_core::goals::Goal;
+use jabuti_core::loans::{Loan, System as LoanSystem};
 use jabuti_core::{
     Account, AccountKind, AssetClass, BankConnection, Budget, CardBill, Category, CategoryKind,
     Holding, NaiveDate, Rule, Snapshot, Transaction, new_id,
@@ -278,6 +279,22 @@ CREATE TABLE goals (
     saved      TEXT NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER
+) STRICT;
+"#,
+    // Loans and financing, typed from the contract; the schedule is worked out from these.
+    r#"
+CREATE TABLE loans (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    owner        TEXT,
+    currency     TEXT NOT NULL,
+    principal    TEXT NOT NULL,
+    monthly_rate TEXT NOT NULL,
+    months       INTEGER NOT NULL,
+    first_due    TEXT NOT NULL,
+    system       TEXT NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    deleted_at   INTEGER
 ) STRICT;
 "#,
 ];
@@ -1254,6 +1271,64 @@ impl Store {
                 g.saved.to_string(),
                 now_ms()
             ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_loans(&self) -> Result<Vec<Loan>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, owner, currency, principal, monthly_rate, months, first_due, system
+             FROM loans WHERE deleted_at IS NULL ORDER BY first_due, name",
+        )?;
+        stmt.query_map([], |row| {
+            Ok(Loan {
+                id: parse(row, 0, Uuid::parse_str)?,
+                name: row.get(1)?,
+                owner: row.get(2)?,
+                currency: row.get(3)?,
+                principal: parse(row, 4, Decimal::from_str)?,
+                monthly_rate: parse(row, 5, Decimal::from_str)?,
+                months: row.get(6)?,
+                first_due: parse(row, 7, |s: &str| s.parse::<NaiveDate>())?,
+                system: parse(row, 8, |s: &str| {
+                    LoanSystem::parse(s).ok_or_else(|| format!("unknown loan system {s}"))
+                })?,
+            })
+        })?
+        .collect()
+    }
+
+    /// Creates or replaces a loan (revives a deleted one).
+    pub fn set_loan(&self, l: &Loan) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO loans (id, name, owner, currency, principal, monthly_rate, months,
+                                first_due, system, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name, owner = excluded.owner, currency = excluded.currency,
+                principal = excluded.principal, monthly_rate = excluded.monthly_rate,
+                months = excluded.months, first_due = excluded.first_due,
+                system = excluded.system, updated_at = excluded.updated_at, deleted_at = NULL",
+            params![
+                l.id.to_string(),
+                l.name,
+                l.owner,
+                l.currency,
+                l.principal.to_string(),
+                l.monthly_rate.to_string(),
+                l.months,
+                l.first_due.to_string(),
+                l.system.as_str(),
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_loan(&self, id: Uuid) -> Result<()> {
+        self.conn.execute(
+            "UPDATE loans SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![id.to_string(), now_ms()],
         )?;
         Ok(())
     }
@@ -2473,6 +2548,29 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[test]
+    fn a_loan_round_trips_and_is_deleted() {
+        let store = Store::open_in_memory().unwrap();
+        let mut l = Loan {
+            id: Uuid::now_v7(),
+            name: "Carro".into(),
+            owner: Some("Ana".into()),
+            currency: "BRL".into(),
+            principal: "45000.00".parse().unwrap(),
+            monthly_rate: "0.0149".parse().unwrap(),
+            months: 48,
+            first_due: "2026-02-10".parse().unwrap(),
+            system: LoanSystem::Price,
+        };
+        store.set_loan(&l).unwrap();
+        assert_eq!(store.list_loans().unwrap(), vec![l.clone()]);
+        l.system = LoanSystem::Sac;
+        store.set_loan(&l).unwrap();
+        assert_eq!(store.list_loans().unwrap(), vec![l.clone()]);
+        store.delete_loan(l.id).unwrap();
+        assert!(store.list_loans().unwrap().is_empty());
     }
 
     #[test]

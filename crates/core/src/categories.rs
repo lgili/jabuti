@@ -77,6 +77,21 @@ pub fn normalize(s: &str) -> String {
     mapped.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The `#tags` in a note, normalized and once each: "#Família #casa-nova" -> familia, casa-nova.
+pub fn tags(note: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in note.split_whitespace() {
+        let Some(rest) = word.strip_prefix('#') else {
+            continue;
+        };
+        let tag = normalize(rest).replace(' ', "-");
+        if !tag.is_empty() && !out.contains(&tag) {
+            out.push(tag);
+        }
+    }
+    out
+}
+
 /// The category of the longest rule whose pattern appears in `description` as whole words
 /// (longest = most specific: "amazon prime" beats "amazon"). Ties go to the first rule.
 pub fn categorize(description: &str, rules: &[Rule]) -> Option<Uuid> {
@@ -233,6 +248,15 @@ pub fn from_pluggy(code: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_are_the_hashed_words_of_a_note_normalized_once_each() {
+        assert_eq!(
+            tags("presente da Ana #Família, #casa-nova #familia # #"),
+            ["familia", "casa-nova"]
+        );
+        assert!(tags("sem tags aqui").is_empty());
+    }
 
     fn named(categories: &[Category], name: &str) -> Uuid {
         categories.iter().find(|c| c.name == name).unwrap().id
