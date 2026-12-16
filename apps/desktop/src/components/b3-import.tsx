@@ -15,7 +15,16 @@ function summary(o: B3Outcome): string {
 }
 
 /** "Import from B3": the investor-area spreadsheets, for one person of the household. */
-export function B3Import({ people, owner, onImported }: { people: string[]; owner: string | null; onImported: () => void }) {
+export function B3Import({
+  people,
+  owner,
+  onImported,
+}: {
+  people: string[];
+  owner: string | null;
+  /** `ok`: something in the files was read (new or already known). */
+  onImported: (ok: boolean) => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<{ name: string; bytes: number[] }[] | null>(null);
   const [who, setWho] = useState(owner && people.includes(owner) ? owner : (people[0] ?? ""));
@@ -32,7 +41,7 @@ export function B3Import({ people, owner, onImported }: { people: string[]; owne
         setMessage({ text: summary(o) + rejected, error: o.added + o.known === 0 });
         // First import: fetch prices now so positions show their market value.
         await api.refreshQuotes(false).catch((e) => setMessage({ text: String(e), error: true }));
-        onImported();
+        onImported(o.added + o.known > 0);
       })
       .catch((e) => setMessage({ text: String(e), error: true }))
       .finally(() => setBusy(false));

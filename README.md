@@ -164,12 +164,17 @@ cost (the Brazilian rule), values it at the exchange's latest close and shows:
 - **What the tax return asks for**: assets on 31 December at cost, exempt and withheld
   income.
 - **Monthly tax on sales**: stocks 15% (exempt when the month's ordinary stock sales stay
-  under R$ 20,000), ETFs and BDRs 15%, day trades and real estate funds 20%. Each kind of
-  loss is carried forward against its own gains; a DARF under R$ 10 waits for the next one;
-  the due date is the last business day of the following month.
+  under R$ 20,000), ETFs, BDRs and options 15%, day trades and real estate funds 20%. Each
+  kind of loss is carried forward against its own gains; a DARF under R$ 10 waits for the
+  next one; the due date is the last business day of the following month.
+- **Options**: bought or written, closed, day-traded or left to expire worthless (the
+  writer keeps the premium, the holder loses it).
+- **Tax withheld by the broker** (0.005% of a day's sales, 1% of day-trade gains) is
+  estimated from the sales and taken off the DARF.
 
-It is a base to check: tax withheld at source by the broker is not deducted, and options,
-futures and gold are left out.
+It is a base to check: the withholding is an estimate (the brokerage notes have the real
+amounts), an exercised option is flagged for you to adjust, and futures, forwards and gold
+are left out.
 
 ![Returns next to the CDI and the Ibovespa](docs/screenshots/returns.png)
 

@@ -13,7 +13,7 @@ import type { Page } from "@/components/shell";
 import { PageHeader } from "@/components/shell";
 import { Spending } from "@/components/spending";
 import { Subscriptions } from "@/components/subscriptions";
-import { InvestmentInsights } from "@/components/tax-report";
+import { InvestmentAlerts, InvestmentInsights, useInvestmentReport } from "@/components/tax-report";
 import { Crypto } from "@/components/crypto";
 import { Transactions } from "@/components/transactions";
 import { Button } from "@/components/ui/button";
@@ -123,6 +123,7 @@ export function SubscriptionsPage({ data }: Props) {
 }
 
 export function InvestmentsPage({ data, owner, onChanged }: Props) {
+  const { report, setYear } = useInvestmentReport(owner, data);
   return (
     <div className="space-y-6">
       <PageHeader
@@ -130,12 +131,13 @@ export function InvestmentsPage({ data, owner, onChanged }: Props) {
         description={t("Positions from your institutions and your B3 statements, at the exchange's latest close.")}
         actions={!isPhone && <B3Import people={data.people} owner={owner} onImported={onChanged} />}
       />
+      <InvestmentAlerts report={report} />
       {data.holdings.length > 0 ? (
         <Investments holdings={data.holdings} allocation={data.allocation} totals={data.investments_total} />
       ) : (
         <Empty icon={TrendingUp} title={t("No investments yet")}>
           {t(
-            "Import your statements from the B3 investor area (Extratos → Movimentação or Negociação → download in Excel), or connect the institution through Meu Pluggy.",
+            "Import your statements from the B3 investor area (Extratos → Negociação and Movimentação → download in Excel) to see positions, returns, the month's DARF and what the tax return asks for. Or connect the institution through Meu Pluggy.",
           )}
         </Empty>
       )}
@@ -147,7 +149,7 @@ export function InvestmentsPage({ data, owner, onChanged }: Props) {
         onChanged={onChanged}
       />
       <Contribution owner={owner} version={data} />
-      <InvestmentInsights owner={owner} version={data} />
+      <InvestmentInsights report={report} owner={owner} onYear={setYear} />
     </div>
   );
 }

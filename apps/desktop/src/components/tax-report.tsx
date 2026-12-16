@@ -1,14 +1,19 @@
-import { Receipt, TriangleAlert } from "lucide-react";
+import { ArrowDown, Receipt, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { CLASS_LABEL } from "@/components/investments";
 import { Performance } from "@/components/performance";
 import { TaxSheet } from "@/components/tax-sheet";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, type InvestmentReport, type Losses, type TaxYear, type TradeKind } from "@/lib/api";
 import { formatFullDate, formatMoney, isNegative } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+/** Where "Income tax" scrolls to. */
+const TAX_ID = "income-tax";
 
 const monthName = (m: number, style: "long" | "short" = "long") =>
   new Intl.DateTimeFormat(locale, { month: style, timeZone: "UTC" }).format(new Date(Date.UTC(2000, m - 1, 1)));
@@ -100,7 +105,7 @@ function TaxMonths({ tax }: { tax: TaxYear }) {
     <Section
       title={t("Tax on sales, month by month")}
       note={t(
-        "Stocks: 15%, exempt when the month's ordinary stock sales stay under R$ 20,000. ETFs and BDRs: 15%. Day trades and real estate funds: 20%. Each kind of loss offsets future gains of the same kind.",
+        "Stocks: 15%, exempt when the month's ordinary stock sales stay under R$ 20,000. ETFs, BDRs and options: 15%. Day trades and real estate funds: 20%. Each kind of loss offsets future gains of the same kind. The tax brokers withhold (0.005% of a day's sales, 1% of day-trade gains) is estimated and already taken off the DARF: check it against your brokerage notes.",
       )}
     >
       <LossLine label={t("Losses carried in from earlier years")} losses={tax.losses_before} />
@@ -137,7 +142,14 @@ function TaxMonths({ tax }: { tax: TaxYear }) {
                   <td className="py-2 text-right tabular-nums">
                     <Result value={m.fii} />
                   </td>
-                  <td className="py-2 text-right tabular-nums">{zero(m.tax) ? "—" : formatMoney(m.tax, "BRL")}</td>
+                  <td className="py-2 text-right tabular-nums">
+                    {zero(m.tax) ? "—" : formatMoney(m.tax, "BRL")}
+                    {!zero(m.deducted) && (
+                      <p className="text-muted-foreground text-xs">
+                        {t("− {amount} withheld", { amount: formatMoney(m.deducted, "BRL") })}
+                      </p>
+                    )}
+                  </td>
                   <td className="py-2 text-right tabular-nums">
                     {m.darf ? (
                       <>
@@ -159,9 +171,21 @@ function TaxMonths({ tax }: { tax: TaxYear }) {
         </div>
       )}
       {last && <LossLine label={t("Losses still to offset after {month}", { month: monthName(last.month) })} losses={last.losses} />}
+      {last && !zero(last.credit) && (
+        <p className="text-sm">
+          <span className="text-muted-foreground">{t("Withheld tax not used yet (estimate)")}: </span>
+          {formatMoney(last.credit, "BRL")}
+          <span className="text-muted-foreground">
+            {" · "}
+            {t("it comes off the next DARFs of {year}; what is left in December goes in the yearly return as tax paid.", {
+              year: tax.year,
+            })}
+          </span>
+        </p>
+      )}
       {unknown.length > 0 && (
         <p className="text-muted-foreground text-sm">
-          {t("Not counted here: sales of {tickers} (fixed income, Treasury, or a ticker the exchange data doesn't know).", {
+          {t("Not counted here: sales of {tickers} (fixed income, Treasury, an exercised option, or a ticker the exchange data doesn't know). An exercised option's premium belongs in the price of the shares: adjust that by hand.", {
             tickers: unknown.join(", "),
           })}
         </p>
@@ -170,18 +194,28 @@ function TaxMonths({ tax }: { tax: TaxYear }) {
   );
 }
 
-function NextDarf({ darf }: { darf: NonNullable<InvestmentReport["next_darf"]> }) {
+/** The tax to pay now, or that there is none, with a way down to the income tax section. */
+function TaxStatus({ darf }: { darf: InvestmentReport["next_darf"] }) {
   return (
-    <Card className="border-amber-500/50 py-4" role="status">
-      <CardContent className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <Receipt className="size-4 shrink-0 text-amber-600" aria-hidden />
+    <Card className={cn("py-4", darf && "border-amber-500/50")} role="status">
+      <CardContent className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+        <Receipt className={cn("size-4 shrink-0", darf ? "text-amber-600" : "text-muted-foreground")} aria-hidden />
         <span className="flex-1">
-          {t("DARF for {month}: {amount}, code 6015, due {date}.", {
-            month: `${monthName(darf.month)} ${darf.year}`,
-            amount: formatMoney(darf.amount, "BRL"),
-            date: formatFullDate(darf.due),
-          })}
+          {darf
+            ? t("DARF for {month}: {amount}, code 6015, due {date}.", {
+                month: `${monthName(darf.month)} ${darf.year}`,
+                amount: formatMoney(darf.amount, "BRL"),
+                date: formatFullDate(darf.due),
+              })
+            : t("No DARF to pay right now.")}
         </span>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => document.getElementById(TAX_ID)?.scrollIntoView({ behavior: "smooth" })}
+        >
+          {t("Income tax")} <ArrowDown />
+        </Button>
       </CardContent>
     </Card>
   );
@@ -204,7 +238,7 @@ function Tax({
     (g) => g.lines.length > 0,
   );
   return (
-    <Card>
+    <Card id={TAX_ID} className="scroll-mt-4">
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <CardTitle>{t("Income tax {year}", { year })}</CardTitle>
@@ -294,17 +328,19 @@ function Tax({
   );
 }
 
-/** Income and the income-tax base, from B3 statements of the person in view. */
-export function InvestmentInsights({ owner, version }: { owner: string | null; version: unknown }) {
+/** The report of the person in view, refetched when `version` changes; `setYear` picks the tax year. */
+export function useInvestmentReport(owner: string | null, version: unknown) {
   const [report, setReport] = useState<InvestmentReport | null>(null);
   const [year, setYear] = useState<number | null>(null);
-
   useEffect(() => {
     api.investmentReport(owner, year).then(setReport).catch(() => setReport(null));
   }, [owner, year, version]);
+  return { report: report && report.years.length > 0 ? report : null, setYear };
+}
 
-  if (!report || report.years.length === 0) return null;
-  const mixed = owner === null && report.owners.length > 1;
+/** What needs attention first: a missing statement, and the tax to pay now. */
+export function InvestmentAlerts({ report }: { report: InvestmentReport | null }) {
+  if (!report) return null;
   return (
     <>
       {report.oversold.length > 0 && (
@@ -319,7 +355,25 @@ export function InvestmentInsights({ owner, version }: { owner: string | null; v
           </CardContent>
         </Card>
       )}
-      {report.next_darf && <NextDarf darf={report.next_darf} />}
+      {report.tax && <TaxStatus darf={report.next_darf} />}
+    </>
+  );
+}
+
+/** Returns, income and the income-tax base, from B3 statements of the person in view. */
+export function InvestmentInsights({
+  report,
+  owner,
+  onYear,
+}: {
+  report: InvestmentReport | null;
+  owner: string | null;
+  onYear: (y: number) => void;
+}) {
+  if (!report) return null;
+  const mixed = owner === null && report.owners.length > 1;
+  return (
+    <>
       {report.performance && <Performance performance={report.performance} />}
       <Income report={report} />
       {mixed ? (
@@ -329,9 +383,7 @@ export function InvestmentInsights({ owner, version }: { owner: string | null; v
           </CardContent>
         </Card>
       ) : (
-        report.tax && (
-          <Tax tax={report.tax} years={report.years} year={report.tax.year} onYear={setYear} owner={owner} />
-        )
+        report.tax && <Tax tax={report.tax} years={report.years} year={report.tax.year} onYear={onYear} owner={owner} />
       )}
     </>
   );

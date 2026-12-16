@@ -215,7 +215,7 @@ pub fn tools() -> Value {
         ),
         tool(
             "investment_tax",
-            "Brazilian income tax on stock-exchange sales, month by month for one year, per person: sales, gains, the R$ 20k stock exemption, losses carried forward, the tax due and its DARF, and the next DARF still to pay.",
+            "Brazilian income tax on stock-exchange sales, month by month for one year, per person: sales, gains, the R$ 20k stock exemption, losses carried forward, the tax due, the tax brokers withheld (an estimate from the sales, already taken off) and its DARF, and the next DARF still to pay.",
             json!({"year": {"type": "integer", "description": "defaults to the current year"}})
         ),
         tool(

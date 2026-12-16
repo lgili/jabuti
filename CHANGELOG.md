@@ -10,6 +10,22 @@
   It assumes installments are paid on time (no extra payments yet).
 - Loans sync to the paired devices, which need this version too.
 
+**Income tax**
+- Options are worked out: bought or written, closed, day-traded or left to expire worthless
+  (the writer keeps the premium, the holder loses it). 15% on ordinary trades, 20% on day
+  trades, never exempt. An exercised option is flagged: its premium belongs in the price of
+  the shares, which you adjust by hand.
+- The tax brokers withhold (0.005% of a day's sales over R$ 20,000, 1% of day-trade gains)
+  is estimated from the sales and taken off the DARF; what a month doesn't use carries to
+  the next ones of the year. B3 statements don't show it, so check it against the notes.
+- Still out: futures, forwards and gold.
+
+**Starting with investments**
+- The welcome screen has a fourth way in: import the B3 statements with no bank connected,
+  and land on Investments.
+- The Investments page opens with the DARF to pay (or that there is none) and a shortcut
+  to the income tax section.
+
 **Tags**
 - Write `#tags` in a transaction's note (`#trip`, `#new-house`) to group spending by project.
   The tags in use show above the transactions; one click lists that tag's transactions with

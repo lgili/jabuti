@@ -13,17 +13,24 @@
 //! - Buying and selling the same ticker on the same day at the same broker is a day trade:
 //!   the matched shares are priced against that day's purchases and leave the average
 //!   cost of the position alone. Only the excess on either side is an ordinary trade.
+//! - Options (`PETRA330`) can be sold before they're bought (written): the position goes
+//!   negative, and buying it back realizes the premium. One still open after its expiry
+//!   expired worthless: the holder loses the premium, the writer keeps it. An exercise
+//!   (`PETRA330E`) takes the options out with no gain: the premium belongs in the share's
+//!   price, and the shares themselves aren't in the trade statement, so that is flagged
+//!   for the person to adjust.
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
-use chrono::Datelike;
+use chrono::{Datelike, Weekday};
 use rust_decimal::Decimal;
+use rust_decimal::prelude::Signed;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::tax::{Losses, TaxMonth, monthly_tax, tax_group};
-use crate::{AssetClass, NaiveDate};
+use crate::{AssetClass, NaiveDate, stable_id};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -173,6 +180,8 @@ pub struct Sale {
     /// Average cost of the shares sold (the same day's purchase price for a day trade).
     pub cost: Decimal,
     pub day_trade: bool,
+    /// Where it was sold: brokers withhold tax on each day's sales.
+    pub broker: String,
 }
 
 impl Sale {
@@ -212,7 +221,7 @@ fn split_day_trades(trades: Vec<&Trade>) -> (Vec<Sale>, Vec<Trade>) {
         side.2.get_or_insert_with(|| t.clone());
     }
     let mut sales = Vec::new();
-    for ((date, ticker, _), (buys, sells)) in days {
+    for ((date, ticker, broker), (buys, sells)) in days {
         let matched = buys.0.min(sells.0);
         let (proceeds, cost) = if matched.is_zero() {
             (Decimal::ZERO, Decimal::ZERO)
@@ -227,6 +236,7 @@ fn split_day_trades(trades: Vec<&Trade>) -> (Vec<Sale>, Vec<Trade>) {
                 proceeds: proceeds.round_dp(2),
                 cost: cost.round_dp(2),
                 day_trade: true,
+                broker: broker.to_owned(),
             });
         }
         for ((qty, amt, first), (used, sign)) in [(buys, (cost, 1)), (sells, (proceeds, -1))] {
@@ -244,6 +254,175 @@ fn split_day_trades(trades: Vec<&Trade>) -> (Vec<Sale>, Vec<Trade>) {
         }
     }
     (sales, rest)
+}
+
+/// What an option's ticker says: `PETRA330` is a January call, `VALEM70W2` a put that
+/// expires on January's 2nd Friday, `PETRA330E` the exercise of the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptionSeries {
+    /// Expiry month: calls are lettered A-L, puts M-X.
+    pub month: u32,
+    /// Weekly series: which Friday of the month.
+    pub week: Option<u8>,
+    pub exercise: bool,
+}
+
+/// `None` for anything that isn't an option: shares, units, funds and BDRs have a digit
+/// where an option has its series letter.
+pub fn option_series(ticker: &str) -> Option<OptionSeries> {
+    let b = ticker.as_bytes();
+    let root = b.get(..4)?;
+    let letter = *b.get(4)?;
+    if !root
+        .iter()
+        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        || !(b'A'..=b'X').contains(&letter)
+    {
+        return None;
+    }
+    let mut rest = &b[5..];
+    let exercise = rest.last() == Some(&b'E');
+    if exercise {
+        rest = &rest[..rest.len() - 1];
+    }
+    let week = match rest {
+        [strike @ .., b'W', n @ b'1'..=b'5'] => {
+            rest = strike;
+            Some(n - b'0')
+        }
+        _ => None,
+    };
+    (!rest.is_empty() && rest.iter().all(u8::is_ascii_digit)).then_some(OptionSeries {
+        month: u32::from((letter - b'A') % 12) + 1,
+        week,
+        exercise,
+    })
+}
+
+/// When a series last traded on `last` expires: the 3rd Friday of its month (or its own
+/// Friday, for a weekly one), in the first year that puts it on or after `last`.
+/// shortcut: a series more than a year from expiry is taken for the nearest one, read the
+/// statement's "Prazo/Vencimento" column if long-dated options turn up. (Before 2021 expiry
+/// was the 3rd Monday: same month, which is all the monthly tax looks at.)
+pub fn option_expiry(series: OptionSeries, last: NaiveDate) -> NaiveDate {
+    let friday = |year| {
+        let nth = |n| NaiveDate::from_weekday_of_month_opt(year, series.month, Weekday::Fri, n);
+        nth(series.week.unwrap_or(3)).or(nth(4))
+    };
+    friday(last.year())
+        .filter(|d| *d >= last)
+        .or(friday(last.year() + 1))
+        .unwrap_or(last)
+}
+
+/// A closing trade at zero for every option still open after its expiry (before `today`):
+/// it expired worthless. Exercised options are out already. Add these to the trades
+/// before working anything out; the storage does when it lists them.
+pub fn option_expiries(trades: &[Trade], today: NaiveDate) -> Vec<Trade> {
+    let mut sorted: Vec<&Trade> = trades
+        .iter()
+        .filter(|t| matches!(t.kind, TradeKind::Buy | TradeKind::Sell))
+        .collect();
+    sorted.sort_by_key(|t| t.date);
+    // (account, series) -> (what's open, its last trade)
+    let mut open: BTreeMap<(Uuid, &str), (Decimal, NaiveDate, OptionSeries)> = BTreeMap::new();
+    for t in sorted {
+        let Some(series) = option_series(&t.ticker) else {
+            continue;
+        };
+        let ticker = t.ticker.strip_suffix('E').filter(|_| series.exercise);
+        let (qty, last, _) = open
+            .entry((t.account_id, ticker.unwrap_or(&t.ticker)))
+            .or_insert((Decimal::ZERO, t.date, series));
+        if series.exercise {
+            *qty -= qty.signum() * t.quantity.min(qty.abs());
+        } else {
+            *qty += t.signed_qty;
+            *last = t.date;
+        }
+    }
+    open.into_iter()
+        .filter(|(_, (qty, ..))| !qty.is_zero())
+        .filter_map(|((account_id, ticker), (qty, last, series))| {
+            let date = option_expiry(series, last);
+            (date < today).then(|| Trade {
+                id: stable_id(&format!("b3:expiry:{account_id}:{ticker}:{date}")),
+                account_id,
+                date,
+                kind: if qty > Decimal::ZERO {
+                    TradeKind::Sell
+                } else {
+                    TradeKind::Buy
+                },
+                ticker: ticker.to_owned(),
+                broker: String::new(),
+                quantity: qty.abs(),
+                signed_qty: -qty,
+                price: Some(Decimal::ZERO),
+                value: Some(Decimal::ZERO),
+            })
+        })
+        .collect()
+}
+
+/// One option trade against a position that may be short: its cost is signed like its
+/// quantity, so `cost / quantity` is always the average premium.
+fn trade_option(
+    book: &mut BTreeMap<String, Position>,
+    sales: &mut Vec<Sale>,
+    t: &Trade,
+    series: OptionSeries,
+) {
+    let ticker = t.ticker.strip_suffix('E').filter(|_| series.exercise);
+    let p = position(book, ticker.unwrap_or(&t.ticker));
+    let qty = t.signed_qty.abs();
+    let against = series.exercise || p.quantity.signum() == -t.signed_qty.signum();
+    let closing = if against {
+        qty.min(p.quantity.abs())
+    } else {
+        Decimal::ZERO
+    };
+    if !closing.is_zero() || series.exercise {
+        let side = p.quantity.signum();
+        let premium = if closing.is_zero() {
+            Decimal::ZERO
+        } else {
+            p.cost * closing / p.quantity
+        };
+        // An exercise realizes nothing here; it is listed so the month gets flagged.
+        let traded = if series.exercise {
+            premium
+        } else {
+            amount(t, qty) * closing / qty
+        };
+        let (proceeds, cost) = if side < Decimal::ZERO {
+            (premium, traded)
+        } else {
+            (traded, premium)
+        };
+        p.realized += proceeds - cost;
+        p.quantity -= side * closing;
+        p.cost = if p.quantity.is_zero() {
+            Decimal::ZERO
+        } else {
+            p.cost - side * premium
+        };
+        sales.push(Sale {
+            ticker: t.ticker.clone(),
+            date: t.date,
+            quantity: closing,
+            proceeds: proceeds.round_dp(2),
+            cost: cost.round_dp(2),
+            day_trade: false,
+            broker: t.broker.clone(),
+        });
+    }
+    let opening = qty - closing;
+    if !series.exercise && !opening.is_zero() {
+        let side = t.signed_qty.signum();
+        p.quantity += side * opening;
+        p.cost += side * amount(t, qty) * opening / qty;
+    }
 }
 
 fn position<'a>(book: &'a mut BTreeMap<String, Position>, ticker: &str) -> &'a mut Position {
@@ -272,6 +451,11 @@ pub fn ledger(trades: &[Trade]) -> (Vec<Position>, Vec<Sale>) {
     }
     let mut sales = day_trades;
     for t in &sorted {
+        if let (Some(series), TradeKind::Buy | TradeKind::Sell) = (option_series(&t.ticker), t.kind)
+        {
+            trade_option(&mut book, &mut sales, t, series);
+            continue;
+        }
         let p = position(&mut book, &t.ticker);
         if matches!(t.kind, TradeKind::Split | TradeKind::ReverseSplit) {
             p.quantity += t.signed_qty; // same total cost, so the average rescales
@@ -304,6 +488,7 @@ pub fn ledger(trades: &[Trade]) -> (Vec<Position>, Vec<Sale>) {
             proceeds: proceeds.round_dp(2),
             cost: cost.round_dp(2),
             day_trade: false,
+            broker: t.broker.clone(),
         });
     }
     sales.sort_by_key(|s| s.date);
@@ -335,7 +520,7 @@ pub struct IncomeLine {
 }
 
 /// The numbers a Brazilian income tax return needs for one year, and each month's tax on
-/// sales (see [`crate::tax`]; withholding at source is for the person to deduct).
+/// sales (see [`crate::tax`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TaxYear {
     pub year: i32,
@@ -512,6 +697,108 @@ mod tests {
             (cash_flow(&buy), cash_flow(&jcp), cash_flow(&split)),
             (Some(d("100")), Some(d("-4")), None)
         );
+    }
+
+    #[test]
+    fn option_tickers_say_their_month_and_shares_are_not_options() {
+        for ticker in [
+            "PETR4", "BOVA11", "AAPL34", "M1TA34", "TAEE11", "PETRA", "PETRZ30",
+        ] {
+            assert_eq!(option_series(ticker), None, "{ticker}");
+        }
+        let series = |month, week, exercise| {
+            Some(OptionSeries {
+                month,
+                week,
+                exercise,
+            })
+        };
+        assert_eq!(option_series("B3SAA135"), series(1, None, false));
+        assert_eq!(option_series("VALEO70W2"), series(3, Some(2), false)); // a March put
+        assert_eq!(option_series("PETRL330E"), series(12, None, true));
+        let day = |s: &str| -> NaiveDate { s.parse().unwrap() };
+        let expiry = |ticker, last| option_expiry(option_series(ticker).unwrap(), day(last));
+        assert_eq!(expiry("PETRC330", "2025-02-10"), day("2025-03-21")); // 3rd Friday
+        assert_eq!(expiry("VALEO70W2", "2025-03-03"), day("2025-03-14"));
+        assert_eq!(expiry("PETRA330", "2025-12-10"), day("2026-01-16")); // next January
+    }
+
+    #[test]
+    fn written_options_realize_the_premium_when_bought_back_or_expired() {
+        use TradeKind::*;
+        let trades = vec![
+            t("2025-02-10", Sell, "PETRC330", "100", Some("200")), // written at 2.00
+            t("2025-02-20", Buy, "PETRC330", "40", Some("20")),    // 40 bought back at 0.50
+        ];
+        let day = |s: &str| -> NaiveDate { s.parse().unwrap() };
+        // Still March: the other 60 may yet be traded.
+        assert!(option_expiries(&trades, day("2025-03-21")).is_empty());
+        let (positions, sales) = ledger(&trades);
+        assert_eq!(
+            (positions[0].quantity, positions[0].cost),
+            (d("-60"), d("-120"))
+        );
+        assert_eq!(positions[0].oversold, d("0"));
+        assert_eq!(
+            (sales[0].proceeds, sales[0].cost, sales[0].gain()),
+            (d("80"), d("20"), d("60"))
+        );
+
+        let expired = option_expiries(&trades, day("2025-03-22"));
+        assert_eq!(
+            (expired.len(), expired[0].date, expired[0].signed_qty),
+            (1, day("2025-03-21"), d("60"))
+        );
+        // The same trades give the same expiry, so listing them twice changes nothing.
+        assert_eq!(
+            expired[0].id,
+            option_expiries(&trades, day("2025-06-01"))[0].id
+        );
+        let (positions, sales) = ledger(&[trades, expired].concat());
+        assert_eq!(positions[0].quantity, d("0"));
+        let kept = sales.last().unwrap();
+        assert_eq!(
+            (kept.date, kept.proceeds, kept.cost),
+            (day("2025-03-21"), d("120"), d("0"))
+        );
+        assert_eq!(positions[0].realized, d("180"));
+    }
+
+    #[test]
+    fn bought_options_expire_as_a_loss_and_an_exercise_realizes_nothing() {
+        use TradeKind::*;
+        let trades = vec![
+            t("2025-03-03", Buy, "VALEO70", "100", Some("150")),
+            t("2025-03-21", Sell, "VALEO70E", "30", Some("2100")), // 30 exercised at the strike
+            // A day trade in another series, and a long turned short in one sale.
+            t("2025-03-04", Buy, "PETRC330", "100", Some("100")),
+            t("2025-03-04", Sell, "PETRC330", "100", Some("130")),
+            t("2025-03-05", Buy, "ITUBC30", "10", Some("10")),
+            t("2025-03-06", Sell, "ITUBC30", "30", Some("60")),
+        ];
+        let expired = option_expiries(&trades, "2025-04-01".parse().unwrap());
+        let by_ticker = |ticker: &str| expired.iter().find(|e| e.ticker == ticker).unwrap();
+        assert_eq!(expired.len(), 2);
+        assert_eq!(by_ticker("VALEO70").signed_qty, d("-70")); // the exercised 30 are out
+        assert_eq!(by_ticker("ITUBC30").signed_qty, d("20"));
+        let (positions, sales) = ledger(&[trades, expired].concat());
+        assert!(
+            positions
+                .iter()
+                .all(|p| p.quantity.is_zero() && p.oversold.is_zero())
+        );
+        let gain = |ticker: &str, day_trade: bool| -> Decimal {
+            sales
+                .iter()
+                .filter(|s| s.ticker == ticker && s.day_trade == day_trade)
+                .map(Sale::gain)
+                .sum()
+        };
+        assert_eq!(gain("VALEO70E", false), d("0"));
+        assert_eq!(gain("VALEO70", false), d("-105")); // 70 x 1.50 gone
+        assert_eq!(gain("PETRC330", true), d("30"));
+        // 10 sold at 2.00 against 1.00, then 20 written at 2.00 that expired.
+        assert_eq!(gain("ITUBC30", false), d("50"));
     }
 
     #[test]

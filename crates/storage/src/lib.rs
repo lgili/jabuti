@@ -912,8 +912,20 @@ impl Store {
         Ok(added)
     }
 
-    /// Every trade of accounts that still exist, oldest first.
+    /// Every trade of accounts that still exist, oldest first, plus the worthless expiry of
+    /// each option left open past its date (worked out, never stored: an older statement
+    /// imported later may show it was closed).
     pub fn list_trades(&self) -> Result<Vec<Trade>> {
+        // UTC is at most a few hours ahead of Brazil: an option expires here after its close.
+        let today = NaiveDate::from_num_days_from_ce_opt(719_163 + (now_ms() / 86_400_000) as i32)
+            .unwrap_or_default();
+        let mut trades = self.stored_trades()?;
+        trades.extend(jabuti_core::b3::option_expiries(&trades, today));
+        trades.sort_by_key(|t| t.date);
+        Ok(trades)
+    }
+
+    fn stored_trades(&self) -> Result<Vec<Trade>> {
         let mut stmt = self.conn.prepare(
             "SELECT t.id, t.account_id, t.date, t.kind, t.ticker, t.broker, t.quantity, t.signed_qty, t.price, t.value
              FROM trades t JOIN accounts a ON a.id = t.account_id
@@ -2548,6 +2560,35 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[test]
+    fn listing_trades_adds_the_expiry_of_an_option_left_open() {
+        let mut store = Store::open_in_memory().unwrap();
+        let account = demo::accounts().remove(0);
+        store.upsert_account(&account).unwrap();
+        let written = Trade {
+            id: new_id(),
+            account_id: account.id,
+            date: "2025-02-10".parse().unwrap(),
+            kind: TradeKind::Sell,
+            ticker: "PETRC330".into(),
+            broker: "XP".into(),
+            quantity: 100.into(),
+            signed_qty: (-100).into(),
+            price: None,
+            value: Some(200.into()),
+        };
+        store.import_trades(std::slice::from_ref(&written)).unwrap();
+        let trades = store.list_trades().unwrap();
+        assert_eq!(trades.len(), 2);
+        assert_eq!(trades[0], written);
+        let expiry = &trades[1];
+        assert_eq!(
+            (expiry.kind, expiry.signed_qty),
+            (TradeKind::Buy, 100.into())
+        );
+        assert_eq!(expiry.date, "2025-03-21".parse::<NaiveDate>().unwrap());
     }
 
     #[test]

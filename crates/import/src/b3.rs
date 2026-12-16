@@ -211,10 +211,15 @@ pub fn parse_rows(rows: &[Vec<Cell>], account_id: Uuid) -> Result<B3Import, Impo
             Format::Trades => {
                 let buy = fold(&text(&get(r, "tipo de movimentacao"))) == "compra";
                 let q = number(&get(r, "quantidade")).unwrap_or_default();
+                let mut ticker = text(&get(r, "codigo de negociacao"));
+                // An exercise is told from a trade of the option by the "E" after its code.
+                if fold(&text(&get(r, "mercado"))).contains("exercicio") && !ticker.ends_with('E') {
+                    ticker.push('E');
+                }
                 parsed.push(Row {
                     date: date(&get(r, "data do negocio")),
                     kind: if buy { TradeKind::Buy } else { TradeKind::Sell },
-                    ticker: text(&get(r, "codigo de negociacao")),
+                    ticker,
                     broker: broker(&get(r, "instituicao")),
                     quantity: q,
                     signed_qty: if buy { q } else { -q },
@@ -370,6 +375,24 @@ mod tests {
         let b = parse_rows(&trades_sheet(), id).unwrap();
         let ids = |x: &B3Import| x.trades.iter().map(|t| t.id).collect::<Vec<_>>();
         assert_eq!(ids(&a), ids(&b));
+    }
+
+    #[test]
+    fn an_exercised_option_gets_its_e_whichever_way_the_code_comes() {
+        let mut sheet = trades_sheet();
+        for code in ["PETRC330", "PETRC330E"] {
+            let mut row = sheet[1].clone();
+            row[2] = s("Exercício de Opção de Compra");
+            row[5] = s(code);
+            sheet.push(row);
+        }
+        let mut option = sheet[1].clone();
+        option[2] = s("Opção de Compra");
+        option[5] = s("PETRC330");
+        sheet.push(option);
+        let trades = parse_rows(&sheet, Uuid::nil()).unwrap().trades;
+        let tickers: Vec<&str> = trades[3..].iter().map(|t| t.ticker.as_str()).collect();
+        assert_eq!(tickers, ["PETRC330E", "PETRC330E", "PETRC330"]);
     }
 
     #[test]

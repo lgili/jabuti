@@ -1,9 +1,11 @@
-import { ArrowRight, CreditCard, Landmark, Laptop, Repeat, Sparkles, TrendingDown, TrendingUp, Upload, Wallet } from "lucide-react";
+import { ArrowRight, CreditCard, Landmark, Laptop, Receipt, Repeat, Sparkles, TrendingDown, TrendingUp, Upload, Wallet } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { Amount } from "@/components/amount";
 import { CategoryIcon } from "@/components/category-icon";
 import { Fact } from "@/components/fact";
+import { B3Import } from "@/components/b3-import";
 import { Agenda } from "@/components/calendar";
 import { GoalBar, goalStatus } from "@/components/goals";
 import { ImportStatement } from "@/components/import-statement";
@@ -115,6 +117,26 @@ function Welcome({ data, onNavigate, onDemo, onImported }: { data: Dashboard; on
       t("An OFX or CSV file exported from your bank's app or website."),
       <ImportStatement accounts={data.accounts} onImported={onImported} />,
     ],
+    [
+      Receipt,
+      t("Start with your investments"),
+      t(
+        "No bank needed. In the B3 investor area, download Negociação and Movimentação (under Extratos) in Excel and pick both files: positions, returns, the month's DARF and what the tax return asks for.",
+      ),
+      <div className="flex flex-wrap items-start gap-2">
+        <B3Import
+          people={data.people}
+          owner={null}
+          onImported={(ok) => {
+            onImported();
+            if (ok) onNavigate("investments");
+          }}
+        />
+        <Button size="sm" variant="ghost" onClick={() => openUrl("https://www.investidor.b3.com.br/")}>
+          {t("Open the B3 investor area")}
+        </Button>
+      </div>,
+    ],
     demo,
   ];
   return (
@@ -124,10 +146,10 @@ function Welcome({ data, onNavigate, onDemo, onImported }: { data: Dashboard; on
         <p className="text-muted-foreground">
           {isPhone
             ? t("Your money and investments in one place, kept on your devices.")
-            : t("Your money and investments in one place, on your computer. Start in one of three ways:")}
+            : t("Your money and investments in one place, on your computer. Start whichever way suits you:")}
         </p>
       </div>
-      <div className={cn("grid gap-4 text-left", !isPhone && "sm:grid-cols-3")}>
+      <div className={cn("grid gap-4 text-left", !isPhone && "sm:grid-cols-2")}>
         {options.map(([Icon, title, body, action]) => (
           <Card key={title} className="gap-3 p-5">
             <span className="bg-accent text-primary flex size-9 items-center justify-center rounded-lg">

@@ -170,6 +170,12 @@ export interface TaxMonth {
   fii: string;
   losses: Losses;
   tax: string;
+  /** What the brokers withheld this month: an estimate from the sales. */
+  withheld: string;
+  /** Withheld tax taken off this month's tax. */
+  deducted: string;
+  /** Withheld tax left for the coming months of the year. */
+  credit: string;
   darf: { amount: string; due: string } | null;
   carried: string;
   unknown: string[];

@@ -7,25 +7,39 @@
 //!   never exempt.
 //! - Losses are carried forward with no time limit, each kind against its own: ordinary
 //!   against ordinary, day trade against day trade, FII against FII.
+//! - Options: 15% on ordinary trades, never exempt and outside the R$ 20,000 count; 20% on
+//!   day trades. Their results share the ordinary and day-trade loss buckets.
+//! - Tax the broker withholds ("dedo-duro") comes off what is due: 0.005% of each day's
+//!   ordinary sales at a broker, when that is over R$ 1, and 1% of each day's day-trade
+//!   gain. What a month doesn't use carries to the next ones of the same year; what is
+//!   left in December goes in the yearly return. B3 statements don't show it, so this is
+//!   an estimate: the brokerage notes have the real amounts.
 //! - A DARF under R$ 10 is not paid: it carries over and is added to the next one.
 //! - Due on the last business day of the month after the sale.
 //!
-//! Left out (the person deducts or files these themselves): tax withheld at source by the
-//! broker ("dedo-duro", 0.005% and 1% of day-trade gains), options, futures, gold, and
-//! sales of anything else (fixed income and Treasury are taxed at source).
+//! Left out (the person files these themselves): exercised options (flagged), the
+//! withholding on option premiums, futures, forwards, gold, and sales of anything else
+//! (fixed income and Treasury are taxed at source).
+
+use std::collections::BTreeMap;
 
 use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 use serde::Serialize;
 
 use crate::AssetClass;
-use crate::b3::Sale;
+use crate::b3::{Sale, option_series};
 
 pub const DARF_CODE: &str = "6015";
 const EXEMPTION: Decimal = Decimal::from_parts(20_000, 0, 0, false, 0);
 const MIN_DARF: Decimal = Decimal::from_parts(10, 0, 0, false, 0);
 const ORDINARY_RATE: Decimal = Decimal::from_parts(15, 0, 0, false, 2);
 const HIGHER_RATE: Decimal = Decimal::from_parts(20, 0, 0, false, 2);
+/// Withheld by the broker: 0.005% of ordinary sales, 1% of day-trade gains.
+const WITHHELD_SALES: Decimal = Decimal::from_parts(5, 0, 0, false, 5);
+const WITHHELD_DAY_TRADE: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
+/// At or under R$ 1 the 0.005% isn't withheld.
+const MIN_WITHHELD: Decimal = Decimal::ONE;
 
 /// Which rules a ticker's sales follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -36,6 +50,8 @@ pub enum TaxGroup {
     /// ETFs and BDRs: like stocks, never exempt.
     OtherEquity,
     Fii,
+    /// Calls and puts: like ETFs, and no withholding worked out on their premiums.
+    Option,
     /// Not taxed through the monthly DARF, or a ticker the exchange data doesn't know.
     Unknown,
 }
@@ -48,6 +64,8 @@ pub fn tax_group(ticker: &str, class: AssetClass) -> TaxGroup {
         && b[4] == b'3'
         && matches!(b[5], b'1'..=b'5' | b'9');
     match class {
+        _ if option_series(ticker).is_some_and(|s| s.exercise) => TaxGroup::Unknown,
+        _ if option_series(ticker).is_some() => TaxGroup::Option,
         _ if bdr => TaxGroup::OtherEquity,
         AssetClass::Stock => TaxGroup::Stock,
         AssetClass::Etf => TaxGroup::OtherEquity,
@@ -87,6 +105,12 @@ pub struct TaxMonth {
     pub losses: Losses,
     /// Tax on this month's gains.
     pub tax: Decimal,
+    /// What the brokers withheld this month (an estimate from the sales).
+    pub withheld: Decimal,
+    /// Withheld tax taken off this month's tax (this month's and earlier ones').
+    pub deducted: Decimal,
+    /// Withheld tax still to deduct in the coming months of this year.
+    pub credit: Decimal,
     /// What to pay this month, earlier small amounts included; none when under R$ 10.
     pub darf: Option<Darf>,
     /// Tax under R$ 10, carried to the next DARF.
@@ -102,15 +126,27 @@ pub fn monthly_tax(sales: &[Sale], group_of: impl Fn(&str) -> TaxGroup) -> Vec<T
     let mut out: Vec<TaxMonth> = Vec::new();
     let mut losses = Losses::default();
     let mut carried = Decimal::ZERO;
+    let mut credit = Decimal::ZERO;
+    let cents = |d: Decimal| d.round_dp_with_strategy(2, RoundingStrategy::ToZero);
     let mut i = 0;
     while i < sorted.len() {
         let (year, month) = (sorted[i].date.year(), sorted[i].date.month());
         let [mut stock_sales, mut stock, mut other, mut day, mut fii] = [Decimal::ZERO; 5];
         let mut unknown: Vec<String> = Vec::new();
+        // (day, broker) -> (ordinary sales, day-trade result): what each note withholds on.
+        let mut notes: BTreeMap<(NaiveDate, &str), (Decimal, Decimal)> = BTreeMap::new();
         while i < sorted.len() && (sorted[i].date.year(), sorted[i].date.month()) == (year, month) {
             let s = sorted[i];
             i += 1;
-            match group_of(&s.ticker) {
+            let group = group_of(&s.ticker);
+            let note = notes.entry((s.date, &s.broker)).or_default();
+            match group {
+                TaxGroup::Unknown => {}
+                _ if s.day_trade => note.1 += s.gain(),
+                TaxGroup::Option => {}
+                _ => note.0 += s.proceeds,
+            }
+            match group {
                 TaxGroup::Unknown => {
                     if !unknown.contains(&s.ticker) {
                         unknown.push(s.ticker.clone());
@@ -122,7 +158,7 @@ pub fn monthly_tax(sales: &[Sale], group_of: impl Fn(&str) -> TaxGroup) -> Vec<T
                     stock_sales += s.proceeds;
                     stock += s.gain();
                 }
-                TaxGroup::OtherEquity => other += s.gain(),
+                TaxGroup::OtherEquity | TaxGroup::Option => other += s.gain(),
             }
         }
         let exempt = stock_sales > Decimal::ZERO && stock_sales <= EXEMPTION;
@@ -145,7 +181,25 @@ pub fn monthly_tax(sales: &[Sale], group_of: impl Fn(&str) -> TaxGroup) -> Vec<T
             + taxable(day, &mut losses.day_trade) * HIGHER_RATE
             + taxable(fii, &mut losses.fii) * HIGHER_RATE)
             .round_dp(2);
-        let owed = carried + tax;
+        let withheld: Decimal = notes
+            .values()
+            .map(|&(sales, day)| {
+                let on_sales = cents(sales * WITHHELD_SALES);
+                let on_sales = if on_sales > MIN_WITHHELD {
+                    on_sales
+                } else {
+                    Decimal::ZERO
+                };
+                on_sales + cents(day.max(Decimal::ZERO) * WITHHELD_DAY_TRADE)
+            })
+            .sum();
+        if out.last().is_some_and(|m| m.year != year) {
+            credit = Decimal::ZERO; // last year's leftover went into the yearly return
+        }
+        credit += withheld;
+        let deducted = tax.min(credit);
+        credit -= deducted;
+        let owed = carried + tax - deducted;
         let (darf, left) = if owed >= MIN_DARF {
             (
                 Some(Darf {
@@ -169,6 +223,9 @@ pub fn monthly_tax(sales: &[Sale], group_of: impl Fn(&str) -> TaxGroup) -> Vec<T
             fii,
             losses,
             tax,
+            withheld,
+            deducted,
+            credit,
             darf,
             carried,
             unknown,
@@ -244,6 +301,7 @@ mod tests {
             proceeds: d(proceeds),
             cost: d(cost),
             day_trade,
+            broker: "XP".into(),
         }
     }
 
@@ -284,10 +342,12 @@ mod tests {
             (mar.exempt, mar.tax, mar.losses.ordinary),
             (false, d("600"), d("0"))
         );
+        // The broker withheld 0.005% of the R$ 25,000 sold that day: it comes off the DARF.
+        assert_eq!((mar.withheld, mar.deducted), (d("1.25"), d("1.25")));
         let darf = mar.darf.as_ref().unwrap();
         assert_eq!(
             (darf.amount, darf.due),
-            (d("600"), "2025-04-30".parse().unwrap())
+            (d("598.75"), "2025-04-30".parse().unwrap())
         );
     }
 
@@ -317,6 +377,66 @@ mod tests {
         assert_eq!(jun.tax, d("150"));
         assert_eq!((jun.losses.fii, jun.losses.day_trade), (d("500"), d("0")));
         assert!(!jun.exempt);
+    }
+
+    #[test]
+    fn withheld_tax_waits_for_tax_to_come_off_until_the_year_ends() {
+        let months = monthly_tax(
+            &[
+                // Exempt month, yet R$ 18,000 + R$ 10,000 at one broker that day: 1.40 withheld.
+                sale("2025-01-10", "ITSA4", "18000", "17000", false),
+                sale("2025-01-10", "ITSA4", "10000", "9500", false),
+                // Under R$ 20,000 in a day: 0.75 isn't withheld. Day trade: 1% of the gain.
+                sale("2025-02-10", "BOVA11", "15000", "14000", false),
+                sale("2025-02-11", "PETR4", "9000", "8000", true),
+                sale("2025-02-12", "PETR4", "500", "900", true), // another day's loss: nothing
+                // A new year starts with no credit.
+                sale("2025-12-10", "ITSA4", "30000", "31000", false),
+                sale("2026-01-10", "BOVA11", "1000", "900", false),
+            ],
+            group,
+        );
+        let jan = row(&months, 2025, 1);
+        assert!(!jan.exempt); // 28,000 sold
+        // 1500 x 15% = 225, less the 1.40 withheld.
+        assert_eq!(
+            (jan.tax, jan.withheld, jan.credit),
+            (d("225"), d("1.40"), d("0"))
+        );
+        assert_eq!(jan.darf.as_ref().unwrap().amount, d("223.60"));
+        let feb = row(&months, 2025, 2);
+        // ETF 1000 x 15% + day trades (1000 - 400) x 20% = 270; withheld 1% of 1000.
+        assert_eq!(
+            (feb.tax, feb.withheld, feb.deducted),
+            (d("270"), d("10.00"), d("10.00"))
+        );
+        let dec = row(&months, 2025, 12);
+        assert_eq!(
+            (dec.tax, dec.withheld, dec.credit),
+            (d("0"), d("1.50"), d("1.50"))
+        );
+        let next = row(&months, 2026, 1);
+        assert_eq!((next.deducted, next.credit), (d("0"), d("0")));
+    }
+
+    #[test]
+    fn options_pay_like_etfs_and_stay_out_of_the_exemption() {
+        assert_eq!(tax_group("PETRA330", AssetClass::Other), TaxGroup::Option);
+        assert_eq!(tax_group("PETRA330E", AssetClass::Other), TaxGroup::Unknown);
+        let months = monthly_tax(
+            &[
+                sale("2025-03-10", "ITSA4", "5000", "4000", false), // exempt: 5,000 of stock
+                sale("2025-03-11", "PETRC330", "30000", "29000", false),
+                sale("2025-03-12", "VALEO70", "400", "100", true),
+                sale("2025-03-21", "PETRC330E", "0", "0", false),
+            ],
+            group,
+        );
+        let mar = row(&months, 2025, 3);
+        assert_eq!((mar.exempt, mar.stock_sales), (true, d("5000")));
+        // 1000 x 15% + 300 x 20%; only the day trade has withholding worked out (1%).
+        assert_eq!((mar.tax, mar.withheld), (d("210"), d("3.00")));
+        assert_eq!(mar.unknown, ["PETRC330E"]);
     }
 
     #[test]
