@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.0]
 
 **Goals**
 - A Goals page (and a card on Home): save for something with a target and maybe a date, or
