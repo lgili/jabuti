@@ -27,7 +27,10 @@ if [[ -z "$team" ]]; then
 fi
 [[ -n "$team" ]] || fail "no Apple Development certificate. In Xcode → Settings → Accounts, add your Apple ID,
   select it, Manage Certificates → + → Apple Development. Then run this again."
-bundle="${JABUTI_BUNDLE_ID:-jabuti.$(echo "$team" | tr '[:upper:]' '[:lower:]')}"
+label=$(echo "$team" | tr '[:upper:]' '[:lower:]')
+# A part of an identifier can't start with a digit, and many team IDs do.
+[[ "$label" == [0-9]* ]] && label="t$label"
+bundle="${JABUTI_BUNDLE_ID:-jabuti.$label}"
 
 devices=$(mktemp)
 trap 'rm -f "$devices"' EXIT
