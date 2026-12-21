@@ -1,0 +1,52 @@
+# Jabuti server (sign-in included: email, password and authenticator app) behind Caddy (HTTPS).
+# Setup, step by step: docs/server.md. Values come from .env next to this file.
+name: jabuti
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      JABUTI_HOST: ${JABUTI_HOST}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    networks: [edge]
+
+  jabuti:
+    image: ${JABUTI_IMAGE:-jabuti-server}
+    restart: unless-stopped
+    environment:
+      JABUTI_PUBLIC_URL: https://${JABUTI_HOST}
+      JABUTI_MASTER_KEY_FILE: /run/secrets/master_key
+      JABUTI_OLLAMA_URLS: ${JABUTI_OLLAMA_URLS:-}
+      # Dates (the daily copy, "today") follow this time zone.
+      TZ: ${JABUTI_TZ:-America/Sao_Paulo}
+      # Optional: email for "forgot my password": uncomment these two, the smtp_url secret
+      # at the bottom, and add smtp_url to `secrets:` here.
+      # JABUTI_SMTP_URL_FILE: /run/secrets/smtp_url
+      # JABUTI_SMTP_FROM: jabuti@example.com
+    secrets: [master_key]
+    volumes: [jabuti:/data]
+    # Only Caddy reaches it; nothing is published on the host.
+    networks: [edge]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+
+secrets:
+  # openssl rand -hex 32 > master_key   (keep a copy offline: without it, saved bank keys can't be read)
+  master_key:
+    file: ./master_key
+  # smtp_url:   # one line: smtps://user:password@smtp.example.com:465/
+  #   file: ./smtp_url
+
+volumes:
+  caddy:
+  jabuti:
+
+networks:
+  edge:

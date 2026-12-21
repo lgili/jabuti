@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { api, type BackupInfo } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { isServer } from "@/server/account";
 
 /** Daily backups and exports: the data is the person's, in files they can open anywhere. */
 export function YourData() {
@@ -33,12 +34,18 @@ export function YourData() {
                 : t("No backup yet")}
             </p>
             <p className="text-muted-foreground">
-              {t("One copy of everything per day, the last {n} kept on this computer. Nothing leaves it.", {
-                n: info?.kept ?? 0,
-              })}
+              {isServer
+                ? info?.kept === 1
+                  ? t("One copy of everything per day, kept on this server, encrypted.")
+                  : t("One copy of everything per day, the last {n} kept on this server, encrypted.", { n: info?.kept ?? 0 })
+                : t("One copy of everything per day, the last {n} kept on this computer. Nothing leaves it.", {
+                    n: info?.kept ?? 0,
+                  })}
             </p>
             {message && <p className="text-muted-foreground mt-1 break-all">{message}</p>}
           </div>
+          {/* Folders, files and the assistant's connection are on the computer the app runs on. */}
+          {!isServer && (
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => api.openBackups().catch((e) => setMessage(String(e)))}>
               <FolderOpen /> {t("Show backups")}
@@ -50,9 +57,10 @@ export function YourData() {
               <Download /> {t("Export JSON")}
             </Button>
           </div>
+          )}
         </CardContent>
       </Card>
-      <AiAccess />
+      {!isServer && <AiAccess />}
     </section>
   );
 }

@@ -22,17 +22,21 @@ use jabuti_core::{
 use jabuti_storage::{Store, TransactionRow};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use uuid::Uuid;
 
 mod ai;
+pub use ai::OllamaAllowed;
 mod b3;
 mod screener;
-#[cfg(any(target_os = "android", all(test, unix)))]
-mod secrets;
+#[cfg(unix)]
+pub mod secrets;
 mod sync;
 
-struct Db(Mutex<Store>);
+pub struct Db(Mutex<Store>);
+/// The keychain service this app's secrets are kept under: `KEYCHAIN_SERVICE` here, one per
+/// account in server mode (`apps/server`), so accounts never read each other's keys.
+pub struct Keychain(pub String);
 /// Where the daily database copies go.
 struct BackupDir(PathBuf);
 
@@ -156,8 +160,8 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-fn keychain(owner: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYCHAIN_SERVICE, &format!("pluggy:{owner}")).map_err(err)
+fn keychain(service: &str, owner: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(service, &format!("pluggy:{owner}")).map_err(err)
 }
 
 #[tauri::command]
@@ -1073,14 +1077,19 @@ fn undo_rule(db: State<'_, Db>, pattern: String, category_id: Uuid) -> Result<()
 // account ids, so its accounts would show twice; Re-authorize keeps the item. Match accounts by
 // bank + number if people hit this.
 #[tauri::command]
-fn add_connection(db: State<'_, Db>, owner: String, item_id: String) -> Result<(), String> {
+fn add_connection(
+    db: State<'_, Db>,
+    vault: State<'_, Keychain>,
+    owner: String,
+    item_id: String,
+) -> Result<(), String> {
     let (owner, item_id) = (owner.trim(), item_id.trim());
     if owner.is_empty() {
         return Err("owner is required".into());
     }
     // Pluggy item ids are UUIDs; rejecting anything else keeps junk out of request URLs.
     Uuid::parse_str(item_id).map_err(|_| "item id must be a Pluggy item UUID")?;
-    if load_credentials(owner).is_err() {
+    if load_credentials(&vault.0, owner).is_err() {
         return Err(format!("save {owner}'s Pluggy credentials first"));
     }
     let mut store = db.0.lock().map_err(err)?;
@@ -1151,34 +1160,36 @@ fn clear_demo(store: &mut Store) -> Result<(), String> {
     store.delete_accounts(&ids).map_err(err)
 }
 
-fn load_credentials(owner: &str) -> Result<PluggyCredentials, String> {
-    if let Some(c) = CREDENTIALS.lock().map_err(err)?.get(owner) {
+fn load_credentials(service: &str, owner: &str) -> Result<PluggyCredentials, String> {
+    let cached = format!("{service}\n{owner}");
+    if let Some(c) = CREDENTIALS.lock().map_err(err)?.get(&cached) {
         return Ok(c.clone());
     }
-    let secret = keychain(owner)?
+    let secret = keychain(service, owner)?
         .get_password()
         .map_err(|_| format!("no Pluggy credentials saved for {owner}"))?;
     let creds: PluggyCredentials = serde_json::from_str(&secret).map_err(err)?;
     CREDENTIALS
         .lock()
         .map_err(err)?
-        .insert(owner.into(), creds.clone());
+        .insert(cached, creds.clone());
     Ok(creds)
 }
 
-fn login(owner: &str) -> Result<jabuti_pluggy::Client, String> {
-    let creds = load_credentials(owner)?;
+fn login(service: &str, owner: &str) -> Result<jabuti_pluggy::Client, String> {
+    let creds = load_credentials(service, owner)?;
     jabuti_pluggy::Client::login(&creds.client_id, &creds.client_secret).map_err(err)
 }
 
 #[tauri::command]
-fn has_pluggy_credentials(owner: String) -> bool {
-    load_credentials(owner.trim()).is_ok()
+fn has_pluggy_credentials(vault: State<'_, Keychain>, owner: String) -> bool {
+    load_credentials(&vault.0, owner.trim()).is_ok()
 }
 
 /// Checks the credentials against Pluggy, then stores them in the OS keychain.
 #[tauri::command]
 async fn save_pluggy_credentials(
+    vault: State<'_, Keychain>,
     owner: String,
     client_id: String,
     client_secret: String,
@@ -1188,6 +1199,7 @@ async fn save_pluggy_credentials(
         client_id.trim().to_owned(),
         client_secret.trim().to_owned(),
     );
+    let service = vault.0.clone();
     if owner.is_empty() || client_id.is_empty() || client_secret.is_empty() {
         return Err("name, Client ID and Client Secret are all required".into());
     }
@@ -1199,10 +1211,13 @@ async fn save_pluggy_credentials(
             client_id,
             client_secret,
         };
-        keychain(&owner)?
+        keychain(&service, &owner)?
             .set_password(&serde_json::to_string(&creds).map_err(err)?)
             .map_err(err)?;
-        CREDENTIALS.lock().map_err(err)?.insert(owner, creds);
+        CREDENTIALS
+            .lock()
+            .map_err(err)?
+            .insert(format!("{service}\n{owner}"), creds);
         Ok(())
     })
     .await
@@ -1219,11 +1234,13 @@ struct ConnectStart {
 /// Token for the Pluggy Connect widget; with `item_id` the widget re-authorizes that item.
 #[tauri::command]
 async fn pluggy_connect_start(
+    vault: State<'_, Keychain>,
     owner: String,
     item_id: Option<String>,
 ) -> Result<ConnectStart, String> {
+    let service = vault.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let client = login(owner.trim())?;
+        let client = login(&service, owner.trim())?;
         Ok(ConnectStart {
             token: client.connect_token(item_id.as_deref()).map_err(err)?,
             connector_id: client.meu_pluggy_connector_id().unwrap_or(None),
@@ -1236,9 +1253,16 @@ async fn pluggy_connect_start(
 /// Where an item stands. The phone asks this itself after an OAuth login in the browser: the
 /// widget stops following the item while the app is in the background.
 #[tauri::command]
-async fn pluggy_item_status(owner: String, item_id: String) -> Result<Option<String>, String> {
+async fn pluggy_item_status(
+    vault: State<'_, Keychain>,
+    owner: String,
+    item_id: String,
+) -> Result<Option<String>, String> {
+    let service = vault.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        login(owner.trim())?.item_status(&item_id).map_err(err)
+        login(&service, owner.trim())?
+            .item_status(&item_id)
+            .map_err(err)
     })
     .await
     .map_err(err)?
@@ -1257,15 +1281,26 @@ fn sync_due(c: &BankConnection, has_credentials: bool, stale_only: bool, now: i6
 /// not synced in the last few hours. Runs off the UI thread; the DB lock is held only while
 /// writing.
 #[tauri::command]
-async fn sync_all(app: AppHandle, stale_only: bool) -> Result<Vec<SyncOutcome>, String> {
+async fn sync_all<R: Runtime>(
+    app: AppHandle<R>,
+    stale_only: bool,
+) -> Result<Vec<SyncOutcome>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let db = app.state::<Db>();
+        let service = &app.state::<Keychain>().0;
         let connections = db.0.lock().map_err(err)?.list_connections().map_err(err)?;
         let now = now_ms();
         let outcomes: Vec<SyncOutcome> = connections
             .iter()
-            .filter(|c| sync_due(c, load_credentials(&c.owner).is_ok(), stale_only, now))
-            .map(|c| match sync_one(&db, c) {
+            .filter(|c| {
+                sync_due(
+                    c,
+                    load_credentials(service, &c.owner).is_ok(),
+                    stale_only,
+                    now,
+                )
+            })
+            .map(|c| match sync_one(&db, service, c) {
                 Ok(outcome) => outcome,
                 Err(e) => {
                     if let Ok(store) = db.0.lock() {
@@ -1294,8 +1329,8 @@ async fn sync_all(app: AppHandle, stale_only: bool) -> Result<Vec<SyncOutcome>, 
     .map_err(err)?
 }
 
-fn sync_one(db: &Db, c: &BankConnection) -> Result<SyncOutcome, String> {
-    let client = login(&c.owner)?;
+fn sync_one(db: &Db, service: &str, c: &BankConnection) -> Result<SyncOutcome, String> {
+    let client = login(service, &c.owner)?;
     let since = jabuti_pluggy::since_for(c);
     let fetched = client.fetch(&c.item_id, since).map_err(err)?;
     let (updated, accounts, txs, skipped) = jabuti_pluggy::to_domain(c, &fetched, now_ms());
@@ -1381,7 +1416,7 @@ fn repeats(store: &Store, connections: &[BankConnection]) -> Vec<Repeat> {
 /// and deletes the link at Pluggy. Returns whether Pluggy confirmed; if not (offline, or no
 /// keys on this device), the person can remove it in Meu Pluggy.
 #[tauri::command]
-async fn remove_connection(app: AppHandle, id: Uuid) -> Result<bool, String> {
+async fn remove_connection<R: Runtime>(app: AppHandle<R>, id: Uuid) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let db = app.state::<Db>();
         let (connection, accounts, shared_item) = {
@@ -1405,7 +1440,7 @@ async fn remove_connection(app: AppHandle, id: Uuid) -> Result<bool, String> {
         };
         // Pluggy first: once the item is gone no device can bring its accounts back.
         let at_pluggy = shared_item
-            || login(&connection.owner)
+            || login(&app.state::<Keychain>().0, &connection.owner)
                 .and_then(|c| c.delete_item(&connection.item_id).map_err(err))
                 .is_ok();
         let mut store = db.0.lock().map_err(err)?;
@@ -1713,7 +1748,11 @@ struct FullExport {
 
 /// Writes everything to Downloads as CSV (transactions) or JSON (all data) and shows the file.
 #[tauri::command]
-fn export_data(app: AppHandle, db: State<'_, Db>, format: String) -> Result<String, String> {
+fn export_data<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Db>,
+    format: String,
+) -> Result<String, String> {
     let store = db.0.lock().map_err(err)?;
     let today = Local::now().date_naive();
     let body = match format.as_str() {
@@ -1742,6 +1781,87 @@ fn export_data(app: AppHandle, db: State<'_, Db>, format: String) -> Result<Stri
     Ok(path.display().to_string())
 }
 
+/// Every command the UI calls; the server mode (`apps/server`) registers the same ones.
+pub fn commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder.invoke_handler(tauri::generate_handler![
+        sync::sync_invite,
+        sync::sync_devices,
+        sync::unpair_device,
+        sync::pair_with_mac,
+        sync::sync_with_mac,
+        sync::sync_relay,
+        sync::set_sync_relay,
+        dashboard,
+        load_demo_data,
+        add_connection,
+        set_account_prefs,
+        preview_rule,
+        set_account_owner,
+        search_transactions,
+        confirm_category,
+        set_note,
+        backup_info,
+        ai_access,
+        set_ai_access,
+        open_backups,
+        export_data,
+        has_pluggy_credentials,
+        save_pluggy_credentials,
+        pluggy_connect_start,
+        pluggy_item_status,
+        sync_all,
+        set_category,
+        add_rule,
+        delete_rule,
+        undo_rule,
+        set_budget,
+        delete_budget,
+        set_goal,
+        set_coin,
+        delete_coin,
+        b3::tax_sheet,
+        b3::export_tax_sheet,
+        delete_goal,
+        set_loan,
+        delete_loan,
+        import_file,
+        b3::import_b3,
+        b3::refresh_quotes,
+        b3::investment_report,
+        b3::contribution_plan,
+        b3::set_targets,
+        ai::ai_chat,
+        ai::set_ai_chat,
+        ai::ai_ask,
+        remove_connection,
+        add_to_claude_desktop,
+        screener::screener,
+        screener::screener_alerts
+    ])
+}
+
+/// Opens the database in the app's data folder (taking the day's backup) and sets up the
+/// state the commands use. `keychain`: the service secrets are kept under.
+pub fn open<R: Runtime>(
+    app: &AppHandle<R>,
+    keychain: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = app.path().app_data_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let store = Store::open(dir.join("jabuti.db"))?;
+    let backups = dir.join("backups");
+    // A failed backup must not keep the app from opening; the next start tries again.
+    if let Err(e) = daily_backup(&store, &backups, Local::now().date_naive()) {
+        eprintln!("daily backup failed: {e}");
+    }
+    app.manage(Db(Mutex::new(store)));
+    app.manage(BackupDir(backups));
+    app.manage(Keychain(keychain.into()));
+    app.manage(sync::Pairing::default());
+    Ok(())
+}
+
+#[cfg(feature = "wry")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -1754,23 +1874,13 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
-    builder
+    commands(builder)
         .setup(|app| {
-            let dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&dir)?;
             #[cfg(target_os = "android")]
             keyring::set_default_credential_builder(Box::new(secrets::FileStore(
-                dir.join("secrets"),
+                app.path().app_data_dir()?.join("secrets"),
             )));
-            let store = Store::open(dir.join("jabuti.db"))?;
-            let backups = dir.join("backups");
-            // A failed backup must not keep the app from opening; the next start tries again.
-            if let Err(e) = daily_backup(&store, &backups, Local::now().date_naive()) {
-                eprintln!("daily backup failed: {e}");
-            }
-            app.manage(Db(Mutex::new(store)));
-            app.manage(BackupDir(backups));
-            app.manage(sync::Pairing::default());
+            open(app.handle(), KEYCHAIN_SERVICE)?;
             #[cfg(desktop)]
             sync::start(app.handle());
             // Built here, not from config, to route window.open: bank/Google logins opened by the
@@ -1791,61 +1901,6 @@ pub fn run() {
                 .build()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            sync::sync_invite,
-            sync::sync_devices,
-            sync::unpair_device,
-            sync::pair_with_mac,
-            sync::sync_with_mac,
-            sync::sync_relay,
-            sync::set_sync_relay,
-            dashboard,
-            load_demo_data,
-            add_connection,
-            set_account_prefs,
-            preview_rule,
-            set_account_owner,
-            search_transactions,
-            confirm_category,
-            set_note,
-            backup_info,
-            ai_access,
-            set_ai_access,
-            open_backups,
-            export_data,
-            has_pluggy_credentials,
-            save_pluggy_credentials,
-            pluggy_connect_start,
-            pluggy_item_status,
-            sync_all,
-            set_category,
-            add_rule,
-            delete_rule,
-            undo_rule,
-            set_budget,
-            delete_budget,
-            set_goal,
-            set_coin,
-            delete_coin,
-            b3::tax_sheet,
-            b3::export_tax_sheet,
-            delete_goal,
-            set_loan,
-            delete_loan,
-            import_file,
-            b3::import_b3,
-            b3::refresh_quotes,
-            b3::investment_report,
-            b3::contribution_plan,
-            b3::set_targets,
-            ai::ai_chat,
-            ai::set_ai_chat,
-            ai::ai_ask,
-            remove_connection,
-            add_to_claude_desktop,
-            screener::screener,
-            screener::screener_alerts
-        ])
         .run(tauri::generate_context!())
         .expect("error while running Jabuti");
 }
@@ -1899,6 +1954,7 @@ mod tests {
         let out = std::env::var("JABUTI_DEMO_OUT").expect("set JABUTI_DEMO_OUT");
         let app = tauri::test::mock_app();
         app.manage(Db(Mutex::new(Store::open_in_memory().unwrap())));
+        app.manage(Keychain(KEYCHAIN_SERVICE.into()));
         load_demo_data(app.state()).unwrap();
         fn v<T: Serialize>(x: Result<T, String>) -> Value {
             serde_json::to_value(x.unwrap()).unwrap()
@@ -1978,7 +2034,7 @@ mod tests {
             "tax_sheet": sheets,
             // The real one names this machine's binary path.
             "ai_access": { "level": "off", "claude": "missing", "command": "/Applications/Jabuti.app/Contents/MacOS/jabuti-desktop" },
-            "ai_chat": v(ai::ai_chat(app.state())),
+            "ai_chat": v(ai::ai_chat(app.handle().clone(), app.state(), app.state())),
             "screener": screener,
         });
         let text: Value = data;

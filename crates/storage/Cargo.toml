@@ -12,3 +12,7 @@ rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+
+[features]
+# Encrypted databases (SQLCipher), for the server mode: see `set_key_source`.
+sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]

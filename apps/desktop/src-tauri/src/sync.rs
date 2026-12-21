@@ -13,9 +13,9 @@ use std::time::Duration;
 use jabuti_storage::{Store, SyncPeer};
 use jabuti_sync::{DEFAULT_PORT, Hello, Invite, Keys, Relay, Report, Secret, Secrets, unhex};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
-use crate::{Db, KEYCHAIN_SERVICE, PluggyCredentials, err, keychain};
+use crate::{Db, KEYCHAIN_SERVICE, Keychain, PluggyCredentials, err, keychain};
 
 /// Settings key: the pairings this Mac accepts, `[{pair, device_id}]` (keys are in the keychain).
 const PAIRS: &str = "sync_pairs";
@@ -63,9 +63,9 @@ fn save_pairs(store: &Store, pairs: &[Pair]) -> Result<(), String> {
         .map_err(err)
 }
 
-struct AppKeys<'a>(&'a AppHandle);
+struct AppKeys<'a, R: Runtime>(&'a AppHandle<R>);
 
-impl Keys for AppKeys<'_> {
+impl<R: Runtime> Keys for AppKeys<'_, R> {
     fn key(&self, pair: &str) -> Option<[u8; 32]> {
         let pairing = self.0.state::<Pairing>();
         if let Some(key) = pairing.pending.lock().ok()?.get(pair) {
@@ -115,9 +115,9 @@ impl Keys for AppKeys<'_> {
 }
 
 /// Pluggy keys travel with the sync, so a second device needn't type them again.
-struct AppSecrets<'a>(&'a AppHandle);
+struct AppSecrets<'a, R: Runtime>(&'a AppHandle<R>);
 
-impl Secrets for AppSecrets<'_> {
+impl<R: Runtime> Secrets for AppSecrets<'_, R> {
     fn secrets(&self) -> Vec<Secret> {
         let Ok(connections) = self.0.state::<Db>().0.lock().map(|s| s.list_connections()) else {
             return Vec::new();
@@ -132,7 +132,10 @@ impl Secrets for AppSecrets<'_> {
         owners
             .into_iter()
             .filter_map(|o| {
-                let value = keychain(&o).ok()?.get_password().ok()?;
+                let value = keychain(&self.0.state::<Keychain>().0, &o)
+                    .ok()?
+                    .get_password()
+                    .ok()?;
                 Some((format!("pluggy:{o}"), value))
             })
             .collect()
@@ -150,7 +153,9 @@ impl Secrets for AppSecrets<'_> {
             if serde_json::from_str::<PluggyCredentials>(&value).is_err() {
                 continue;
             }
-            let Ok(entry) = keychain(owner) else { continue };
+            let Ok(entry) = keychain(&self.0.state::<Keychain>().0, owner) else {
+                continue;
+            };
             if entry.get_password().is_err()
                 && let Err(e) = entry.set_password(&value)
             {
@@ -209,7 +214,7 @@ fn local_addr() -> Option<String> {
 }
 
 /// Starts listening for paired devices (once); returns the port.
-pub fn listen(app: &AppHandle) -> Result<u16, String> {
+pub fn listen<R: Runtime>(app: &AppHandle<R>) -> Result<u16, String> {
     let pairing = app.state::<Pairing>();
     let mut port = pairing.port.lock().map_err(err)?;
     if let Some(p) = *port {
@@ -231,7 +236,7 @@ pub fn listen(app: &AppHandle) -> Result<u16, String> {
 }
 
 /// Serves one connection from a phone, on the network or through the relay.
-fn serve_one(app: &AppHandle, stream: std::net::TcpStream) {
+fn serve_one<R: Runtime>(app: &AppHandle<R>, stream: std::net::TcpStream) {
     let db = app.state::<Db>();
     let relay = db.0.lock().ok().and_then(|s| relay(&s));
     match jabuti_sync::serve(
@@ -251,7 +256,9 @@ fn serve_one(app: &AppHandle, stream: std::net::TcpStream) {
 
 /// Keeps this computer waiting at its relay while it has one and a paired phone; each
 /// phone that dials in is served on its own thread while the next wait begins.
-fn wait_at_relay(app: AppHandle) {
+// Only the apps listen for phones; the server mode has no window (`wry` off).
+#[cfg_attr(not(feature = "wry"), allow(dead_code))]
+fn wait_at_relay<R: Runtime>(app: AppHandle<R>) {
     let set = |connected: bool, error: Option<String>| {
         if let Ok(mut s) = app.state::<Pairing>().relay.lock() {
             *s = (connected, error);
@@ -296,7 +303,9 @@ fn wait_at_relay(app: AppHandle) {
 }
 
 /// Listens at startup when some device is already paired.
-pub fn start(app: &AppHandle) {
+// Only the apps listen for phones; the server mode has no window (`wry` off).
+#[cfg_attr(not(feature = "wry"), allow(dead_code))]
+pub fn start<R: Runtime>(app: &AppHandle<R>) {
     let paired = app
         .state::<Db>()
         .0
@@ -321,7 +330,7 @@ pub struct RelayView {
 
 /// The relay this computer waits at, and whether it is reaching it.
 #[tauri::command]
-pub fn sync_relay(app: AppHandle) -> Result<RelayView, String> {
+pub fn sync_relay<R: Runtime>(app: AppHandle<R>) -> Result<RelayView, String> {
     let addr = relay(&*app.state::<Db>().0.lock().map_err(err)?).map(|r| r.addr);
     let (connected, error) = app.state::<Pairing>().relay.lock().map_err(err)?.clone();
     Ok(RelayView {
@@ -334,7 +343,7 @@ pub fn sync_relay(app: AppHandle) -> Result<RelayView, String> {
 /// Sets the relay (`host` or `host:port`; empty = none). Paired phones learn it at their
 /// next sync at home; a phone paired from now on gets it in the QR code.
 #[tauri::command]
-pub fn set_sync_relay(app: AppHandle, addr: String) -> Result<(), String> {
+pub fn set_sync_relay<R: Runtime>(app: AppHandle<R>, addr: String) -> Result<(), String> {
     let addr = normalize_relay(&addr)?;
     let store = app.state::<Db>();
     let store = store.0.lock().map_err(err)?;
@@ -387,7 +396,7 @@ pub struct InviteView {
 
 /// A new pairing code for a phone (the Mac's side).
 #[tauri::command]
-pub fn sync_invite(app: AppHandle) -> Result<InviteView, String> {
+pub fn sync_invite<R: Runtime>(app: AppHandle<R>) -> Result<InviteView, String> {
     let port = listen(&app)?;
     let (name, host) = mac_names();
     let mut invite =
@@ -434,7 +443,7 @@ pub fn unpair_device(db: State<'_, Db>, device_id: String) -> Result<(), String>
 }
 
 /// Syncs with the Mac, keeping in `invite` the relay it now waits at.
-fn run_sync(app: &AppHandle, invite: &mut Invite) -> Result<Report, String> {
+fn run_sync<R: Runtime>(app: &AppHandle<R>, invite: &mut Invite) -> Result<Report, String> {
     let report = jabuti_sync::sync_with(
         invite,
         &app.state::<Db>().0,
@@ -449,7 +458,7 @@ fn run_sync(app: &AppHandle, invite: &mut Invite) -> Result<Report, String> {
 
 /// Pairs this phone with the Mac whose code was scanned or pasted, syncing at once.
 #[tauri::command]
-pub async fn pair_with_mac(app: AppHandle, code: String) -> Result<Report, String> {
+pub async fn pair_with_mac<R: Runtime>(app: AppHandle<R>, code: String) -> Result<Report, String> {
     let mut invite: Invite = serde_json::from_str(code.trim())
         .map_err(|_| "this is not a Jabuti pairing code".to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -466,7 +475,7 @@ pub async fn pair_with_mac(app: AppHandle, code: String) -> Result<Report, Strin
 
 /// Syncs with the paired Mac; `None` when this device is not paired with one.
 #[tauri::command]
-pub async fn sync_with_mac(app: AppHandle) -> Result<Option<Report>, String> {
+pub async fn sync_with_mac<R: Runtime>(app: AppHandle<R>) -> Result<Option<Report>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let Ok(secret) = entry(MAC)?.get_password() else {
             return Ok(None);

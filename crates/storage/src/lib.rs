@@ -336,9 +336,32 @@ pub struct Store {
     conn: Connection,
 }
 
+type KeySource = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+static KEY_SOURCE: std::sync::OnceLock<KeySource> = std::sync::OnceLock::new();
+
+/// Encrypts databases (needs the `sqlcipher` feature): `source` gives a file's key, 64 hex
+/// characters, or `None` to keep it plain. Set once, before opening any; the apps never set
+/// it, the server mode does (one key per account).
+pub fn set_key_source(source: impl Fn(&Path) -> Option<String> + Send + Sync + 'static) {
+    let _ = KEY_SOURCE.set(Box::new(source));
+}
+
+/// Gives the connection its key, if the file has one; must come before anything else.
+fn unlock(conn: &Connection, path: &Path) -> Result<()> {
+    let Some(key) = KEY_SOURCE.get().and_then(|source| source(path)) else {
+        return Ok(());
+    };
+    if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::InvalidParameterName("database key".into()));
+    }
+    // A raw key: no passphrase stretching, the source already holds a random key.
+    conn.pragma_update(None, "key", format!("x'{key}'"))
+}
+
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let conn = Connection::open(path)?;
+        let conn = Connection::open(path.as_ref())?;
+        unlock(&conn, path.as_ref())?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         Self::init(conn)
     }
@@ -408,9 +431,10 @@ impl Store {
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
         use rusqlite::OpenFlags;
         let conn = Connection::open_with_flags(
-            path,
+            path.as_ref(),
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        unlock(&conn, path.as_ref())?;
         let applied: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if applied as usize != MIGRATIONS.len() {
             return Err(Error::SqliteFailure(

@@ -6,6 +6,7 @@
 node_modules/
 dist/
 dist-demo/
+dist-server/
 .vite/
 
 # Tauri
@@ -25,3 +26,10 @@ dist-demo/
 .DS_Store
 .idea/
 .vscode/
+
+# Server secrets (apps/server): never committed.
+apps/server/.env
+apps/server/master_key
+apps/server/smtp_url
+# Data backups made by apps/server/update.sh.
+apps/server/backups/

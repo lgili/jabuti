@@ -29,6 +29,7 @@ import type { Dashboard } from "@/lib/api";
 import { lang, setLang, t } from "@/lib/i18n";
 import { alertsOn, notifyNew, setAlertsOn } from "@/lib/alerts";
 import { isPhone } from "@/lib/platform";
+import { isServer, ServerAccount } from "@/server/account";
 import { getTheme, setTheme, type ThemePref } from "@/lib/theme";
 
 function Empty({ icon: Icon, title, children }: { icon: typeof Repeat; title: string; children: ReactNode }) {
@@ -233,10 +234,11 @@ export function SettingsPage({ data, onChanged }: Props) {
       <PageHeader title={t("Settings")} />
       {/* On the phone, the Mac it syncs with matters most; files and the AI server live on the Mac. */}
       {isPhone && <Devices />}
+      {isServer && <ServerAccount />}
       <section className="space-y-3">
         <h2 className="text-muted-foreground text-sm font-medium">{t("Appearance")}</h2>
         <Card className="gap-0 divide-y py-0">
-          <Setting title={t("Theme")} description={isPhone ? t("System follows the phone: light by day, dark at night.") : t("System follows macOS: light by day, dark at night.")}>
+          <Setting title={t("Theme")} description={isPhone ? t("System follows the phone: light by day, dark at night.") : isServer ? t("System follows your device: light by day, dark at night.") : t("System follows macOS: light by day, dark at night.")}>
             <Choice
               label={t("Theme")}
               value={theme}
@@ -269,9 +271,15 @@ export function SettingsPage({ data, onChanged }: Props) {
         <Card className="gap-0 py-0">
           <Setting
             title={t("Notifications")}
-            description={t(
-              "A card bill due in 3 days, a budget at 80% or used up, a subscription that got pricier, a charge far above usual, and on the computer, a stock or fund you hold that got a red flag or fell in the screener. Checked on this device when it syncs.",
-            )}
+            description={
+              isServer
+                ? t(
+                    "A card bill due in 3 days, a budget at 80% or used up, a subscription that got pricier, a charge far above usual, and a stock or fund you hold that got a red flag or fell in the screener. Checked while Jabuti is open in this browser.",
+                  )
+                : t(
+                    "A card bill due in 3 days, a budget at 80% or used up, a subscription that got pricier, a charge far above usual, and on the computer, a stock or fund you hold that got a red flag or fell in the screener. Checked on this device when it syncs.",
+                  )
+            }
           >
             <Choice
               label={t("Notifications")}
@@ -300,7 +308,8 @@ export function SettingsPage({ data, onChanged }: Props) {
         <h2 className="text-muted-foreground text-sm font-medium">{t("Categorization")}</h2>
         <Rules rules={data.rules} categories={data.categories} onChanged={onChanged} />
       </section>
-      {!isPhone && <Devices />}
+      {/* Pairing ties a phone to a computer over Wi-Fi: a server has neither. */}
+      {!isPhone && !isServer && <Devices />}
       {!isPhone && <YourData />}
       <About />
     </div>

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/desktop/src-tauri"]
+members = ["crates/*", "apps/desktop/src-tauri", "apps/server"]
 
 [workspace.package]
 version = "0.7.0"
@@ -32,3 +32,13 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# `jabuti-server` serves many accounts in one process: a panic in one request must fail that
+# request, not abort everyone's server.
+[profile.server]
+inherits = "release"
+panic = "unwind"
+# Builds in minutes, not half an hour: thin LTO in parallel instead of whole-program in one
+# unit. A server waits on disks and the network, not on these last few percent.
+lto = "thin"
+codegen-units = 16

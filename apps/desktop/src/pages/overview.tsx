@@ -19,6 +19,7 @@ import { api, type Dashboard, type TransactionRow } from "@/lib/api";
 import { formatDate, formatMoney, isNegative } from "@/lib/format";
 import { locale, t, tName } from "@/lib/i18n";
 import { isPhone } from "@/lib/platform";
+import { isServer } from "@/server/account";
 import { cn } from "@/lib/utils";
 
 /** The currency most of the money is in: BRL when present. */
@@ -146,7 +147,9 @@ function Welcome({ data, onNavigate, onDemo, onImported }: { data: Dashboard; on
         <p className="text-muted-foreground">
           {isPhone
             ? t("Your money and investments in one place, kept on your devices.")
-            : t("Your money and investments in one place, on your computer. Start whichever way suits you:")}
+            : isServer
+              ? t("Your money and investments in one place, only you can see them. Start whichever way suits you:")
+              : t("Your money and investments in one place, on your computer. Start whichever way suits you:")}
         </p>
       </div>
       <div className={cn("grid gap-4 text-left", !isPhone && "sm:grid-cols-2")}>

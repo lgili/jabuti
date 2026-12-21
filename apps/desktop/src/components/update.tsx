@@ -9,11 +9,13 @@ import { Card, CardContent } from "@/components/ui/card";
 import { timeAgo } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { isPhone } from "@/lib/platform";
+import { isServer, useServerUpdate } from "@/server/account";
 
 const RELEASES = "https://github.com/lgili/jabuti/releases";
 const SEEN_KEY = "jabuti:version-seen";
-/** Phones install from the store or the Releases page; the in-app updater is desktop only. */
-export const canSelfUpdate = !isPhone;
+/** Phones install from the store or the Releases page, servers by whoever runs them; the
+ *  in-app updater is desktop only. */
+export const canSelfUpdate = !isPhone && !isServer;
 
 export const releaseUrl = (version: string) => `${RELEASES}/tag/v${version}`;
 
@@ -218,9 +220,14 @@ export function UpdateBanner() {
 export function About() {
   const s = useUpdate();
   const version = useVersion();
+  const newer = useServerUpdate(version);
   const description = canSelfUpdate
     ? updateText(s) || t("Updates are checked when Jabuti opens.")
-    : t("On the phone, install new versions from the Releases page.");
+    : isServer
+      ? newer
+        ? t("Jabuti {version} is available. Whoever runs this server installs it.", { version: newer })
+        : t("On this server, whoever runs it installs new versions.")
+      : t("On the phone, install new versions from the Releases page.");
   return (
     <section className="space-y-3">
       <h2 className="text-muted-foreground text-sm font-medium">{t("About")}</h2>

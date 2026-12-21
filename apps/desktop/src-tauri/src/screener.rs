@@ -17,7 +17,7 @@ use jabuti_core::screener::{
 };
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::b3::{download, fetch_day};
 use crate::{Db, err};
@@ -69,7 +69,7 @@ static SCORED: Mutex<Option<Scored>> = Mutex::new(None);
 
 /// The scored list from the saved data; `refresh` downloads it again first (about 30 MB).
 #[tauri::command]
-pub async fn screener(app: AppHandle, refresh: bool) -> Result<Screen, String> {
+pub async fn screener<R: Runtime>(app: AppHandle<R>, refresh: bool) -> Result<Screen, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = app
             .path()
@@ -131,7 +131,7 @@ pub(crate) fn screen_file(path: &Path, held: &[(String, f64)]) -> Result<Screen,
 
 /// What changed for the stocks and funds the person holds since the download before.
 #[tauri::command]
-pub async fn screener_alerts(app: AppHandle) -> Result<Vec<Watch>, String> {
+pub async fn screener_alerts<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Watch>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = app
             .path()
@@ -170,7 +170,7 @@ fn scored(cache: &Cache, fresh: bool) -> Result<(Vec<Row>, Vec<Row>), String> {
 }
 
 /// (code, value) of every listed holding.
-fn held(app: &AppHandle) -> Result<Vec<(String, f64)>, String> {
+fn held<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<(String, f64)>, String> {
     Ok(app
         .state::<Db>()
         .0
@@ -211,7 +211,7 @@ type Issuers = BTreeMap<String, jabuti_core::irpf::Issuer>;
 static ISSUERS: Mutex<Option<(std::time::SystemTime, Issuers)>> = Mutex::new(None);
 
 /// Ticker -> CNPJ and name, from the screener's last download; empty when there is none.
-pub fn issuers(app: &AppHandle) -> Issuers {
+pub fn issuers<R: Runtime>(app: &AppHandle<R>) -> Issuers {
     let Ok(path) = app.path().app_data_dir().map(|d| d.join("screener.json")) else {
         return Issuers::new();
     };

@@ -6,6 +6,7 @@ import {
   EyeOff,
   LayoutDashboard,
   Landmark,
+  LogOut,
   type LucideIcon,
   RefreshCw,
   Repeat,
@@ -22,9 +23,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { timeAgo } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { isServer, signOut } from "@/server/account";
 
 /** The app icon's turtle (seen from above), in the current text color. */
-function JabutiMark({ className }: { className?: string }) {
+export function JabutiMark({ className }: { className?: string }) {
   return (
     <svg viewBox="212 206 600 600" className={className} aria-hidden>
       <mask id="jml" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
@@ -231,6 +233,7 @@ export function Sidebar({
           active={page === "settings"}
           onClick={() => onNavigate("settings")}
         />
+        {isServer && <NavItem icon={LogOut} label={t("Sign out")} active={false} onClick={signOut} />}
       </div>
     </aside>
   );

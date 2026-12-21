@@ -15,7 +15,7 @@ use jabuti_core::{Account, AccountKind, Holding, Snapshot, stable_id};
 use jabuti_storage::Store;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use uuid::Uuid;
 
 use crate::{Db, MonthTotal, belongs, clear_demo, err, now_ms};
@@ -272,7 +272,10 @@ pub fn load_demo(store: &mut Store, today: NaiveDate) -> jabuti_storage::Result<
 /// month-end prices the history still lacks; then revalues. Returns the date of the
 /// prices in use.
 #[tauri::command]
-pub async fn refresh_quotes(app: AppHandle, force: bool) -> Result<Option<NaiveDate>, String> {
+pub async fn refresh_quotes<R: Runtime>(
+    app: AppHandle<R>,
+    force: bool,
+) -> Result<Option<NaiveDate>, String> {
     tauri::async_runtime::spawn_blocking(move || refresh(&app.state::<Db>(), force))
         .await
         .map_err(err)?
@@ -578,8 +581,8 @@ pub(crate) fn return_sheet(
 
 /// The tax return's fields for one person's B3 assets and income in `year`.
 #[tauri::command]
-pub async fn tax_sheet(
-    app: AppHandle,
+pub async fn tax_sheet<R: Runtime>(
+    app: AppHandle<R>,
     owner: Option<String>,
     year: i32,
 ) -> Result<jabuti_core::irpf::Sheet, String> {
@@ -599,8 +602,8 @@ pub async fn tax_sheet(
 
 /// The same, as a CSV in Downloads; returns its path.
 #[tauri::command]
-pub async fn export_tax_sheet(
-    app: AppHandle,
+pub async fn export_tax_sheet<R: Runtime>(
+    app: AppHandle<R>,
     owner: Option<String>,
     year: i32,
 ) -> Result<String, String> {

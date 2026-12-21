@@ -302,6 +302,7 @@ export interface AiChat {
   model: string;
   has_key: boolean;
   access: AiLevel;
+  ollama_url: string;
 }
 
 export type ScreenerFactor =
@@ -637,9 +638,9 @@ export const api = {
   setAiAccess: (level: AiLevel) => invoke<void>("set_ai_access", { level }),
   addToClaudeDesktop: () => invoke<void>("add_to_claude_desktop"),
   aiChat: () => invoke<AiChat>("ai_chat"),
-  /** `key`: null keeps the saved one, "" removes it. */
-  setAiChat: (provider: AiProvider, model: string, key: string | null) =>
-    invoke<void>("set_ai_chat", { provider, model, key }),
+  /** `key`: null keeps the saved one, "" removes it. `ollamaUrl`: null keeps it. */
+  setAiChat: (provider: AiProvider, model: string, key: string | null, ollamaUrl: string | null = null) =>
+    invoke<void>("set_ai_chat", { provider, model, key, ollamaUrl }),
   aiAsk: (messages: AiMessage[]) => invoke<AiMessage[]>("ai_ask", { messages }),
   screener: (refresh = false) => invoke<Screen>("screener", { refresh }),
   screenerAlerts: () => invoke<ScreenerWatch[]>("screener_alerts"),

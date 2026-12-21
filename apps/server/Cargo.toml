@@ -1,0 +1,26 @@
+[package]
+name = "jabuti-server"
+description = "Jabuti as a multi-account web server (see docs/adr/0002-server-mode.md)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jabuti-desktop = { path = "../desktop/src-tauri", default-features = false }
+# `test` gives the mock runtime the accounts run on: the same commands, no window.
+tauri = { version = "2.13", default-features = false, features = ["test"] }
+keyring.workspace = true
+# Every account's database encrypted (SQLCipher), with its own key.
+jabuti-storage = { workspace = true, features = ["sqlcipher"] }
+rusqlite.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "process"] }
+tower-http = { version = "0.6", features = ["fs", "set-header", "limit"] }
+# To Kratos on 127.0.0.1, and to GitHub for the latest version's number.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+getrandom = "0.3"

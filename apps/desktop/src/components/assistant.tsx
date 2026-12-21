@@ -183,7 +183,7 @@ export function AssistantPage({ onChanged }: { onChanged: () => void }) {
         title={t("Assistant")}
         description={
           chat.provider === "ollama"
-            ? t("Runs on Ollama, on this computer: nothing leaves it.")
+            ? t("Runs on your own Ollama: nothing goes to an AI company.")
             : t("Uses your Claude API key: your question and what the assistant reads go to Anthropic.")
         }
         actions={
@@ -267,11 +267,12 @@ function ChatSettings({ chat, onSaved }: { chat: AiChat; onSaved: () => void }) 
   const [provider, setProvider] = useState<AiProvider>(chat.provider);
   const [model, setModel] = useState(chat.model === DEFAULT_MODEL[chat.provider] ? "" : chat.model);
   const [key, setKey] = useState("");
+  const [url, setUrl] = useState(chat.ollama_url ?? "");
   const [error, setError] = useState<string | null>(null);
 
   const save = (newKey: string | null) =>
     api
-      .setAiChat(provider, model, newKey)
+      .setAiChat(provider, model, newKey, provider === "ollama" ? url : null)
       .then(onSaved)
       .catch((e) => setError(t(String(e))));
 
@@ -282,7 +283,7 @@ function ChatSettings({ chat, onSaved }: { chat: AiChat; onSaved: () => void }) 
           {(
             [
               ["anthropic", t("Claude (your API key)")],
-              ["ollama", t("Ollama (on this computer)")],
+              ["ollama", t("Ollama (your own)")],
             ] as [AiProvider, string][]
           ).map(([p, label]) => (
             <Button
@@ -318,7 +319,13 @@ function ChatSettings({ chat, onSaved }: { chat: AiChat; onSaved: () => void }) 
             </span>
           </label>
         ) : (
-          <p className="text-muted-foreground">{t("Install Ollama from ollama.com, then run: ollama pull {model}", { model: model || DEFAULT_MODEL.ollama })}</p>
+          <>
+            <label className="block space-y-1">
+              <span className="font-medium">{t("Ollama address")}</span>
+              <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://localhost:11434" />
+            </label>
+            <p className="text-muted-foreground">{t("Install Ollama from ollama.com, then run: ollama pull {model}", { model: model || DEFAULT_MODEL.ollama })}</p>
+          </>
         )}
         <div className="flex flex-wrap gap-2">
           <Button size="sm" onClick={() => save(key.trim() ? key : null)} disabled={provider === "anthropic" && !chat.has_key && !key.trim()}>

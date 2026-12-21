@@ -1,0 +1,15 @@
+# What the server image (apps/server/Dockerfile) never needs.
+.git
+**/node_modules
+target
+apps/desktop/dist
+apps/desktop/dist-demo
+apps/desktop/dist-server
+apps/desktop/src-tauri/gen
+site
+docs/screenshots
+# Secrets never enter the image.
+**/.env
+apps/server/master_key
+apps/server/smtp_url
+apps/server/backups

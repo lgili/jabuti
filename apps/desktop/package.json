@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "tauri": "tauri",
-    "build:demo": "vite build --mode demo --base ./ --outDir dist-demo"
+    "build:demo": "vite build --mode demo --base ./ --outDir dist-demo",
+    "build:server": "vite build --mode server --outDir dist-server"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

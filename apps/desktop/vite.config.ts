@@ -18,11 +18,21 @@ const demoAliases = {
   "@tauri-apps/plugin-notification": stubs,
   "@tauri-apps/plugin-barcode-scanner": stubs,
 };
+// `vite build --mode server`: the self-hosted server (apps/server), commands over HTTP.
+const serverAliases = { ...demoAliases, "@tauri-apps/api/core": path.resolve(__dirname, "./src/server/core.ts") };
 
 export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss()],
+  // The server build has a second page: its sign-in screens (src/server/login.tsx).
+  build:
+    mode === "server"
+      ? { rollupOptions: { input: { index: path.resolve(__dirname, "index.html"), login: path.resolve(__dirname, "login.html") } } }
+      : undefined,
   resolve: {
-    alias: { ...(mode === "demo" ? demoAliases : {}), "@": path.resolve(__dirname, "./src") },
+    alias: {
+      ...(mode === "demo" ? demoAliases : mode === "server" ? serverAliases : {}),
+      "@": path.resolve(__dirname, "./src"),
+    },
   },
   // Tauri needs: Rust errors visible, a fixed port, and src-tauri out of the watcher.
   clearScreen: false,

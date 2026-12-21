@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { api, type TaxSheet as Sheet } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { isServer } from "@/server/account";
 
 /** A value with a button that copies it, for pasting into the tax program. */
 function Field({ label, value }: { label: string; value: string }) {
@@ -67,11 +68,14 @@ export function TaxSheet({ owner, year }: { owner: string | null; year: number }
         <div>
           <h3 className="font-medium">{t("For the tax program")}</h3>
           <p className="text-muted-foreground text-sm">
-            {t("Each asset's fields as the {next} program asks for them. Copy each one, or export them all.", {
-              next: year + 1,
-            })}
+            {isServer
+              ? t("Each asset's fields as the {next} program asks for them. Copy each one.", { next: year + 1 })
+              : t("Each asset's fields as the {next} program asks for them. Copy each one, or export them all.", {
+                  next: year + 1,
+                })}
           </p>
         </div>
+        {!isServer && (
         <Button
           variant="outline"
           size="sm"
@@ -88,6 +92,7 @@ export function TaxSheet({ owner, year }: { owner: string | null; year: number }
           <Download />
           {t("Export CSV")}
         </Button>
+        )}
       </div>
       {saved && (
         <p className="text-muted-foreground text-sm" role="status">

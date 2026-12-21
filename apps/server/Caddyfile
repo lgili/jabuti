@@ -1,0 +1,8 @@
+# HTTPS for Jabuti; Caddy gets and renews the certificate.
+{$JABUTI_HOST} {
+	encode zstd gzip
+	reverse_proxy jabuti:8080 {
+		# Who's knocking: Jabuti counts sign-in attempts per address.
+		header_up X-Real-IP {client_ip}
+	}
+}

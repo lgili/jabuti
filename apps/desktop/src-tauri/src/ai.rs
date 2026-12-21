@@ -14,9 +14,9 @@ use jabuti_mcp::Access;
 use jabuti_storage::Store;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
-use crate::{Db, KEYCHAIN_SERVICE, err};
+use crate::{Db, Keychain, err};
 
 const PROVIDER_KEY: &str = "ai_provider";
 const MODEL_KEY: &str = "ai_model";
@@ -24,8 +24,45 @@ const MODEL_KEY: &str = "ai_model";
 const KEY_ENTRY: &str = "ai:anthropic";
 /// Model calls per question; each one may run several tools.
 const MAX_STEPS: usize = 8;
-// shortcut: fixed local URL; make it a setting if someone runs Ollama on another machine.
+/// Ollama's address unless the person sets another (Ollama on another machine).
 const OLLAMA: &str = "http://localhost:11434";
+const OLLAMA_URL_KEY: &str = "ai_ollama_url";
+
+/// The only Ollama addresses allowed, when managed: the server mode's, set by whoever runs
+/// it, so an address one person types can't make the server call its own network. Not
+/// managed in the apps, where any address goes.
+pub struct OllamaAllowed(pub Vec<String>);
+
+/// `http(s)://host[:port][/path]`, without a trailing slash.
+fn ollama_address(input: &str) -> Result<String, String> {
+    let url = input.trim().trim_end_matches('/');
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .unwrap_or("");
+    let bad = |c: char| c.is_whitespace() || c.is_control() || "@?#\\".contains(c);
+    if rest.is_empty() || rest.starts_with('/') || url.len() > 200 || url.chars().any(bad) {
+        return Err("That doesn't look like an Ollama address, e.g. http://localhost:11434".into());
+    }
+    Ok(url.to_owned())
+}
+
+fn ollama_url<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
+    let saved = app
+        .state::<Db>()
+        .0
+        .lock()
+        .map_err(err)?
+        .setting(OLLAMA_URL_KEY)
+        .map_err(err)?;
+    match app.try_state::<OllamaAllowed>() {
+        Some(allowed) => saved
+            .filter(|u| allowed.0.contains(u))
+            .or_else(|| allowed.0.first().cloned())
+            .ok_or_else(|| "This server has no Ollama. Use a Claude API key instead.".into()),
+        None => Ok(saved.unwrap_or_else(|| OLLAMA.into())),
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Provider {
@@ -63,14 +100,15 @@ pub struct AiChat {
     model: String,
     has_key: bool,
     access: &'static str,
+    ollama_url: String,
 }
 
-fn key_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYCHAIN_SERVICE, KEY_ENTRY).map_err(err)
+fn key_entry(service: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(service, KEY_ENTRY).map_err(err)
 }
 
-fn api_key() -> Result<Option<String>, String> {
-    match key_entry()?.get_password() {
+fn api_key(service: &str) -> Result<Option<String>, String> {
+    match key_entry(service)?.get_password() {
         Ok(k) => Ok(Some(k)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(err(e)),
@@ -96,31 +134,53 @@ fn stored(db: &Db) -> Result<(Provider, String, Access), String> {
 }
 
 #[tauri::command]
-pub fn ai_chat(db: State<'_, Db>) -> Result<AiChat, String> {
+pub fn ai_chat<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Db>,
+    vault: State<'_, Keychain>,
+) -> Result<AiChat, String> {
     let (provider, model, access) = stored(&db)?;
     Ok(AiChat {
         provider: provider.as_str(),
         model,
         // No keychain (e.g. Linux without a secret service) still lets Ollama users in.
-        has_key: api_key().ok().flatten().is_some(),
+        has_key: api_key(&vault.0).ok().flatten().is_some(),
         access: access.as_str(),
+        ollama_url: ollama_url(&app).unwrap_or_default(),
     })
 }
 
-/// `key`: `None` keeps the stored one, `""` removes it.
+/// `key`: `None` keeps the stored one, `""` removes it. `ollama_url`: `None` keeps it.
 #[tauri::command]
-pub fn set_ai_chat(
+pub fn set_ai_chat<R: Runtime>(
+    app: AppHandle<R>,
     db: State<'_, Db>,
+    vault: State<'_, Keychain>,
     provider: String,
     model: String,
     key: Option<String>,
+    ollama_url: Option<String>,
 ) -> Result<(), String> {
     let model = model.trim();
     if model.len() > 100 || model.chars().any(char::is_control) {
         return Err("That model name doesn't look right.".into());
     }
+    if let (Some(_), Some(allowed)) = (&ollama_url, app.try_state::<OllamaAllowed>())
+        && allowed.0.is_empty()
+    {
+        return Err("This server has no Ollama. Use a Claude API key instead.".into());
+    }
+    let ollama_url = ollama_url.as_deref().map(ollama_address).transpose()?;
+    if let (Some(url), Some(allowed)) = (&ollama_url, app.try_state::<OllamaAllowed>())
+        && !allowed.0.contains(url)
+    {
+        return Err("This server only reaches the Ollama addresses its administrator set.".into());
+    }
     {
         let store = db.0.lock().map_err(err)?;
+        if let Some(url) = &ollama_url {
+            store.set_setting(OLLAMA_URL_KEY, url).map_err(err)?;
+        }
         store
             .set_setting(PROVIDER_KEY, Provider::parse(Some(&provider)).as_str())
             .map_err(err)?;
@@ -128,18 +188,21 @@ pub fn set_ai_chat(
     }
     match key.as_deref().map(str::trim) {
         None => Ok(()),
-        Some("") => match key_entry()?.delete_credential() {
+        Some("") => match key_entry(&vault.0)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(err(e)),
         },
-        Some(k) => key_entry()?.set_password(k).map_err(err),
+        Some(k) => key_entry(&vault.0)?.set_password(k).map_err(err),
     }
 }
 
 /// Sends the conversation (Messages API shape) and returns it with the assistant's turn
 /// appended, tool calls and results included. The app keeps the conversation in memory.
 #[tauri::command]
-pub async fn ai_ask(app: AppHandle, messages: Vec<Value>) -> Result<Vec<Value>, String> {
+pub async fn ai_ask<R: Runtime>(
+    app: AppHandle<R>,
+    messages: Vec<Value>,
+) -> Result<Vec<Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let db_path = app.path().app_data_dir().map_err(err)?.join("jabuti.db");
         let (provider, model, access) = stored(&app.state::<Db>())?;
@@ -147,18 +210,27 @@ pub async fn ai_ask(app: AppHandle, messages: Vec<Value>) -> Result<Vec<Value>, 
             return Err("Turn on AI access first, in Settings → Your data.".into());
         }
         let key = match provider {
-            Provider::Anthropic => Some(api_key()?.ok_or("Add your Claude API key first.")?),
+            Provider::Anthropic => {
+                Some(api_key(&app.state::<Keychain>().0)?.ok_or("Add your Claude API key first.")?)
+            }
             Provider::Ollama => None,
+        };
+        let ollama = match provider {
+            Provider::Ollama => ollama_url(&app)?,
+            Provider::Anthropic => String::new(),
         };
         let client = Client {
             agent: ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(180)))
                 .http_status_as_error(false)
+                // An answer can't send the request on to another address.
+                .max_redirects(0)
                 .build()
                 .into(),
             provider,
             model,
             key,
+            ollama,
         };
         let system = system(access, Local::now().date_naive());
         converse(&db_path, messages, |m| client.send(&system, m))
@@ -294,6 +366,8 @@ struct Client {
     provider: Provider,
     model: String,
     key: Option<String>,
+    /// Ollama's address, when that's the provider.
+    ollama: String,
 }
 
 impl Client {
@@ -312,7 +386,7 @@ impl Client {
                 .header("anthropic-version", "2026-10-21"),
             Provider::Ollama => self
                 .agent
-                .post(format!("{OLLAMA}/v1/messages"))
+                .post(format!("{}/v1/messages", self.ollama))
                 .header("anthropic-version", "2023-06-01"),
         };
         if let Some(key) = &self.key {
@@ -325,7 +399,7 @@ impl Client {
         let mut res = req.send_json(&body).map_err(|e| match e {
             ureq::Error::Timeout(_) => "The assistant took too long to answer.".to_owned(),
             _ if self.provider == Provider::Ollama => {
-                "Can't reach Ollama on this computer. Is it running?".to_owned()
+                "Can't reach Ollama at that address. Is it running?".to_owned()
             }
             e => format!("Can't reach the assistant: {e}"),
         })?;
@@ -390,6 +464,32 @@ fn converse(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ollama_address_is_just_scheme_host_and_port() {
+        for (typed, saved) in [
+            ("http://localhost:11434", "http://localhost:11434"),
+            (" http://192.168.0.10:11434/ ", "http://192.168.0.10:11434"),
+            (
+                "https://ollama.example.com/api",
+                "https://ollama.example.com/api",
+            ),
+        ] {
+            assert_eq!(ollama_address(typed).unwrap(), saved);
+        }
+        for bad in [
+            "",
+            "localhost:11434",
+            "ftp://x",
+            "http://",
+            "http:///x",
+            "http://a@b",
+            "http://a b",
+            "http://x/?q",
+        ] {
+            assert!(ollama_address(bad).is_err(), "{bad}");
+        }
+    }
     use jabuti_storage::Store;
 
     #[test]
