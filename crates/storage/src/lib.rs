@@ -297,6 +297,16 @@ CREATE TABLE loans (
     deleted_at   INTEGER
 ) STRICT;
 "#,
+    // DARFs the person marked as paid: the B3 account and the month ("2026-11") it is for.
+    r#"
+CREATE TABLE darf_payments (
+    account_id TEXT NOT NULL,
+    month      TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (account_id, month)
+) STRICT;
+"#,
 ];
 
 /// Devices sync only when both run the same schema.
@@ -1332,6 +1342,41 @@ impl Store {
                 l.first_due.to_string(),
                 l.system.as_str(),
                 now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The (account, year, month) of every DARF marked as paid.
+    pub fn paid_darfs(&self) -> Result<Vec<(Uuid, i32, u32)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT account_id, month FROM darf_payments WHERE deleted_at IS NULL")?;
+        stmt.query_map([], |row| {
+            let (year, month) = parse(row, 1, |s: &str| {
+                let (y, m) = s.split_once('-').ok_or("not a month")?;
+                Ok::<_, String>((
+                    y.parse::<i32>().map_err(|e| e.to_string())?,
+                    m.parse::<u32>().map_err(|e| e.to_string())?,
+                ))
+            })?;
+            Ok((parse(row, 0, Uuid::parse_str)?, year, month))
+        })?
+        .collect()
+    }
+
+    pub fn set_darf_paid(&self, account_id: Uuid, year: i32, month: u32, paid: bool) -> Result<()> {
+        let deleted = (!paid).then(now_ms);
+        self.conn.execute(
+            "INSERT INTO darf_payments (account_id, month, updated_at, deleted_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(account_id, month) DO UPDATE SET
+                updated_at = excluded.updated_at, deleted_at = excluded.deleted_at",
+            params![
+                account_id.to_string(),
+                format!("{year:04}-{month:02}"),
+                now_ms(),
+                deleted
             ],
         )?;
         Ok(())
@@ -2560,6 +2605,18 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[test]
+    fn a_darf_is_marked_paid_and_unmarked() {
+        let store = Store::open_in_memory().unwrap();
+        let account = new_id();
+        store.set_darf_paid(account, 2026, 11, true).unwrap();
+        store.set_darf_paid(account, 2026, 9, true).unwrap();
+        store.set_darf_paid(account, 2026, 9, false).unwrap();
+        assert_eq!(store.paid_darfs().unwrap(), vec![(account, 2026, 11)]);
+        store.set_darf_paid(account, 2026, 9, true).unwrap(); // and back
+        assert_eq!(store.paid_darfs().unwrap().len(), 2);
     }
 
     #[test]

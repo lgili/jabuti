@@ -97,6 +97,12 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "DARF on {month}'s sales": "DARF das vendas de {month}",
+  "code 6015, paid at your bank": "código 6015, pago no app do seu banco",
+  "paid": "pago",
+  "I paid it": "Já paguei",
+  "DARF due {date}": "DARF vence em {date}",
+  "Tax on {month}'s sales: {amount}, code 6015": "Imposto das vendas de {month}: {amount}, código 6015",
   "Stocks: 15%, exempt when the month's ordinary stock sales stay under R$ 20,000. ETFs, BDRs and options: 15%. Day trades and real estate funds: 20%. Each kind of loss offsets future gains of the same kind. The tax brokers withhold (0.005% of a day's sales, 1% of day-trade gains) is estimated and already taken off the DARF: check it against your brokerage notes.": "Ações: 15%, isentas quando as vendas comuns de ações no mês ficam abaixo de R$ 20 mil. ETFs, BDRs e opções: 15%. Day trade e fundos imobiliários: 20%. Cada tipo de prejuízo compensa ganhos futuros do mesmo tipo. O imposto retido pela corretora (0,005% das vendas do dia, 1% do ganho em day trade) é estimado e já está descontado do DARF: confira com as notas de corretagem.",
   "− {amount} withheld": "− {amount} retido na fonte",
   "Withheld tax not used yet (estimate)": "Imposto retido ainda não usado (estimativa)",

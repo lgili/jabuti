@@ -13,7 +13,7 @@ import type { Page } from "@/components/shell";
 import { PageHeader } from "@/components/shell";
 import { Spending } from "@/components/spending";
 import { Subscriptions } from "@/components/subscriptions";
-import { InvestmentAlerts, InvestmentInsights, useInvestmentReport } from "@/components/tax-report";
+import { InvestmentAlerts, InvestmentInsights, type SetPaid, useInvestmentReport } from "@/components/tax-report";
 import { Crypto } from "@/components/crypto";
 import { Transactions } from "@/components/transactions";
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,7 @@ import { Calendar } from "@/components/calendar";
 import { mainCurrency } from "@/pages/overview";
 import { About } from "@/components/update";
 import { YourData } from "@/components/your-data";
-import type { Dashboard } from "@/lib/api";
+import { api, type Dashboard } from "@/lib/api";
 import { lang, setLang, t } from "@/lib/i18n";
 import { alertsOn, notifyNew, setAlertsOn } from "@/lib/alerts";
 import { isPhone } from "@/lib/platform";
@@ -122,8 +122,13 @@ export function SubscriptionsPage({ data }: Props) {
   );
 }
 
-export function InvestmentsPage({ data, owner, onChanged }: Props) {
+export function InvestmentsPage({ data, owner, onChanged, onError }: Props) {
   const { report, setYear } = useInvestmentReport(owner, data);
+  const setPaid: SetPaid = (account, year, month, paid) =>
+    api
+      .setDarfPaid(account, year, month, paid)
+      .then(onChanged)
+      .catch((err) => onError(String(err)));
   return (
     <div className="space-y-6">
       <PageHeader
@@ -131,7 +136,7 @@ export function InvestmentsPage({ data, owner, onChanged }: Props) {
         description={t("Positions from your institutions and your B3 statements, at the exchange's latest close.")}
         actions={!isPhone && <B3Import people={data.people} owner={owner} onImported={onChanged} />}
       />
-      <InvestmentAlerts report={report} />
+      <InvestmentAlerts report={report} onPaid={setPaid} />
       {data.holdings.length > 0 ? (
         <Investments holdings={data.holdings} allocation={data.allocation} totals={data.investments_total} />
       ) : (
@@ -149,7 +154,7 @@ export function InvestmentsPage({ data, owner, onChanged }: Props) {
         onChanged={onChanged}
       />
       <Contribution owner={owner} version={data} />
-      <InvestmentInsights report={report} owner={owner} onYear={setYear} />
+      <InvestmentInsights report={report} owner={owner} onYear={setYear} onPaid={setPaid} />
     </div>
   );
 }

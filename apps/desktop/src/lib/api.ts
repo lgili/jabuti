@@ -205,7 +205,12 @@ export interface InvestmentReport {
   income_total: string;
   quotes_date: string | null;
   oversold: string[];
-  next_darf: { year: number; month: number; amount: string; due: string } | null;
+  /** The next DARF not yet due and not marked as paid. */
+  next_darf: { account_id: string; year: number; month: number; amount: string; due: string } | null;
+  /** The B3 account in view when it is one person's: what "paid" marks go on. */
+  account_id: string | null;
+  /** Months ("2026-11") whose DARF was marked as paid. */
+  paid: string[];
   performance: { points: ReturnPoint[]; windows: ReturnWindow[] } | null;
 }
 
@@ -418,6 +423,7 @@ export type Alert =
   | { kind: "bill"; key: string; account_id: string; due_date: string; total: string }
   | { kind: "budget"; key: string; category_id: string | null; currency: string; spent: string; limit: string; level: number }
   | { kind: "price_rise"; key: string; name: string; currency: string; from: string; to: string }
+  | { kind: "darf"; key: string; account_id: string; year: number; month: number; due_date: string; amount: string }
   | { kind: "unusual"; key: string; description: string; currency: string; date: string; amount: string; typical: string };
 
 /** Something that changed for a held stock or fund since the screener's previous download. */
@@ -555,7 +561,7 @@ export interface GoalInput {
 /** Something due or expected in the next 30 days. */
 export interface CalendarEvent {
   date: string;
-  kind: "bill" | "recurring" | "income" | "installment";
+  kind: "bill" | "recurring" | "income" | "installment" | "tax";
   name: string;
   account_id: string;
   currency: string;
@@ -695,5 +701,7 @@ export const api = {
   setGoal: (goal: GoalInput) => invoke<void>("set_goal", { goal }),
   deleteGoal: (id: string) => invoke<void>("delete_goal", { id }),
   setLoan: (loan: LoanInput) => invoke<void>("set_loan", { loan }),
+  setDarfPaid: (accountId: string, year: number, month: number, paid: boolean) =>
+    invoke<void>("set_darf_paid", { accountId, year, month, paid }),
   deleteLoan: (id: string) => invoke<void>("delete_loan", { id }),
 };

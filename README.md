@@ -45,8 +45,9 @@ data, nothing to install.
   study, not advice.
 - **Income tax (IR).** Assets on 31 December at cost, exempt and taxable income, and the
   monthly tax on sales: day trades, the R$ 20,000 stock exemption, losses carried forward
-  and the DARF to pay, with its due date. Each asset's return fields (group, code, CNPJ, a
-  description to paste) with copy buttons and a CSV export.
+  and the DARF to pay, with its due date on the calendar and a reminder five days before.
+  Each asset's return fields (group, code, CNPJ, a description to paste) with copy buttons
+  and a CSV export.
 - **Alerts.** Optional notifications for a card bill due in 3 days, a budget at 80% or used
   up, a subscription that got pricier, or a charge far above what its category usually
   costs. Worked out on your device.

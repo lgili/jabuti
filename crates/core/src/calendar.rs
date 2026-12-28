@@ -21,6 +21,8 @@ pub enum EventKind {
     Income,
     /// A loan's installment (`account_id` is the loan's id).
     Installment,
+    /// A DARF on stock-exchange sales (`name` is its month, "2026-11").
+    Tax,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

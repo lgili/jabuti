@@ -1,7 +1,7 @@
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 
 import type { Alert, Dashboard } from "@/lib/api";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate, formatMoney, monthName } from "@/lib/format";
 import { t } from "@/lib/i18n";
 
 const ON_KEY = "jabuti.alerts";
@@ -39,6 +39,14 @@ function text(a: Alert, data: Dashboard): { title: string; body: string } {
       return {
         title: t("{name} got more expensive", { name: a.name }),
         body: t("From {from} to {to}", { from: formatMoney(a.from, a.currency), to: formatMoney(a.to, a.currency) }),
+      };
+    case "darf":
+      return {
+        title: t("DARF due {date}", { date: formatDate(a.due_date) }),
+        body: t("Tax on {month}'s sales: {amount}, code 6015", {
+          month: monthName(`${a.year}-${String(a.month).padStart(2, "0")}`),
+          amount: formatMoney(a.amount, "BRL"),
+        }),
       };
     case "unusual":
       return {

@@ -16,6 +16,8 @@ use crate::{CardBill, Transaction};
 
 /// Days before a bill's due date to warn.
 const BILL_DAYS: i64 = 3;
+/// Days before a DARF's due date to warn: paying it takes a visit to the bank's app.
+pub const DARF_DAYS: i64 = 5;
 /// A charge counts as unusual from this many times its category's median...
 const UNUSUAL_TIMES: i64 = 3;
 /// ...and at least this much above it (in the account's currency), so small categories stay quiet.
@@ -47,6 +49,15 @@ pub enum Alert {
         currency: String,
         from: Decimal,
         to: Decimal,
+    },
+    /// Tax on a month's stock-exchange sales, still to pay.
+    Darf {
+        key: String,
+        account_id: Uuid,
+        year: i32,
+        month: u32,
+        due_date: NaiveDate,
+        amount: Decimal,
     },
     Unusual {
         key: String,

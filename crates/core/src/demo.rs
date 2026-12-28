@@ -397,7 +397,8 @@ pub fn b3_trades(today: NaiveDate) -> Vec<Trade> {
             push(buy_day, TradeKind::Buy, i, qty, (qty * price).round_dp(2));
         }
         // (month, ticker, share of the position sold)
-        for &(when, i, part) in &[(9u32, 1usize, 2i64), (19, 5, 3), (22, 0, 4)] {
+        // The last one, a fund sold last month, leaves a DARF due this month.
+        for &(when, i, part) in &[(9u32, 1usize, 2i64), (19, 5, 3), (22, 0, 4), (23, 4, 2)] {
             if m == when {
                 let day = weekday(month + Days::new(20));
                 let qty = (held[i] / Decimal::from(part)).floor();
@@ -475,7 +476,7 @@ mod tests {
                 .count(),
             6
         );
-        assert_eq!(sales.len(), 4);
+        assert_eq!(sales.len(), 5);
         assert_eq!(sales.iter().filter(|s| s.day_trade).count(), 1);
         // The day trade shows in the tax report with its 20% DARF.
         let class = |t: &str| {
@@ -491,6 +492,13 @@ mod tests {
             .find(|m| !m.day_trade.is_zero())
             .expect("a day-trade month");
         assert!(day.day_trade > Decimal::ZERO && day.darf.is_some());
+        // Last month's fund sale leaves a DARF still to pay: the demo has one to show.
+        let last = year.months.last().expect("a sale last month");
+        assert_eq!((last.month, last.fii > Decimal::ZERO), (11, true));
+        assert!(
+            last.darf.as_ref().is_some_and(|d| d.due > today),
+            "{last:?}"
+        );
         assert!(trades.iter().all(|t| t.date < today));
         assert!(trades.iter().any(|t| t.kind == TradeKind::FiiIncome));
         let prices = b3_prices(today);

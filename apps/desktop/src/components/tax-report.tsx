@@ -1,4 +1,4 @@
-import { ArrowDown, Receipt, TriangleAlert } from "lucide-react";
+import { ArrowDown, Check, Receipt, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { CLASS_LABEL } from "@/components/investments";
@@ -11,6 +11,11 @@ import { api, type InvestmentReport, type Losses, type TaxYear, type TradeKind }
 import { formatFullDate, formatMoney, isNegative } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+
+/** Marks a B3 account's DARF for a month as paid, or not. */
+export type SetPaid = (accountId: string, year: number, month: number, paid: boolean) => void;
+
+const monthKey = (m: { year: number; month: number }) => `${m.year}-${String(m.month).padStart(2, "0")}`;
 
 /** Where "Income tax" scrolls to. */
 const TAX_ID = "income-tax";
@@ -98,7 +103,7 @@ function LossLine({ label, losses }: { label: string; losses: Losses }) {
 }
 
 /** Each month's tax on sales: the results by kind, the losses still to offset and the DARF. */
-function TaxMonths({ tax }: { tax: TaxYear }) {
+function TaxMonths({ tax, paid, onPaid }: { tax: TaxYear; paid: string[]; onPaid?: (year: number, month: number, paid: boolean) => void }) {
   const last = tax.months.at(-1);
   const unknown = [...new Set(tax.months.flatMap((m) => m.unknown))];
   return (
@@ -157,6 +162,17 @@ function TaxMonths({ tax }: { tax: TaxYear }) {
                         <p className="text-muted-foreground text-xs">
                           {t("due {date}", { date: formatFullDate(m.darf.due) })}
                         </p>
+                        {onPaid && (
+                          <label className="text-muted-foreground mt-1 inline-flex cursor-pointer items-center gap-1.5 text-xs">
+                            <input
+                              type="checkbox"
+                              className="accent-primary size-3.5"
+                              checked={paid.includes(monthKey(m))}
+                              onChange={(e) => onPaid(m.year, m.month, e.target.checked)}
+                            />
+                            {t("paid")}
+                          </label>
+                        )}
                       </>
                     ) : !zero(m.carried) ? (
                       <span className="text-muted-foreground text-xs">{t("under R$ 10: added to the next one")}</span>
@@ -195,7 +211,7 @@ function TaxMonths({ tax }: { tax: TaxYear }) {
 }
 
 /** The tax to pay now, or that there is none, with a way down to the income tax section. */
-function TaxStatus({ darf }: { darf: InvestmentReport["next_darf"] }) {
+function TaxStatus({ darf, onPaid }: { darf: InvestmentReport["next_darf"]; onPaid: () => void }) {
   return (
     <Card className={cn("py-4", darf && "border-amber-500/50")} role="status">
       <CardContent className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
@@ -209,6 +225,11 @@ function TaxStatus({ darf }: { darf: InvestmentReport["next_darf"] }) {
               })
             : t("No DARF to pay right now.")}
         </span>
+        {darf && (
+          <Button size="sm" variant="ghost" onClick={onPaid}>
+            <Check /> {t("I paid it")}
+          </Button>
+        )}
         <Button
           size="sm"
           variant="outline"
@@ -227,12 +248,16 @@ function Tax({
   year,
   onYear,
   owner,
+  paid,
+  onPaid,
 }: {
   tax: TaxYear;
   years: number[];
   year: number;
   onYear: (y: number) => void;
   owner: string | null;
+  paid: string[];
+  onPaid?: (year: number, month: number, paid: boolean) => void;
 }) {
   const income = INCOME_GROUPS.map((g) => ({ ...g, lines: tax.income.filter((l) => g.kinds.includes(l.kind)) })).filter(
     (g) => g.lines.length > 0,
@@ -316,7 +341,7 @@ function Tax({
 
         <TaxSheet owner={owner} year={year} />
 
-        <TaxMonths tax={tax} />
+        <TaxMonths tax={tax} paid={paid} onPaid={onPaid} />
 
         <p className="text-muted-foreground border-t pt-4 text-xs">
           {t(
@@ -339,8 +364,9 @@ export function useInvestmentReport(owner: string | null, version: unknown) {
 }
 
 /** What needs attention first: a missing statement, and the tax to pay now. */
-export function InvestmentAlerts({ report }: { report: InvestmentReport | null }) {
+export function InvestmentAlerts({ report, onPaid }: { report: InvestmentReport | null; onPaid: SetPaid }) {
   if (!report) return null;
+  const darf = report.next_darf;
   return (
     <>
       {report.oversold.length > 0 && (
@@ -355,7 +381,12 @@ export function InvestmentAlerts({ report }: { report: InvestmentReport | null }
           </CardContent>
         </Card>
       )}
-      {report.tax && <TaxStatus darf={report.next_darf} />}
+      {report.tax && (
+        <TaxStatus
+          darf={darf}
+          onPaid={() => darf && onPaid(darf.account_id, darf.year, darf.month, true)}
+        />
+      )}
     </>
   );
 }
@@ -365,13 +396,16 @@ export function InvestmentInsights({
   report,
   owner,
   onYear,
+  onPaid,
 }: {
   report: InvestmentReport | null;
   owner: string | null;
   onYear: (y: number) => void;
+  onPaid: SetPaid;
 }) {
   if (!report) return null;
   const mixed = owner === null && report.owners.length > 1;
+  const account = report.account_id;
   return (
     <>
       {report.performance && <Performance performance={report.performance} />}
@@ -383,7 +417,17 @@ export function InvestmentInsights({
           </CardContent>
         </Card>
       ) : (
-        report.tax && <Tax tax={report.tax} years={report.years} year={report.tax.year} onYear={onYear} owner={owner} />
+        report.tax && (
+          <Tax
+            tax={report.tax}
+            years={report.years}
+            year={report.tax.year}
+            onYear={onYear}
+            owner={owner}
+            paid={report.paid}
+            onPaid={account ? (y, m, paid) => onPaid(account, y, m, paid) : undefined}
+          />
+        )
       )}
     </>
   );

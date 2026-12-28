@@ -18,6 +18,9 @@
 - The tax brokers withhold (0.005% of a day's sales over R$ 20,000, 1% of day-trade gains)
   is estimated from the sales and taken off the DARF; what a month doesn't use carries to
   the next ones of the year. B3 statements don't show it, so check it against the notes.
+- A DARF to pay shows on the calendar on its due date and, with notifications on, you are
+  told five days before. Mark it as paid (on the Investments page or in the year's table)
+  and it stops being asked for; the mark syncs to the paired devices.
 - Still out: futures, forwards and gold.
 
 **Starting with investments**

@@ -81,3 +81,7 @@ export function formatFullDate(isoDate: string): string {
     new Date(isoDate),
   );
 }
+
+/** "2026-11" -> "novembro". */
+export const monthName = (yearMonth: string) =>
+  new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(new Date(`${yearMonth}-01`));

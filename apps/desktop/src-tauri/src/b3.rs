@@ -444,14 +444,78 @@ pub struct InvestmentReport {
     performance: Option<Performance>,
     /// The next DARF still to pay, for one person's view.
     next_darf: Option<NextDarf>,
+    /// The B3 account in view, when it is one person's: what "paid" marks go on.
+    account_id: Option<Uuid>,
+    /// Months ("2026-11") whose DARF that account marked as paid.
+    paid: Vec<String>,
 }
 
-#[derive(Serialize)]
+/// A DARF not yet due and not marked as paid.
+#[derive(Serialize, Clone)]
 pub struct NextDarf {
+    /// The B3 account (one per person) whose sales it is for.
+    pub account_id: Uuid,
+    pub year: i32,
+    pub month: u32,
+    pub amount: Decimal,
+    pub due: NaiveDate,
+}
+
+/// Each B3 account's DARFs due from `today` on that aren't marked as paid, soonest first.
+/// A DARF is one person's, and so is a B3 account: `trades` may mix several.
+pub(crate) fn darfs_due(
+    store: &Store,
+    trades: &[Trade],
+    today: NaiveDate,
+) -> Result<Vec<NextDarf>, String> {
+    if !trades
+        .iter()
+        .any(|t| t.kind == jabuti_core::b3::TradeKind::Sell)
+    {
+        return Ok(Vec::new());
+    }
+    let prices = store.prices().map_err(err)?;
+    let paid = store.paid_darfs().map_err(err)?;
+    let mut by_account: BTreeMap<Uuid, Vec<Trade>> = BTreeMap::new();
+    for t in trades {
+        by_account.entry(t.account_id).or_default().push(t.clone());
+    }
+    let mut due: Vec<NextDarf> = by_account
+        .into_iter()
+        .flat_map(|(account_id, trades)| {
+            monthly_tax(&ledger(&trades).1, |t| tax_group(t, prices.class(t)))
+                .into_iter()
+                .filter_map(move |m| {
+                    m.darf.map(|d| NextDarf {
+                        account_id,
+                        year: m.year,
+                        month: m.month,
+                        amount: d.amount,
+                        due: d.due,
+                    })
+                })
+        })
+        .filter(|d| d.due >= today && !paid.contains(&(d.account_id, d.year, d.month)))
+        .collect();
+    due.sort_by_key(|d| d.due);
+    Ok(due)
+}
+
+#[tauri::command]
+pub fn set_darf_paid(
+    db: State<'_, Db>,
+    account_id: Uuid,
     year: i32,
     month: u32,
-    amount: Decimal,
-    due: NaiveDate,
+    paid: bool,
+) -> Result<(), String> {
+    if !(1..=12).contains(&month) {
+        return Err("month must be 1 to 12".into());
+    }
+    db.0.lock()
+        .map_err(err)?
+        .set_darf_paid(account_id, year, month, paid)
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -504,7 +568,7 @@ pub fn investment_report(
         })
         .collect();
     let income_total = income.iter().map(|m| m.total).sum();
-    let (positions, sales) = ledger(&trades);
+    let (positions, _) = ledger(&trades);
     let oversold = positions
         .into_iter()
         .filter(|p| p.oversold > Decimal::ZERO)
@@ -512,18 +576,18 @@ pub fn investment_report(
         .collect();
     // A DARF is per person: none for a view mixing several people's portfolios.
     let one_person = owner.is_some() || b3_owners.len() <= 1;
-    let next_darf = one_person
-        .then(|| monthly_tax(&sales, |t| tax_group(t, prices.class(t))))
+    let account_id = trades.first().map(|t| t.account_id).filter(|_| one_person);
+    let next_darf = match account_id {
+        Some(_) => darfs_due(&store, &trades, today)?.into_iter().next(),
+        None => None,
+    };
+    let paid = store
+        .paid_darfs()
+        .map_err(err)?
         .into_iter()
-        .flatten()
-        .filter_map(|m| m.darf.map(|d| (m.year, m.month, d)))
-        .find(|(.., d)| d.due >= today)
-        .map(|(year, month, d)| NextDarf {
-            year,
-            month,
-            amount: d.amount,
-            due: d.due,
-        });
+        .filter(|(a, ..)| Some(*a) == account_id)
+        .map(|(_, y, m)| format!("{y:04}-{m:02}"))
+        .collect();
     Ok(InvestmentReport {
         years,
         owners: b3_owners.into_iter().collect(),
@@ -540,6 +604,8 @@ pub fn investment_report(
             today,
         ),
         next_darf,
+        account_id,
+        paid,
     })
 }
 
@@ -780,6 +846,60 @@ mod tests {
         assert_eq!(h.class, AssetClass::Etf);
         let balance = store.list_accounts().unwrap()[0].balance;
         assert_eq!(balance.to_string(), "976.02");
+    }
+
+    #[test]
+    fn a_darf_is_due_until_it_is_paid_or_its_date_passes() {
+        use jabuti_core::b3::TradeKind;
+        let mut store = Store::open_in_memory().unwrap();
+        let account = account_for(None);
+        store.upsert_account(&account).unwrap();
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let trade = |date, kind, qty: i64, value: i64| Trade {
+            id: jabuti_core::new_id(),
+            account_id: account.id,
+            date,
+            kind,
+            ticker: "BOVA11".into(),
+            broker: "XP".into(),
+            quantity: Decimal::from(qty),
+            signed_qty: Decimal::from(if kind == TradeKind::Sell { -qty } else { qty }),
+            price: None,
+            value: Some(Decimal::from(value)),
+        };
+        store
+            .import_trades(&[
+                trade(d(2025, 1, 10), TradeKind::Buy, 100, 10_000),
+                trade(d(2025, 3, 10), TradeKind::Sell, 100, 12_000), // 2000 x 15%
+            ])
+            .unwrap();
+        store
+            .upsert_quotes(&[Quote {
+                code: "BOVA11".into(),
+                date: d(2025, 3, 10),
+                close: "120".parse().unwrap(),
+                class: AssetClass::Etf,
+            }])
+            .unwrap();
+        let trades = store.list_trades().unwrap();
+        let due = darfs_due(&store, &trades, d(2025, 3, 20)).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(
+            (due[0].account_id, due[0].month, due[0].amount, due[0].due),
+            (account.id, 3, Decimal::from(300), d(2025, 4, 30))
+        );
+        // The day after it was due it is no longer "next": nobody is nagged about the past.
+        assert!(
+            darfs_due(&store, &trades, d(2025, 5, 1))
+                .unwrap()
+                .is_empty()
+        );
+        store.set_darf_paid(account.id, 2025, 3, true).unwrap();
+        assert!(
+            darfs_due(&store, &trades, d(2025, 3, 20))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

@@ -275,13 +275,39 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     );
     let mut bills = store.list_bills().map_err(err)?;
     bills.retain(|b| accounts.iter().any(|a| a.id == b.account_id));
-    let alerts = jabuti_core::alerts::alerts(&bills, &spending, &recurring, &spending_only, today);
+    let mut alerts =
+        jabuti_core::alerts::alerts(&bills, &spending, &recurring, &spending_only, today);
     let mut trades = store.list_trades().map_err(err)?;
     trades.retain(|t| accounts.iter().any(|a| a.id == t.account_id));
     let mut calendar = jabuti_core::calendar::upcoming(
         &accounts, &bills, &recurring, &trades, &holdings, today, 30,
     );
     calendar.extend(jabuti_core::calendar::installments(&loans, today, 30));
+    for d in b3::darfs_due(&store, &trades, today)? {
+        let days = (d.due - today).num_days();
+        if days <= jabuti_core::alerts::DARF_DAYS {
+            alerts.push(jabuti_core::alerts::Alert::Darf {
+                key: format!("darf:{}:{}-{:02}", d.account_id, d.year, d.month),
+                account_id: d.account_id,
+                year: d.year,
+                month: d.month,
+                due_date: d.due,
+                amount: d.amount,
+            });
+        }
+        if days <= 30 {
+            calendar.push(jabuti_core::calendar::Event {
+                date: d.due,
+                kind: jabuti_core::calendar::EventKind::Tax,
+                name: format!("{}-{:02}", d.year, d.month),
+                account_id: d.account_id,
+                currency: "BRL".into(),
+                amount: -d.amount,
+                on_card: false,
+                estimated: false,
+            });
+        }
+    }
     calendar.sort_by_key(|e| e.date);
     let recurring_total = recurring.iter().fold(BTreeMap::new(), |mut m, r| {
         *m.entry(r.currency.clone()).or_insert(Decimal::ZERO) += r.monthly;
@@ -1832,6 +1858,7 @@ pub fn run() {
             delete_goal,
             set_loan,
             delete_loan,
+            b3::set_darf_paid,
             import_file,
             b3::import_b3,
             b3::refresh_quotes,
