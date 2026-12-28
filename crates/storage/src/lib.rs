@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use std::collections::HashSet;
 
-use jabuti_core::b3::{Quote, Trade, TradeKind};
+use jabuti_core::b3::{BrokerNote, Quote, Trade, TradeKind};
 use jabuti_core::categories::{RETIRED_RULES, categorize, defaults, from_pluggy};
 use jabuti_core::goals::Goal;
 use jabuti_core::loans::{Loan, System as LoanSystem};
@@ -305,6 +305,19 @@ CREATE TABLE darf_payments (
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
     PRIMARY KEY (account_id, month)
+) STRICT;
+"#,
+    // Brokerage notes: a trading day's fees and tax withheld, which B3's statements lack.
+    r#"
+CREATE TABLE broker_notes (
+    id         TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    date       TEXT NOT NULL,
+    fees       TEXT NOT NULL,
+    withheld   TEXT NOT NULL,
+    net        TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
 ) STRICT;
 "#,
 ];
@@ -922,15 +935,60 @@ impl Store {
         Ok(added)
     }
 
+    /// Adds brokerage notes; ones already stored are left alone. Returns how many were new.
+    pub fn import_notes(&mut self, notes: &[BrokerNote]) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let mut added = 0;
+        let now = now_ms();
+        for n in notes {
+            added += tx.execute(
+                "INSERT OR IGNORE INTO broker_notes
+                    (id, account_id, date, fees, withheld, net, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    n.id().to_string(),
+                    n.account_id.to_string(),
+                    n.date.to_string(),
+                    n.fees.to_string(),
+                    n.withheld.to_string(),
+                    n.net.to_string(),
+                    now
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(added)
+    }
+
+    pub fn list_notes(&self) -> Result<Vec<BrokerNote>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT account_id, date, fees, withheld, net FROM broker_notes
+             WHERE deleted_at IS NULL ORDER BY date",
+        )?;
+        stmt.query_map([], |row| {
+            Ok(BrokerNote {
+                account_id: parse(row, 0, Uuid::parse_str)?,
+                date: parse(row, 1, NaiveDate::from_str)?,
+                fees: parse(row, 2, Decimal::from_str)?,
+                withheld: parse(row, 3, Decimal::from_str)?,
+                net: parse(row, 4, Decimal::from_str)?,
+            })
+        })?
+        .collect()
+    }
+
     /// Every trade of accounts that still exist, oldest first, plus the worthless expiry of
     /// each option left open past its date (worked out, never stored: an older statement
     /// imported later may show it was closed).
+    /// Days with a brokerage note have its fees in the trades' values and one `Withheld`
+    /// entry with the tax it says was withheld.
     pub fn list_trades(&self) -> Result<Vec<Trade>> {
         // UTC is at most a few hours ahead of Brazil: an option expires here after its close.
         let today = NaiveDate::from_num_days_from_ce_opt(719_163 + (now_ms() / 86_400_000) as i32)
             .unwrap_or_default();
         let mut trades = self.stored_trades()?;
         trades.extend(jabuti_core::b3::option_expiries(&trades, today));
+        jabuti_core::b3::apply_notes(&mut trades, &self.list_notes()?);
         trades.sort_by_key(|t| t.date);
         Ok(trades)
     }
@@ -2605,6 +2663,42 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[test]
+    fn a_brokerage_note_is_kept_once_and_shows_in_the_trades_of_its_day() {
+        use jabuti_core::b3::TradeKind;
+        let mut store = Store::open_in_memory().unwrap();
+        let account = jabuti_core::demo::accounts().remove(0);
+        store.upsert_account(&account).unwrap();
+        let date: NaiveDate = "2025-03-10".parse().unwrap();
+        store
+            .import_trades(&[Trade {
+                id: new_id(),
+                account_id: account.id,
+                date,
+                kind: TradeKind::Buy,
+                ticker: "BOVA11".into(),
+                broker: "XP".into(),
+                quantity: Decimal::from(100),
+                signed_qty: Decimal::from(100),
+                price: None,
+                value: Some(Decimal::from(10_000)),
+            }])
+            .unwrap();
+        let note = BrokerNote {
+            account_id: account.id,
+            date,
+            fees: "3.50".parse().unwrap(),
+            withheld: Decimal::ZERO,
+            net: "-10003.50".parse().unwrap(),
+        };
+        assert_eq!(store.import_notes(std::slice::from_ref(&note)).unwrap(), 1);
+        assert_eq!(store.import_notes(std::slice::from_ref(&note)).unwrap(), 0);
+        assert_eq!(store.list_notes().unwrap(), [note]);
+        let trades = store.list_trades().unwrap();
+        assert_eq!(trades[0].value, Some("10003.50".parse().unwrap()));
+        assert_eq!(trades[1].kind, TradeKind::Withheld);
     }
 
     #[test]

@@ -53,6 +53,9 @@ pub enum TradeKind {
     ReverseSplit,
     Subscription,
     Other,
+    /// Income tax a brokerage note says was withheld that day (`value`). Worked out from
+    /// the notes, never stored as a trade.
+    Withheld,
 }
 
 impl TradeKind {
@@ -71,6 +74,7 @@ impl TradeKind {
             Self::ReverseSplit => "reverse_split",
             Self::Subscription => "subscription",
             Self::Other => "other",
+            Self::Withheld => "withheld",
         }
     }
 
@@ -112,6 +116,7 @@ impl FromStr for TradeKind {
             "reverse_split" => Self::ReverseSplit,
             "subscription" => Self::Subscription,
             "other" => Self::Other,
+            "withheld" => Self::Withheld,
             _ => return Err(format!("unknown trade kind {s:?}")),
         })
     }
@@ -182,6 +187,9 @@ pub struct Sale {
     pub day_trade: bool,
     /// Where it was sold: brokers withhold tax on each day's sales.
     pub broker: String,
+    /// What the day's brokerage notes say was withheld (the day's total, the same on each
+    /// of its sales). `None`: no note for the day, so the tax withheld is estimated.
+    pub withheld: Option<Decimal>,
 }
 
 impl Sale {
@@ -237,6 +245,7 @@ fn split_day_trades(trades: Vec<&Trade>) -> (Vec<Sale>, Vec<Trade>) {
                 cost: cost.round_dp(2),
                 day_trade: true,
                 broker: broker.to_owned(),
+                withheld: None,
             });
         }
         for ((qty, amt, first), (used, sign)) in [(buys, (cost, 1)), (sells, (proceeds, -1))] {
@@ -415,6 +424,7 @@ fn trade_option(
             cost: cost.round_dp(2),
             day_trade: false,
             broker: t.broker.clone(),
+            withheld: None,
         });
     }
     let opening = qty - closing;
@@ -433,6 +443,98 @@ fn position<'a>(book: &'a mut BTreeMap<String, Position>, ticker: &str) -> &'a m
         realized: Decimal::ZERO,
         oversold: Decimal::ZERO,
     })
+}
+
+/// One brokerage note: what a trading day cost in fees and had withheld in income tax,
+/// which B3's statements don't say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokerNote {
+    pub account_id: Uuid,
+    pub date: NaiveDate,
+    pub fees: Decimal,
+    pub withheld: Decimal,
+    /// The note's net amount: tells two notes of one day apart.
+    pub net: Decimal,
+}
+
+impl BrokerNote {
+    pub fn id(&self) -> Uuid {
+        stable_id(&format!(
+            "b3:note:{}:{}:{}",
+            self.account_id, self.date, self.net
+        ))
+    }
+}
+
+/// Folds brokerage notes into the trades of their day: the fees go into what a purchase
+/// cost and come off what a sale brought, split by each trade's value, and the tax
+/// withheld becomes one `Withheld` entry, which replaces the estimate for that day.
+/// shortcut: a day's notes are spread over all of that day's trades, so a day traded at two
+/// brokers needs both notes; match notes to brokers if that turns out to be common.
+pub fn apply_notes(trades: &mut Vec<Trade>, notes: &[BrokerNote]) {
+    let mut days: BTreeMap<(Uuid, NaiveDate), (Decimal, Decimal)> = BTreeMap::new();
+    for n in notes {
+        let day = days.entry((n.account_id, n.date)).or_default();
+        day.0 += n.fees;
+        day.1 += n.withheld;
+    }
+    for ((account_id, date), (fees, withheld)) in days {
+        let traded = |t: &Trade| {
+            t.account_id == account_id
+                && t.date == date
+                && matches!(t.kind, TradeKind::Buy | TradeKind::Sell)
+        };
+        let total: Decimal = trades
+            .iter()
+            .filter(|t| traded(t))
+            .filter_map(|t| t.value)
+            .map(|v| v.abs())
+            .sum();
+        if total.is_zero() {
+            continue; // the statement with this day's trades isn't here yet
+        }
+        let mut left = fees;
+        let mut biggest: Option<&mut Trade> = None;
+        for t in trades.iter_mut().filter(|t| traded(t)) {
+            let Some(value) = t.value.map(|v| v.abs()).filter(|v| !v.is_zero()) else {
+                continue;
+            };
+            let share = (fees * value / total).round_dp(2);
+            left -= share;
+            t.value = Some(with_fee(t.kind, value, share));
+            if biggest
+                .as_ref()
+                .is_none_or(|b| value > b.value.unwrap_or_default())
+            {
+                biggest = Some(t);
+            }
+        }
+        // The cents rounding left over go to the day's largest trade.
+        if let Some(t) = biggest
+            && let Some(value) = t.value
+        {
+            t.value = Some(with_fee(t.kind, value, left));
+        }
+        trades.push(Trade {
+            id: stable_id(&format!("b3:withheld:{account_id}:{date}")),
+            account_id,
+            date,
+            kind: TradeKind::Withheld,
+            ticker: String::new(),
+            broker: String::new(),
+            quantity: Decimal::ZERO,
+            signed_qty: Decimal::ZERO,
+            price: None,
+            value: Some(withheld),
+        });
+    }
+}
+
+fn with_fee(kind: TradeKind, value: Decimal, fee: Decimal) -> Decimal {
+    match kind {
+        TradeKind::Buy => value + fee,
+        _ => (value - fee).max(Decimal::ZERO),
+    }
 }
 
 /// Every ticker's position (sold-out ones included, for their realized gain) and every
@@ -489,7 +591,15 @@ pub fn ledger(trades: &[Trade]) -> (Vec<Position>, Vec<Sale>) {
             cost: cost.round_dp(2),
             day_trade: false,
             broker: t.broker.clone(),
+            withheld: None,
         });
+    }
+    let mut withheld: BTreeMap<NaiveDate, Decimal> = BTreeMap::new();
+    for t in trades.iter().filter(|t| t.kind == TradeKind::Withheld) {
+        *withheld.entry(t.date).or_default() += t.value.unwrap_or_default();
+    }
+    for s in &mut sales {
+        s.withheld = withheld.get(&s.date).copied();
     }
     sales.sort_by_key(|s| s.date);
     let positions = book
@@ -697,6 +807,56 @@ mod tests {
             (cash_flow(&buy), cash_flow(&jcp), cash_flow(&split)),
             (Some(d("100")), Some(d("-4")), None)
         );
+    }
+
+    #[test]
+    fn a_brokerage_note_puts_its_fees_in_the_cost_and_says_what_was_withheld() {
+        let account = crate::new_id();
+        let d = |m, day| NaiveDate::from_ymd_opt(2025, m, day).unwrap();
+        let trade = |date, kind, ticker: &str, qty: i64, value: i64| Trade {
+            id: crate::new_id(),
+            account_id: account,
+            date,
+            kind,
+            ticker: ticker.into(),
+            broker: "XP".into(),
+            quantity: Decimal::from(qty),
+            signed_qty: Decimal::from(if kind == TradeKind::Sell { -qty } else { qty }),
+            price: None,
+            value: Some(Decimal::from(value)),
+        };
+        let note = |date, fees: &str, withheld: &str| BrokerNote {
+            account_id: account,
+            date,
+            fees: fees.parse().unwrap(),
+            withheld: withheld.parse().unwrap(),
+            net: Decimal::ZERO,
+        };
+        let mut trades = vec![
+            trade(d(1, 10), TradeKind::Buy, "BOVA11", 100, 10_000),
+            trade(d(1, 10), TradeKind::Buy, "ITSA4", 500, 5_000),
+            trade(d(3, 10), TradeKind::Sell, "BOVA11", 100, 40_000),
+        ];
+        let notes = [
+            note(d(1, 10), "4.00", "0"),
+            note(d(3, 10), "12.00", "2.00"),
+            note(d(5, 5), "9.00", "0"), // no trades that day: waits for its statement
+        ];
+        apply_notes(&mut trades, &notes);
+        let (positions, sales) = ledger(&trades);
+        // 4.00 split 2:1 between the two purchases; 12.00 off what the sale brought.
+        let itsa = positions.iter().find(|p| p.ticker == "ITSA4").unwrap();
+        assert_eq!(itsa.cost, "5001.33".parse().unwrap());
+        assert_eq!(sales.len(), 1);
+        assert_eq!(
+            (sales[0].cost, sales[0].proceeds, sales[0].withheld),
+            (
+                "10002.67".parse().unwrap(),
+                "39988".parse().unwrap(),
+                Some("2.00".parse().unwrap())
+            )
+        );
+        assert!(positions.iter().all(|p| !p.ticker.is_empty()));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use chrono::{Datelike, Days, Local, NaiveDate, Weekday};
-use jabuti_core::b3::{Quote, TaxYear, Trade, ledger, monthly_income, tax_year};
+use jabuti_core::b3::{BrokerNote, Quote, TaxYear, Trade, ledger, monthly_income, tax_year};
 use jabuti_core::budgets::parse_amount;
 use jabuti_core::plan::{Plan, Target, plan};
 use jabuti_core::returns::{CDI, Performance, Prices, first_position, performance};
@@ -48,9 +48,14 @@ pub struct B3Outcome {
     skipped: usize,
     /// Files that are not B3 statements, with why.
     rejected: Vec<String>,
+    /// Brokerage notes read (new or already known).
+    notes: usize,
+    /// Notes for days with no trades here yet: their B3 statement is still to import.
+    notes_waiting: usize,
 }
 
-/// Imports B3 "Negociação"/"Movimentação" spreadsheets into `owner`'s B3 portfolio.
+/// Imports B3 "Negociação"/"Movimentação" spreadsheets, and brokerage notes in PDF, into
+/// `owner`'s B3 portfolio.
 #[tauri::command]
 pub fn import_b3(
     db: State<'_, Db>,
@@ -66,15 +71,31 @@ pub fn import_b3(
         known: 0,
         skipped: 0,
         rejected: Vec::new(),
+        notes: 0,
+        notes_waiting: 0,
     };
     let mut parsed = Vec::new();
+    let mut notes = Vec::new();
     for f in &files {
+        if jabuti_import::note::looks_like_pdf(&f.bytes) {
+            match jabuti_import::note::parse_pdf(&f.bytes) {
+                Ok(read) => notes.extend(read.into_iter().map(|n| BrokerNote {
+                    account_id: account.id,
+                    date: n.date,
+                    fees: n.fees,
+                    withheld: n.withheld,
+                    net: n.net,
+                })),
+                Err(e) => out.rejected.push(format!("{}: {e}", f.name)),
+            }
+            continue;
+        }
         match jabuti_import::b3::parse(&f.bytes, account.id) {
             Ok(p) => parsed.push(p),
             Err(e) => out.rejected.push(format!("{}: {e}", f.name)),
         }
     }
-    if parsed.is_empty() {
+    if parsed.is_empty() && notes.is_empty() {
         return Ok(out);
     }
     if !store
@@ -92,6 +113,16 @@ pub fn import_b3(
         out.known += p.trades.len() - added;
         out.skipped += p.skipped;
     }
+    store.import_notes(&notes).map_err(err)?;
+    let traded: BTreeSet<NaiveDate> = store
+        .list_trades()
+        .map_err(err)?
+        .iter()
+        .filter(|t| t.account_id == account.id && t.kind.changes_quantity())
+        .map(|t| t.date)
+        .collect();
+    out.notes = notes.len();
+    out.notes_waiting = notes.iter().filter(|n| !traded.contains(&n.date)).count();
     revalue(&mut store, Local::now().date_naive()).map_err(err)?;
     Ok(out)
 }

@@ -135,10 +135,15 @@ pub fn monthly_tax(sales: &[Sale], group_of: impl Fn(&str) -> TaxGroup) -> Vec<T
         let mut unknown: Vec<String> = Vec::new();
         // (day, broker) -> (ordinary sales, day-trade result): what each note withholds on.
         let mut notes: BTreeMap<(NaiveDate, &str), (Decimal, Decimal)> = BTreeMap::new();
+        // Days with a brokerage note: what it says was withheld, in place of the estimate.
+        let mut noted: BTreeMap<NaiveDate, Decimal> = BTreeMap::new();
         while i < sorted.len() && (sorted[i].date.year(), sorted[i].date.month()) == (year, month) {
             let s = sorted[i];
             i += 1;
             let group = group_of(&s.ticker);
+            if let Some(w) = s.withheld {
+                noted.insert(s.date, w);
+            }
             let note = notes.entry((s.date, &s.broker)).or_default();
             match group {
                 TaxGroup::Unknown => {}
@@ -182,8 +187,9 @@ pub fn monthly_tax(sales: &[Sale], group_of: impl Fn(&str) -> TaxGroup) -> Vec<T
             + taxable(fii, &mut losses.fii) * HIGHER_RATE)
             .round_dp(2);
         let withheld: Decimal = notes
-            .values()
-            .map(|&(sales, day)| {
+            .iter()
+            .filter(|((date, _), _)| !noted.contains_key(date))
+            .map(|(_, &(sales, day))| {
                 let on_sales = cents(sales * WITHHELD_SALES);
                 let on_sales = if on_sales > MIN_WITHHELD {
                     on_sales
@@ -192,6 +198,7 @@ pub fn monthly_tax(sales: &[Sale], group_of: impl Fn(&str) -> TaxGroup) -> Vec<T
                 };
                 on_sales + cents(day.max(Decimal::ZERO) * WITHHELD_DAY_TRADE)
             })
+            .chain(noted.values().copied())
             .sum();
         if out.last().is_some_and(|m| m.year != year) {
             credit = Decimal::ZERO; // last year's leftover went into the yearly return
@@ -302,6 +309,7 @@ mod tests {
             cost: d(cost),
             day_trade,
             broker: "XP".into(),
+            withheld: None,
         }
     }
 
@@ -417,6 +425,22 @@ mod tests {
         );
         let next = row(&months, 2026, 1);
         assert_eq!((next.deducted, next.credit), (d("0"), d("0")));
+    }
+
+    #[test]
+    fn a_brokerage_note_replaces_the_estimate_of_what_was_withheld() {
+        // 40,000 sold: the estimate would be 2.00; the day's notes say 3.50.
+        let mut sales = vec![
+            sale("2025-03-10", "BOVA11", "30000", "20000", false),
+            sale("2025-03-10", "BOVA11", "10000", "9000", false),
+            sale("2025-03-12", "BOVA11", "30000", "29000", false), // no note: estimated, 1.50
+        ];
+        assert_eq!(monthly_tax(&sales, group)[0].withheld, d("3.50"));
+        sales[0].withheld = Some(d("3.50"));
+        sales[1].withheld = Some(d("3.50"));
+        let months = monthly_tax(&sales, group);
+        assert_eq!(months[0].withheld, d("5.00"));
+        assert_eq!(months[0].darf.as_ref().unwrap().amount, d("1795.00")); // 12,000 x 15% - 5
     }
 
     #[test]

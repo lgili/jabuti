@@ -11,6 +11,7 @@ pub mod b3;
 pub mod cotahist;
 pub mod csv;
 pub mod cvm;
+pub mod note;
 pub mod ofx;
 pub mod tesouro;
 

@@ -8,13 +8,21 @@ import { api, type B3Outcome } from "@/lib/api";
 import { t } from "@/lib/i18n";
 
 function summary(o: B3Outcome): string {
-  const parts = [t("{n} new trades and events", { n: o.added })];
+  const parts: string[] = [];
+  if (o.added || !o.notes) parts.push(t("{n} new trades and events", { n: o.added }));
   if (o.known) parts.push(t("{n} already imported", { n: o.known }));
   if (o.skipped) parts.push(t("{n} unreadable rows skipped", { n: o.skipped }));
-  return `${parts.join(", ")}.`;
+  if (o.notes) parts.push(t("{n} brokerage notes read (fees and tax withheld)", { n: o.notes }));
+  const waiting = o.notes_waiting
+    ? ` ${t("{n} of the notes are for days with no trades here: import the B3 statement that covers them.", { n: o.notes_waiting })}`
+    : "";
+  return `${parts.join(", ")}.${waiting}`;
 }
 
-/** "Import from B3": the investor-area spreadsheets, for one person of the household. */
+const read = (o: B3Outcome) => o.added + o.known + o.notes > 0;
+
+/** "Import from B3": the investor-area spreadsheets and the brokers' notes (PDF), for one
+ * person of the household. */
 export function B3Import({
   people,
   owner,
@@ -38,10 +46,10 @@ export function B3Import({
       .then(async (o) => {
         setFiles(null);
         const rejected = o.rejected.length ? ` ${o.rejected.join(" ")}` : "";
-        setMessage({ text: summary(o) + rejected, error: o.added + o.known === 0 });
+        setMessage({ text: summary(o) + rejected, error: !read(o) });
         // First import: fetch prices now so positions show their market value.
         await api.refreshQuotes(false).catch((e) => setMessage({ text: String(e), error: true }));
-        onImported(o.added + o.known > 0);
+        onImported(read(o));
       })
       .catch((e) => setMessage({ text: String(e), error: true }))
       .finally(() => setBusy(false));
@@ -63,7 +71,7 @@ export function B3Import({
       <input
         ref={input}
         type="file"
-        accept=".xlsx"
+        accept=".xlsx,.pdf"
         multiple
         className="hidden"
         onChange={(e) => picked(e.target.files)}

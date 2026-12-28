@@ -172,10 +172,14 @@ cost (the Brazilian rule), values it at the exchange's latest close and shows:
   writer keeps the premium, the holder loses it).
 - **Tax withheld by the broker** (0.005% of a day's sales, 1% of day-trade gains) is
   estimated from the sales and taken off the DARF.
+- **Brokerage notes** (PDF, in the SINACOR layout most brokers use), imported with the
+  same button as the statements: the day's fees go into the cost of what was bought and
+  come off what a sale brought, and the tax the note says was withheld replaces the
+  estimate. A note whose numbers don't add up to its net amount is refused, not guessed.
 
-It is a base to check: the withholding is an estimate (the brokerage notes have the real
-amounts), an exercised option is flagged for you to adjust, and futures, forwards and gold
-are left out.
+It is a base to check: without the notes the withholding is an estimate and fees are left
+out, an exercised option is flagged for you to adjust, and futures, forwards and gold are
+left out. Notes are new: compare the first ones you import with the PDF.
 
 ![Returns next to the CDI and the Ibovespa](docs/screenshots/returns.png)
 

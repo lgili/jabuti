@@ -21,6 +21,12 @@
 - A DARF to pay shows on the calendar on its due date and, with notifications on, you are
   told five days before. Mark it as paid (on the Investments page or in the year's table)
   and it stops being asked for; the mark syncs to the paired devices.
+- Brokerage notes in PDF (the SINACOR layout most brokers use) are imported with the same
+  button as the B3 statements. A day's fees go into the cost of what was bought and come
+  off what a sale brought, and the tax the note says was withheld replaces the estimate
+  (R$ 1 or less is printed but not collected, so it doesn't count). A note whose numbers
+  don't add up to its net amount is refused instead of guessed; password-protected PDFs
+  and futures (BM&F) notes aren't read. Notes sync to the paired devices.
 - Still out: futures, forwards and gold.
 
 **Starting with investments**

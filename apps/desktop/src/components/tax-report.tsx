@@ -110,7 +110,7 @@ function TaxMonths({ tax, paid, onPaid }: { tax: TaxYear; paid: string[]; onPaid
     <Section
       title={t("Tax on sales, month by month")}
       note={t(
-        "Stocks: 15%, exempt when the month's ordinary stock sales stay under R$ 20,000. ETFs, BDRs and options: 15%. Day trades and real estate funds: 20%. Each kind of loss offsets future gains of the same kind. The tax brokers withhold (0.005% of a day's sales, 1% of day-trade gains) is estimated and already taken off the DARF: check it against your brokerage notes.",
+        "Stocks: 15%, exempt when the month's ordinary stock sales stay under R$ 20,000. ETFs, BDRs and options: 15%. Day trades and real estate funds: 20%. Each kind of loss offsets future gains of the same kind. The tax brokers withhold (0.005% of a day's sales, 1% of day-trade gains) is already taken off the DARF: estimated, or the real amount on days whose brokerage note you imported (PDF, with the same button as the B3 statements), which also puts the note's fees in the cost.",
       )}
     >
       <LossLine label={t("Losses carried in from earlier years")} losses={tax.losses_before} />
@@ -189,7 +189,7 @@ function TaxMonths({ tax, paid, onPaid }: { tax: TaxYear; paid: string[]; onPaid
       {last && <LossLine label={t("Losses still to offset after {month}", { month: monthName(last.month) })} losses={last.losses} />}
       {last && !zero(last.credit) && (
         <p className="text-sm">
-          <span className="text-muted-foreground">{t("Withheld tax not used yet (estimate)")}: </span>
+          <span className="text-muted-foreground">{t("Withheld tax not used yet")}: </span>
           {formatMoney(last.credit, "BRL")}
           <span className="text-muted-foreground">
             {" · "}
@@ -345,7 +345,7 @@ function Tax({
 
         <p className="text-muted-foreground border-t pt-4 text-xs">
           {t(
-            "A base to check: tax withheld at source by the broker (shown on the trade notes) is not deducted, and options, futures and gold are left out. When in doubt, ask an accountant.",
+            "A base to check: futures, forwards and gold are left out, and an exercised option needs its premium moved into the price of the shares by hand. When in doubt, ask an accountant.",
           )}
         </p>
       </CardContent>

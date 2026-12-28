@@ -99,6 +99,9 @@ export interface B3Outcome {
   known: number;
   skipped: number;
   rejected: string[];
+  /** Brokerage notes read, and how many are for days with no trades here yet. */
+  notes: number;
+  notes_waiting: number;
 }
 
 export type TradeKind =
