@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.0]
 
 **Budget**
 - A monthly limit for a `#tag`: what the month's spending carrying that tag in its note
