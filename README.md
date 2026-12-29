@@ -176,6 +176,7 @@ cost (the Brazilian rule), values it at the exchange's latest close and shows:
   same button as the statements: the day's fees go into the cost of what was bought and
   come off what a sale brought, and the tax the note says was withheld replaces the
   estimate. A note whose numbers don't add up to its net amount is refused, not guessed.
+  The year's notes are listed there, and each can be removed.
 
 It is a base to check: without the notes the withholding is an estimate and fees are left
 out, an exercised option is flagged for you to adjust, and futures, forwards and gold are

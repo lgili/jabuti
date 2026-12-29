@@ -289,6 +289,7 @@ pub fn load_demo(store: &mut Store, today: NaiveDate) -> jabuti_storage::Result<
     use jabuti_core::demo;
     store.upsert_account(&demo::b3_account())?;
     store.import_trades(&demo::b3_trades(today))?;
+    store.import_notes(&demo::b3_notes(today))?;
     let prices = demo::b3_prices(today);
     let last = prices.iter().map(|q| q.date).max();
     let (latest, history): (Vec<Quote>, Vec<Quote>) =
@@ -479,6 +480,18 @@ pub struct InvestmentReport {
     account_id: Option<Uuid>,
     /// Months ("2026-11") whose DARF that account marked as paid.
     paid: Vec<String>,
+    /// The brokerage notes of the tax year in view, oldest first.
+    notes: Vec<NoteRow>,
+}
+
+#[derive(Serialize)]
+pub struct NoteRow {
+    id: Uuid,
+    date: NaiveDate,
+    fees: Decimal,
+    withheld: Decimal,
+    /// No trades here that day: the B3 statement that covers it is still to import.
+    waiting: bool,
 }
 
 /// A DARF not yet due and not marked as paid.
@@ -549,6 +562,15 @@ pub fn set_darf_paid(
         .map_err(err)
 }
 
+/// Removes a brokerage note: its day goes back to the statement's values and the
+/// estimate of what was withheld.
+#[tauri::command]
+pub fn delete_broker_note(db: State<'_, Db>, id: Uuid) -> Result<(), String> {
+    let mut store = db.0.lock().map_err(err)?;
+    store.delete_note(id).map_err(err)?;
+    revalue(&mut store, Local::now().date_naive()).map_err(err)
+}
+
 #[tauri::command]
 pub fn investment_report(
     db: State<'_, Db>,
@@ -566,10 +588,17 @@ pub fn investment_report(
         .into_iter()
         .filter(|t| belongs(&owners, t.account_id, owner.as_deref()))
         .collect();
+    let notes: Vec<BrokerNote> = store
+        .list_notes()
+        .map_err(err)?
+        .into_iter()
+        .filter(|n| belongs(&owners, n.account_id, owner.as_deref()))
+        .collect();
     let prices = store.prices().map_err(err)?;
     let mut years: Vec<i32> = trades
         .iter()
         .map(|t| t.date.year())
+        .chain(notes.iter().map(|n| n.date.year()))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .rev()
@@ -584,9 +613,26 @@ pub fn investment_report(
     let year = year
         .or_else(|| years.iter().copied().find(|&y| y <= default_year))
         .or(years.first().copied());
+    // Notes alone still get the section: it is where a note imported by mistake is removed.
     let tax = year
-        .filter(|_| !trades.is_empty())
+        .filter(|_| !trades.is_empty() || !notes.is_empty())
         .map(|y| tax_year(&trades, y, |t| prices.class(t)));
+    let traded: BTreeSet<(Uuid, NaiveDate)> = trades
+        .iter()
+        .filter(|t| t.kind.changes_quantity())
+        .map(|t| (t.account_id, t.date))
+        .collect();
+    let notes = notes
+        .iter()
+        .filter(|n| Some(n.date.year()) == year)
+        .map(|n| NoteRow {
+            id: n.id(),
+            date: n.date,
+            fees: n.fees,
+            withheld: n.withheld,
+            waiting: !traded.contains(&(n.account_id, n.date)),
+        })
+        .collect();
 
     let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today)
         - chrono::Months::new(11);
@@ -637,6 +683,7 @@ pub fn investment_report(
         next_darf,
         account_id,
         paid,
+        notes,
     })
 }
 

@@ -129,6 +129,11 @@ export function InvestmentsPage({ data, owner, onChanged, onError }: Props) {
       .setDarfPaid(account, year, month, paid)
       .then(onChanged)
       .catch((err) => onError(String(err)));
+  const removeNote = (id: string) =>
+    api
+      .deleteBrokerNote(id)
+      .then(onChanged)
+      .catch((err) => onError(String(err)));
   return (
     <div className="space-y-6">
       <PageHeader
@@ -154,7 +159,7 @@ export function InvestmentsPage({ data, owner, onChanged, onError }: Props) {
         onChanged={onChanged}
       />
       <Contribution owner={owner} version={data} />
-      <InvestmentInsights report={report} owner={owner} onYear={setYear} onPaid={setPaid} />
+      <InvestmentInsights report={report} owner={owner} onYear={setYear} onPaid={setPaid} onRemoveNote={removeNote} />
     </div>
   );
 }

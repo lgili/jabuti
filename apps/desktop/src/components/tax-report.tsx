@@ -210,6 +210,60 @@ function TaxMonths({ tax, paid, onPaid }: { tax: TaxYear; paid: string[]; onPaid
   );
 }
 
+/** The year's brokerage notes, each removable (importing its PDF again brings it back). */
+function Notes({ notes, onRemove }: { notes: InvestmentReport["notes"]; onRemove: (id: string) => void }) {
+  const [confirm, setConfirm] = useState<string | null>(null);
+  if (notes.length === 0) return null;
+  return (
+    <Section
+      title={t("Brokerage notes")}
+      note={t(
+        "Removing a note puts its day back to the statement's values and to the estimate of the tax withheld. Importing the PDF again brings it back.",
+      )}
+    >
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm whitespace-nowrap [&_td+td]:pl-4 [&_th+th]:pl-4">
+          <thead className="text-muted-foreground text-left text-xs">
+            <tr>
+              <th className="pb-2 font-medium">{t("Trading day")}</th>
+              <th className="pb-2 text-right font-medium">{t("Fees")}</th>
+              <th className="pb-2 text-right font-medium">{t("Tax withheld")}</th>
+              <th className="pb-2">
+                <span className="sr-only">{t("Remove")}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {notes.map((n) => (
+              <tr key={n.id}>
+                <td className="py-2">
+                  {formatFullDate(n.date)}
+                  {n.waiting && (
+                    <p className="text-muted-foreground text-xs">
+                      {t("no trades here on this day: import the B3 statement that covers it")}
+                    </p>
+                  )}
+                </td>
+                <td className="py-2 text-right tabular-nums">{formatMoney(n.fees, "BRL")}</td>
+                <td className="py-2 text-right tabular-nums">{formatMoney(n.withheld, "BRL")}</td>
+                <td className="py-2 text-right">
+                  <Button
+                    size="sm"
+                    variant={confirm === n.id ? "destructive" : "ghost"}
+                    onClick={() => (confirm === n.id ? onRemove(n.id) : setConfirm(n.id))}
+                  >
+                    {confirm === n.id ? t("Remove this note?") : t("Remove")}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  );
+}
+
 /** The tax to pay now, or that there is none, with a way down to the income tax section. */
 function TaxStatus({ darf, onPaid }: { darf: InvestmentReport["next_darf"]; onPaid: () => void }) {
   return (
@@ -250,6 +304,8 @@ function Tax({
   owner,
   paid,
   onPaid,
+  notes,
+  onRemoveNote,
 }: {
   tax: TaxYear;
   years: number[];
@@ -258,6 +314,8 @@ function Tax({
   owner: string | null;
   paid: string[];
   onPaid?: (year: number, month: number, paid: boolean) => void;
+  notes: InvestmentReport["notes"];
+  onRemoveNote: (id: string) => void;
 }) {
   const income = INCOME_GROUPS.map((g) => ({ ...g, lines: tax.income.filter((l) => g.kinds.includes(l.kind)) })).filter(
     (g) => g.lines.length > 0,
@@ -343,6 +401,8 @@ function Tax({
 
         <TaxMonths tax={tax} paid={paid} onPaid={onPaid} />
 
+        <Notes notes={notes} onRemove={onRemoveNote} />
+
         <p className="text-muted-foreground border-t pt-4 text-xs">
           {t(
             "A base to check: futures, forwards and gold are left out, and an exercised option needs its premium moved into the price of the shares by hand. When in doubt, ask an accountant.",
@@ -397,11 +457,13 @@ export function InvestmentInsights({
   owner,
   onYear,
   onPaid,
+  onRemoveNote,
 }: {
   report: InvestmentReport | null;
   owner: string | null;
   onYear: (y: number) => void;
   onPaid: SetPaid;
+  onRemoveNote: (id: string) => void;
 }) {
   if (!report) return null;
   const mixed = owner === null && report.owners.length > 1;
@@ -426,6 +488,8 @@ export function InvestmentInsights({
             owner={owner}
             paid={report.paid}
             onPaid={account ? (y, m, paid) => onPaid(account, y, m, paid) : undefined}
+            notes={report.notes}
+            onRemoveNote={onRemoveNote}
           />
         )
       )}

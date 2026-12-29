@@ -97,6 +97,13 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Brokerage notes": "Notas de corretagem",
+  "Removing a note puts its day back to the statement's values and to the estimate of the tax withheld. Importing the PDF again brings it back.": "Remover uma nota faz o dia dela voltar aos valores do extrato e à estimativa do imposto retido. Importar o PDF de novo traz a nota de volta.",
+  "Trading day": "Dia do pregão",
+  "Fees": "Taxas",
+  "Tax withheld": "Imposto retido",
+  "no trades here on this day: import the B3 statement that covers it": "sem negociações aqui nesse dia: importe o extrato da B3 que cobre essa data",
+  "Remove this note?": "Remover esta nota?",
   "Stocks: 15%, exempt when the month's ordinary stock sales stay under R$ 20,000. ETFs, BDRs and options: 15%. Day trades and real estate funds: 20%. Each kind of loss offsets future gains of the same kind. The tax brokers withhold (0.005% of a day's sales, 1% of day-trade gains) is already taken off the DARF: estimated, or the real amount on days whose brokerage note you imported (PDF, with the same button as the B3 statements), which also puts the note's fees in the cost.": "Ações: 15%, isentas quando as vendas comuns de ações no mês ficam abaixo de R$ 20 mil. ETFs, BDRs e opções: 15%. Day trade e fundos imobiliários: 20%. Cada tipo de prejuízo compensa ganhos futuros do mesmo tipo. O imposto retido pela corretora (0,005% das vendas do dia, 1% do ganho em day trade) já está descontado do DARF: estimado, ou o valor real nos dias em que você importou a nota de corretagem (PDF, pelo mesmo botão dos extratos da B3), que também coloca as taxas da nota no custo.",
   "Withheld tax not used yet": "Imposto retido ainda não usado",
   "A base to check: futures, forwards and gold are left out, and an exercised option needs its premium moved into the price of the shares by hand. When in doubt, ask an accountant.": "Uma base para conferir: futuros, termo e ouro ficam de fora, e uma opção exercida precisa que você some o prêmio ao preço das ações à mão. Na dúvida, fale com um contador.",

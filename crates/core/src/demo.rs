@@ -437,6 +437,28 @@ pub fn b3_trades(today: NaiveDate) -> Vec<Trade> {
     out
 }
 
+/// The brokerage note of the demo's latest sale: its fees, and too little tax withheld to
+/// be collected.
+pub fn b3_notes(today: NaiveDate) -> Vec<crate::b3::BrokerNote> {
+    b3_trades(today)
+        .iter()
+        .rev()
+        .find(|t| t.kind == TradeKind::Sell)
+        .map(|t| {
+            let value = t.value.unwrap_or_default();
+            let fees = (value * Decimal::new(3, 4)).round_dp(2);
+            crate::b3::BrokerNote {
+                account_id: t.account_id,
+                date: t.date,
+                fees,
+                withheld: Decimal::ZERO,
+                net: value - fees,
+            }
+        })
+        .into_iter()
+        .collect()
+}
+
 /// Daily CDI (percent per day) for the demo period: about 13% a year.
 pub fn cdi(today: NaiveDate) -> Vec<(NaiveDate, Decimal)> {
     let rate: Decimal = "0.049".parse().expect("valid demo decimal");

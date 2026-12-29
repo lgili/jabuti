@@ -935,16 +935,20 @@ impl Store {
         Ok(added)
     }
 
-    /// Adds brokerage notes; ones already stored are left alone. Returns how many were new.
+    /// Adds brokerage notes; ones already stored are left alone, and one that was removed
+    /// comes back. Returns how many were new.
     pub fn import_notes(&mut self, notes: &[BrokerNote]) -> Result<usize> {
         let tx = self.conn.transaction()?;
         let mut added = 0;
         let now = now_ms();
         for n in notes {
             added += tx.execute(
-                "INSERT OR IGNORE INTO broker_notes
+                "INSERT INTO broker_notes
                     (id, account_id, date, fees, withheld, net, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(id) DO UPDATE SET
+                    deleted_at = NULL, updated_at = excluded.updated_at
+                 WHERE broker_notes.deleted_at IS NOT NULL",
                 params![
                     n.id().to_string(),
                     n.account_id.to_string(),
@@ -960,10 +964,20 @@ impl Store {
         Ok(added)
     }
 
+    pub fn delete_note(&self, id: Uuid) -> Result<()> {
+        self.conn.execute(
+            "UPDATE broker_notes SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![id.to_string(), now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// The brokerage notes of accounts that still exist, oldest first.
     pub fn list_notes(&self) -> Result<Vec<BrokerNote>> {
         let mut stmt = self.conn.prepare(
-            "SELECT account_id, date, fees, withheld, net FROM broker_notes
-             WHERE deleted_at IS NULL ORDER BY date",
+            "SELECT n.account_id, n.date, n.fees, n.withheld, n.net
+             FROM broker_notes n JOIN accounts a ON a.id = n.account_id
+             WHERE n.deleted_at IS NULL AND a.deleted_at IS NULL ORDER BY n.date",
         )?;
         stmt.query_map([], |row| {
             Ok(BrokerNote {
@@ -2695,10 +2709,18 @@ mod tests {
         };
         assert_eq!(store.import_notes(std::slice::from_ref(&note)).unwrap(), 1);
         assert_eq!(store.import_notes(std::slice::from_ref(&note)).unwrap(), 0);
-        assert_eq!(store.list_notes().unwrap(), [note]);
+        assert_eq!(store.list_notes().unwrap(), std::slice::from_ref(&note));
         let trades = store.list_trades().unwrap();
         assert_eq!(trades[0].value, Some("10003.50".parse().unwrap()));
         assert_eq!(trades[1].kind, TradeKind::Withheld);
+        // Removed, the day goes back to what the statement says; importing it again restores it.
+        store.delete_note(note.id()).unwrap();
+        assert!(store.list_notes().unwrap().is_empty());
+        let trades = store.list_trades().unwrap();
+        assert_eq!(trades.len(), 1);
+        assert_eq!(trades[0].value, Some(Decimal::from(10_000)));
+        assert_eq!(store.import_notes(std::slice::from_ref(&note)).unwrap(), 1);
+        assert_eq!(store.list_notes().unwrap(), [note]);
     }
 
     #[test]

@@ -26,7 +26,9 @@
   off what a sale brought, and the tax the note says was withheld replaces the estimate
   (R$ 1 or less is printed but not collected, so it doesn't count). A note whose numbers
   don't add up to its net amount is refused instead of guessed; password-protected PDFs
-  and futures (BM&F) notes aren't read. Notes sync to the paired devices.
+  and futures (BM&F) notes aren't read. Notes sync to the paired devices. The year's notes
+  are listed in the income tax section, each with a remove button; importing the PDF again
+  brings a removed note back.
 - Still out: futures, forwards and gold.
 
 **Starting with investments**

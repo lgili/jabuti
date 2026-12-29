@@ -214,6 +214,8 @@ export interface InvestmentReport {
   account_id: string | null;
   /** Months ("2026-11") whose DARF was marked as paid. */
   paid: string[];
+  /** The brokerage notes of the tax year in view; `waiting`: no trades here on that day yet. */
+  notes: { id: string; date: string; fees: string; withheld: string; waiting: boolean }[];
   performance: { points: ReturnPoint[]; windows: ReturnWindow[] } | null;
 }
 
@@ -707,4 +709,5 @@ export const api = {
   setDarfPaid: (accountId: string, year: number, month: number, paid: boolean) =>
     invoke<void>("set_darf_paid", { accountId, year, month, paid }),
   deleteLoan: (id: string) => invoke<void>("delete_loan", { id }),
+  deleteBrokerNote: (id: string) => invoke<void>("delete_broker_note", { id }),
 };

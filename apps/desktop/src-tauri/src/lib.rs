@@ -1859,6 +1859,7 @@ pub fn run() {
             set_loan,
             delete_loan,
             b3::set_darf_paid,
+            b3::delete_broker_note,
             import_file,
             b3::import_b3,
             b3::refresh_quotes,
