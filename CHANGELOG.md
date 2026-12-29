@@ -9,6 +9,12 @@
 - The same alerts as a category's budget, at 80% and when it is used up.
 - Tag budgets sync to the paired devices, which need this version too.
 
+**Calendar**
+- Income that repeats is expected again: a salary, a pension or rent received that came in
+  monthly at a steady amount shows on the calendar and in the 30 days' expected income, at
+  the amount paid last. An advance and the rest of the month are two paydays.
+- Found only in money filed as income (not transfers), and dropped once it stops coming.
+
 **Loans and financing**
 - Extra payments on a loan: type the amount and the day, choose what it shortens (the term
   or the installments, as the bank asks) and see what it changes before recording it: the

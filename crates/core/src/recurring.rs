@@ -88,6 +88,22 @@ pub fn detect(txs: &[Transaction], today: NaiveDate) -> Vec<Recurring> {
     out
 }
 
+/// Income that repeats and is still coming: a salary, a pension, rent received. Pass money
+/// filed as income (no transfers). Found like a charge is: same payer, monthly, steady
+/// amount; `amount` is what came in last.
+pub fn detect_income(txs: &[Transaction], today: NaiveDate) -> Vec<Recurring> {
+    let mirrored: Vec<Transaction> = txs
+        .iter()
+        .filter(|t| t.amount > Decimal::ZERO)
+        .cloned()
+        .map(|mut t| {
+            t.amount = -t.amount;
+            t
+        })
+        .collect();
+    detect(&mirrored, today)
+}
+
 /// Groups charges whose amounts are within 5% of the band's smallest.
 fn price_bands(mut charges: Vec<&Transaction>) -> Vec<Vec<&Transaction>> {
     charges.sort_by_key(|t| std::cmp::Reverse(t.amount)); // smallest charge first
@@ -247,5 +263,34 @@ mod tests {
         assert_eq!(found[1].amount, "29.90".parse().unwrap());
         assert_eq!(found[3].monthly, "9.92".parse().unwrap());
         assert_eq!(found[3].previous_amount, None);
+    }
+
+    #[test]
+    fn a_salary_is_income_that_repeats() {
+        let mut txs = vec![
+            tx("Salario ACME LTDA", "2026-09-05", "8500"),
+            tx("Salario ACME LTDA", "2026-10-06", "8500"),
+            tx("Salario ACME LTDA", "2026-11-05", "8700"),
+            tx("PIX recebido Joao", "2026-10-11", "200"), // once: not a pattern
+            tx("Estorno Loja", "2026-11-02", "-50"),      // money out never counts here
+        ];
+        // An advance on the 20th and the rest on the 5th are two paydays.
+        for d in ["2026-09-20", "2026-10-20", "2026-11-20"] {
+            txs.push(tx("Salario ACME LTDA", d, "3000"));
+        }
+        let found = detect_income(&txs, "2026-12-01".parse().unwrap());
+        let got: Vec<_> = found
+            .iter()
+            .map(|r| (r.amount.to_string(), r.next_date.to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("8700".into(), "2026-12-05".into()),
+                ("3000".into(), "2026-12-20".into())
+            ]
+        );
+        // Stopped coming (a job left): no longer expected.
+        assert!(detect_income(&txs, "2027-03-01".parse().unwrap()).is_empty());
     }
 }

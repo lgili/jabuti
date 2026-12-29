@@ -113,7 +113,7 @@ export function Calendar({
       </Card>
       <p className="text-muted-foreground text-xs">
         {t(
-          "Card bills, charges that repeat (found in your history) and investment income paid every month. Charges on a card are paid with its bill, so they're not added twice. Your salary isn't predicted yet.",
+          "Card bills, loan installments, DARFs, charges that repeat and income that repeats (a salary, a pension), both found in your history, and investment income paid every month. Charges on a card are paid with its bill, so they're not added twice. Expected income repeats the last amount paid.",
         )}
       </p>
     </div>

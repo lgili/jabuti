@@ -258,6 +258,21 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         &categories,
         &store.list_tag_budgets().map_err(err)?,
     );
+    // Dividends are left out: the B3 statements already tell which ones to expect.
+    let dividends = stable_id("default:category:investment_income");
+    let income_only: Vec<Transaction> = rows
+        .iter()
+        .map(|r| &r.transaction)
+        .filter(|t| {
+            t.category_id.is_some_and(|c| {
+                c != dividends
+                    && categories
+                        .iter()
+                        .any(|k| k.id == c && k.kind == CategoryKind::Income)
+            })
+        })
+        .cloned()
+        .collect();
     let spending_only: Vec<Transaction> = rows
         .into_iter()
         .map(|r| r.transaction)
@@ -306,6 +321,12 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         &accounts, &bills, &recurring, &trades, &holdings, today, 30,
     );
     calendar.extend(jabuti_core::calendar::installments(&loans, today, 30));
+    calendar.extend(jabuti_core::calendar::paydays(
+        &accounts,
+        &jabuti_core::recurring::detect_income(&income_only, today),
+        today,
+        30,
+    ));
     for d in b3::darfs_due(&store, &trades, today)? {
         let days = (d.due - today).num_days();
         if days <= jabuti_core::alerts::DARF_DAYS {

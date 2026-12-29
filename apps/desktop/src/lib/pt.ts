@@ -208,7 +208,7 @@ export const PT: Record<string, string> = {
   "Nothing due in the next 30 days.": "Nada previsto para os próximos 30 dias.",
   "Going out": "Vai sair",
   "Expected income": "Deve entrar",
-  "Card bills, charges that repeat (found in your history) and investment income paid every month. Charges on a card are paid with its bill, so they're not added twice. Your salary isn't predicted yet.": "Faturas de cartão, cobranças que se repetem (encontradas no seu histórico) e proventos pagos todo mês. Cobranças no cartão são pagas junto com a fatura, então não entram duas vezes na conta. O salário ainda não é previsto.",
+  "Card bills, loan installments, DARFs, charges that repeat and income that repeats (a salary, a pension), both found in your history, and investment income paid every month. Charges on a card are paid with its bill, so they're not added twice. Expected income repeats the last amount paid.": "Faturas de cartão, parcelas de empréstimo, DARFs, cobranças que se repetem e entradas que se repetem (salário, aposentadoria), ambas encontradas no seu histórico, e proventos pagos todo mês. Cobranças no cartão são pagas junto com a fatura, então não entram duas vezes na conta. A entrada esperada repete o último valor pago.",
   "Calendar": "Calendário",
   "Coming up": "Próximos dias",
   "What's due and what's coming in over the next 30 days.": "O que vence e o que deve entrar nos próximos 30 dias.",

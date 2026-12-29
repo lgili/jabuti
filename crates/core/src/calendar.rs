@@ -48,6 +48,48 @@ fn step(date: NaiveDate, period: Period) -> Option<NaiveDate> {
     }))
 }
 
+/// The days something that repeats falls on from `today` to `end`.
+fn dates(r: &Recurring, today: NaiveDate, end: NaiveDate) -> Vec<NaiveDate> {
+    let mut date = Some(r.next_date);
+    // A few days late still counts as coming; older ones roll to the next period.
+    while let Some(d) = date.filter(|d| *d < today - Days::new(3)) {
+        date = step(d, r.period);
+    }
+    let mut out = Vec::new();
+    while let Some(d) = date.filter(|d| *d <= end) {
+        out.push(d.max(today));
+        date = step(d, r.period);
+    }
+    out
+}
+
+/// Income that repeats (`recurring::detect_income`: a salary, a pension), expected again
+/// from `today` to `today + days` at the amount that came in last.
+pub fn paydays(
+    accounts: &[Account],
+    income: &[Recurring],
+    today: NaiveDate,
+    days: u64,
+) -> Vec<Event> {
+    let end = today + Days::new(days);
+    income
+        .iter()
+        .filter(|r| accounts.iter().any(|a| a.id == r.account_id))
+        .flat_map(|r| {
+            dates(r, today, end).into_iter().map(|date| Event {
+                date,
+                kind: EventKind::Income,
+                name: r.name.clone(),
+                account_id: r.account_id,
+                currency: r.currency.clone(),
+                amount: r.amount,
+                on_card: false,
+                estimated: true,
+            })
+        })
+        .collect()
+}
+
 /// Loan installments from `today` to `today + days`.
 pub fn installments(loans: &[crate::loans::LoanLine], today: NaiveDate, days: u64) -> Vec<Event> {
     let end = today + chrono::Days::new(days);
@@ -105,14 +147,9 @@ pub fn upcoming(
         let Some(a) = account(r.account_id) else {
             continue;
         };
-        let mut date = Some(r.next_date);
-        // A charge a few days late still counts as coming; older ones roll to the next period.
-        while let Some(d) = date.filter(|d| *d < today - Days::new(3)) {
-            date = step(d, r.period);
-        }
-        while let Some(d) = date.filter(|d| *d <= end) {
+        for date in dates(r, today, end) {
             out.push(Event {
-                date: d.max(today),
+                date,
                 kind: EventKind::Recurring,
                 name: r.name.clone(),
                 account_id: a.id,
@@ -121,7 +158,6 @@ pub fn upcoming(
                 on_card: a.kind == AccountKind::CreditCard,
                 estimated: false,
             });
-            date = step(d, r.period);
         }
     }
 
@@ -324,6 +360,17 @@ mod tests {
         );
         assert_eq!(events[1].amount, d("-1842.30"));
         assert_eq!(events[4].amount, d("10.50"));
+        // A salary found in the history comes again, as a guess; one of a closed account doesn't.
+        let salary = |account: u128| Recurring {
+            amount: d("8500"),
+            ..sub("Salário ACME", account, "2027-01-05", Period::Monthly)
+        };
+        let pay = paydays(&accounts, &[salary(1), salary(9)], today, 30);
+        assert_eq!(pay.len(), 1);
+        assert_eq!(
+            (pay[0].date, pay[0].kind, pay[0].amount, pay[0].estimated),
+            (day("2027-01-05"), EventKind::Income, d("8500"), true)
+        );
         // The Netflix charge is on the card: only the bill and the two rents go out.
         assert_eq!(
             totals(&events)["BRL"],
