@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.0]
 
 **Loans and financing**
 - On the Accounts page: type a loan from its contract (amount, rate per month or per year,
