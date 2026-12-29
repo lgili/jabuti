@@ -233,7 +233,7 @@ pub const NOTES: &[(&str, usize, &str)] = &[
     ),
 ];
 
-/// A car financed a little over a year ago.
+/// A car financed a little over a year ago, with one extra payment.
 pub fn loans(today: NaiveDate) -> Vec<crate::loans::Loan> {
     let first_due = today
         .with_day(10)
@@ -249,6 +249,13 @@ pub fn loans(today: NaiveDate) -> Vec<crate::loans::Loan> {
         months: 48,
         first_due,
         system: crate::loans::System::Price,
+        // A bonus went into it half a year ago: fewer installments since.
+        extras: vec![crate::loans::Extra {
+            id: stable_id("demo:loan:car:extra"),
+            date: first_due + chrono::Months::new(8) + chrono::Days::new(5),
+            amount: Decimal::from(6_000),
+            effect: crate::loans::Effect::Term,
+        }],
     }]
 }
 

@@ -1,4 +1,4 @@
-import { Landmark, Pencil, Plus } from "lucide-react";
+import { HandCoins, Landmark, Pencil, Plus } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { api, type LoanLine } from "@/lib/api";
+import { api, type ExtraEffect, type LoanLine } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -261,10 +261,167 @@ function LoanForm({
   );
 }
 
-function LoanCard({ line, onEdit }: { line: LoanLine; onEdit: () => void }) {
+const EFFECTS = [
+  ["term", t("Shorter term")],
+  ["installment", t("Smaller installments")],
+] as const;
+
+/** An extra payment on a loan: see what it changes, then record it. */
+function ExtraForm({
+  line,
+  onDone,
+  onCancel,
+  onError,
+}: {
+  line: LoanLine;
+  onDone: () => void;
+  onCancel: () => void;
+  onError: (e: string) => void;
+}) {
+  const cur = line.loan.currency;
+  const [amount, setAmount] = useState("");
+  const [date, setDate] = useState(() =>
+    new Date().toLocaleDateString("en-CA"),
+  );
+  const [effect, setEffect] = useState<"term" | "installment">("term");
+  const [preview, setPreview] = useState<ExtraEffect | null>(null);
+  const input = { loan: line.loan.id, date, amount, effect };
+  // A preview is of what was typed: any change drops it.
+  const change =
+    <T,>(set: (v: T) => void) =>
+    (v: T) => {
+      set(v);
+      setPreview(null);
+    };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    api
+      .addLoanExtra(input)
+      .then(onDone)
+      .catch((err) => onError(String(err)));
+  };
+  const see = () =>
+    api
+      .previewLoanExtra(input)
+      .then(setPreview)
+      .catch((err) => onError(String(err)));
+  const id = `extra-${line.loan.id}`;
+
+  return (
+    <form onSubmit={submit} className="space-y-3 border-t pt-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-amount`}>{t("Extra payment")}</Label>
+          <Input
+            id={`${id}-amount`}
+            value={amount}
+            onChange={(e) => change(setAmount)(e.target.value)}
+            inputMode="decimal"
+            placeholder="5.000,00"
+            autoFocus
+            required
+            {...RAW}
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-date`}>{t("Paid on")}</Label>
+          <Input
+            id={`${id}-date`}
+            type="date"
+            value={date}
+            onChange={(e) => change(setDate)(e.target.value)}
+            required
+          />
+        </div>
+      </div>
+      <div
+        className="bg-muted inline-flex rounded-lg p-1 text-sm"
+        role="radiogroup"
+        aria-label={t("What the payment shortens")}
+      >
+        {EFFECTS.map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={effect === value}
+            onClick={() => change(setEffect)(value)}
+            className={cn(
+              "rounded-md px-3 py-1.5",
+              effect === value
+                ? "bg-background font-medium shadow-sm"
+                : "text-muted-foreground",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {preview && (
+        <p role="status" className="bg-muted/50 rounded-lg p-3 text-sm">
+          {[
+            !preview.last_due && t("It pays the loan off."),
+            t("{amount} less interest.", {
+              amount: formatMoney(preview.saved.interest, cur),
+            }),
+            preview.last_due &&
+              preview.saved.months > 0 &&
+              t("Ends {end}; installments spared: {n}.", {
+                end: monthYear(preview.last_due),
+                n: preview.saved.months,
+              }),
+            preview.payment &&
+              preview.payment_before &&
+              preview.payment !== preview.payment_before &&
+              t("The next installment goes from {before} to {after}.", {
+                before: formatMoney(preview.payment_before, cur),
+                after: formatMoney(preview.payment, cur),
+              }),
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={see}>
+          {t("See what it changes")}
+        </Button>
+        <Button type="submit" size="sm">
+          {t("Record payment")}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+          {t("Cancel")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function LoanCard({
+  line,
+  onEdit,
+  onChanged,
+  onError,
+}: {
+  line: LoanLine;
+  onEdit: () => void;
+  onChanged: () => void;
+  onError: (e: string) => void;
+}) {
   const l = line.loan;
   const cur = l.currency;
-  const done = line.paid >= l.months;
+  // Extra payments can end the loan in fewer installments than the contract says.
+  const months = line.schedule.length;
+  const done = !line.next;
+  const [paying, setPaying] = useState(false);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const remove = (id: string) =>
+    confirm === id
+      ? api
+          .deleteLoanExtra(id)
+          .then(onChanged)
+          .catch((err) => onError(String(err)))
+      : setConfirm(id);
   return (
     <Card className="gap-3 px-5 py-4">
       <div className="flex items-start gap-3">
@@ -300,11 +457,11 @@ function LoanCard({ line, onEdit }: { line: LoanLine; onEdit: () => void }) {
         className="bg-muted h-2 overflow-hidden rounded-full"
         role="progressbar"
         aria-valuemin={0}
-        aria-valuemax={l.months}
+        aria-valuemax={months}
         aria-valuenow={line.paid}
         aria-label={t("{paid} of {months} installments paid", {
           paid: line.paid,
-          months: l.months,
+          months,
         })}
       >
         <div
@@ -312,7 +469,7 @@ function LoanCard({ line, onEdit }: { line: LoanLine; onEdit: () => void }) {
             "h-full rounded-full",
             done ? "bg-positive" : "bg-primary",
           )}
-          style={{ width: `${Math.min(line.paid / l.months, 1) * 100}%` }}
+          style={{ width: `${done ? 100 : (line.paid / months) * 100}%` }}
         />
       </div>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
@@ -323,7 +480,7 @@ function LoanCard({ line, onEdit }: { line: LoanLine; onEdit: () => void }) {
         <span className="text-muted-foreground">
           {t("{paid} of {months} installments paid", {
             paid: line.paid,
-            months: l.months,
+            months,
           })}
         </span>
       </div>
@@ -341,6 +498,64 @@ function LoanCard({ line, onEdit }: { line: LoanLine; onEdit: () => void }) {
               amount: formatMoney(line.interest_left, cur),
             })}
       </p>
+      {l.extras.length > 0 && (
+        <div className="space-y-1 text-xs">
+          <p className="text-muted-foreground">
+            {t("Extra payments: {amount} less interest, installments spared: {n}.", {
+              amount: formatMoney(line.saved_interest, cur),
+              n: line.saved_months,
+            })}
+          </p>
+          <ul>
+            {l.extras.map((e) => (
+              <li key={e.id} className="flex items-center gap-2">
+                <span className="flex-1 tabular-nums">
+                  {formatMoney(e.amount, cur)}
+                  <span className="text-muted-foreground">
+                    {" · "}
+                    {shortDate(e.date)}
+                    {" · "}
+                    {e.effect === "term"
+                      ? t("Shorter term")
+                      : t("Smaller installments")}
+                  </span>
+                </span>
+                <Button
+                  variant={confirm === e.id ? "destructive" : "ghost"}
+                  size="sm"
+                  className="h-7 text-xs"
+                  onClick={() => remove(e.id)}
+                >
+                  {confirm === e.id ? t("Remove this payment?") : t("Remove")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {paying ? (
+        <ExtraForm
+          line={line}
+          onDone={() => {
+            setPaying(false);
+            onChanged();
+          }}
+          onCancel={() => setPaying(false)}
+          onError={onError}
+        />
+      ) : (
+        !done && (
+          <div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPaying(true)}
+            >
+              <HandCoins /> {t("Extra payment")}
+            </Button>
+          </div>
+        )
+      )}
     </Card>
   );
 }
@@ -409,6 +624,8 @@ export function Loans({
               key={line.loan.id}
               line={line}
               onEdit={() => setEditing(line.loan.id)}
+              onChanged={onChanged}
+              onError={onError}
             />
           ),
         )}

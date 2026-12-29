@@ -35,6 +35,42 @@ impl System {
     }
 }
 
+/// What an extra payment shortens: the bank asks which when you make one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effect {
+    /// Same installments, fewer of them.
+    Term,
+    /// Same number of installments, each smaller.
+    Installment,
+}
+
+impl Effect {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Term => "term",
+            Self::Installment => "installment",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "term" => Some(Self::Term),
+            "installment" => Some(Self::Installment),
+            _ => None,
+        }
+    }
+}
+
+/// A payment on top of the installments, straight off what is owed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Extra {
+    pub id: Uuid,
+    pub date: NaiveDate,
+    pub amount: Decimal,
+    pub effect: Effect,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Loan {
     pub id: Uuid,
@@ -49,6 +85,9 @@ pub struct Loan {
     pub months: u32,
     pub first_due: NaiveDate,
     pub system: System,
+    /// Extra payments made (or planned), in any order.
+    #[serde(default)]
+    pub extras: Vec<Extra>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -67,51 +106,104 @@ fn cents(d: Decimal) -> Decimal {
     d.round_dp(2)
 }
 
-/// The whole schedule; the last installment takes whatever rounding left over.
+/// The Price installment for `balance` over `n` months: P·i·(1+i)^n / ((1+i)^n − 1), with
+/// the power by repeated products (n ≤ a few hundred).
+fn price_payment(balance: Decimal, i: Decimal, n: u32) -> Decimal {
+    if i.is_zero() {
+        return cents(balance / Decimal::from(n));
+    }
+    let growth = (0..n).fold(Decimal::ONE, |g, _| g * (Decimal::ONE + i));
+    cents(balance * i * growth / (growth - Decimal::ONE))
+}
+
+/// How many installments of the current size it takes to clear `balance`.
+fn months_to_clear(
+    mut balance: Decimal,
+    i: Decimal,
+    system: System,
+    price: Decimal,
+    sac: Decimal,
+) -> u32 {
+    let mut n = 0;
+    while balance > Decimal::ZERO {
+        let amortization = match system {
+            System::Price => price - cents(balance * i),
+            System::Sac => sac,
+        };
+        if amortization <= Decimal::ZERO {
+            return u32::MAX; // the installment doesn't cover the interest: keep the term
+        }
+        balance -= amortization;
+        n += 1;
+    }
+    n
+}
+
+/// The whole schedule; the last installment takes whatever rounding left over. An extra
+/// payment comes off what is owed before the next installment, then either the term
+/// shrinks (same installment) or the installments do (same term).
+/// shortcut: an extra payment counts from the installment date before it, not its own day,
+/// so that month's interest is a few reais off the bank's; count interest by the day if the
+/// difference bothers someone.
 pub fn schedule(loan: &Loan) -> Vec<Installment> {
-    let n = loan.months.max(1);
     let i = loan.monthly_rate;
-    let p = loan.principal;
-    let price_payment = if i.is_zero() {
-        cents(p / Decimal::from(n))
-    } else {
-        // P·i·(1+i)^n / ((1+i)^n − 1), with the power by repeated products (n ≤ a few hundred).
-        let growth = (0..n).fold(Decimal::ONE, |g, _| g * (Decimal::ONE + i));
-        cents(p * i * growth / (growth - Decimal::ONE))
-    };
-    let sac_amortization = cents(p / Decimal::from(n));
-    let mut balance = p;
-    (1..=n)
-        .map(|k| {
-            let interest = cents(balance * i);
-            let amortization = if k == n {
-                balance
-            } else {
-                match loan.system {
-                    System::Price => (price_payment - interest).min(balance),
-                    System::Sac => sac_amortization.min(balance),
-                }
-            };
-            balance -= amortization;
-            Installment {
-                number: k,
-                due: loan
-                    .first_due
-                    .checked_add_months(Months::new(k - 1))
-                    .unwrap_or(loan.first_due),
-                payment: interest + amortization,
-                interest,
-                amortization,
-                balance,
+    let mut left = loan.months.max(1);
+    let mut balance = loan.principal;
+    let mut price = price_payment(balance, i, left);
+    let mut sac = cents(balance / Decimal::from(left));
+    let mut extras: Vec<&Extra> = loan.extras.iter().collect();
+    extras.sort_by_key(|e| e.date);
+    let mut extras = extras.into_iter().peekable();
+    let mut out = Vec::new();
+    while left > 0 {
+        let number = out.len() as u32 + 1;
+        let due = loan
+            .first_due
+            .checked_add_months(Months::new(number - 1))
+            .unwrap_or(loan.first_due);
+        while let Some(e) = extras.next_if(|e| e.date < due) {
+            balance -= e.amount.min(balance);
+            if balance.is_zero() {
+                return out; // paid off early
             }
-        })
-        .collect()
+            match e.effect {
+                Effect::Installment => {
+                    price = price_payment(balance, i, left);
+                    sac = cents(balance / Decimal::from(left));
+                }
+                Effect::Term => {
+                    left = left.min(months_to_clear(balance, i, loan.system, price, sac))
+                }
+            }
+        }
+        let interest = cents(balance * i);
+        let amortization = if left == 1 {
+            balance
+        } else {
+            match loan.system {
+                System::Price => (price - interest).min(balance),
+                System::Sac => sac.min(balance),
+            }
+        };
+        balance -= amortization;
+        left -= 1;
+        out.push(Installment {
+            number,
+            due,
+            payment: interest + amortization,
+            interest,
+            amortization,
+            balance,
+        });
+    }
+    out
 }
 
 /// What was owed at the end of `day`: nothing before the contract (a month before the first
-/// installment), then the balance after the installments due by then.
-/// shortcut: assumes every installment was paid on its date and none early; record extra
-/// payments if people ask for them.
+/// installment), then the balance after the installments due and the extra payments made
+/// by then.
+/// shortcut: assumes every installment was paid on its date; let one be marked as late if
+/// people ask for it.
 pub fn balance_on(loan: &Loan, schedule: &[Installment], day: NaiveDate) -> Decimal {
     let start = loan
         .first_due
@@ -120,11 +212,19 @@ pub fn balance_on(loan: &Loan, schedule: &[Installment], day: NaiveDate) -> Deci
     if day < start {
         return Decimal::ZERO;
     }
-    schedule
+    // An installment's balance is before the extra payments that came after it.
+    let (owed, since) = schedule
         .iter()
         .take_while(|s| s.due <= day)
         .last()
-        .map_or(loan.principal, |s| s.balance)
+        .map_or((loan.principal, NaiveDate::MIN), |s| (s.balance, s.due));
+    let extra: Decimal = loan
+        .extras
+        .iter()
+        .filter(|e| e.date >= since && e.date <= day)
+        .map(|e| e.amount)
+        .sum();
+    (owed - extra).max(Decimal::ZERO)
 }
 
 /// A loan as it stands today.
@@ -141,10 +241,22 @@ pub struct LoanLine {
     /// Interest per year, compounded: (1 + monthly)^12 − 1, as a fraction.
     pub yearly_rate: Decimal,
     pub last_due: NaiveDate,
+    /// What the extra payments spare, against the contract paid as written.
+    pub saved_interest: Decimal,
+    pub saved_months: u32,
 }
 
 pub fn loan_line(loan: &Loan, today: NaiveDate) -> LoanLine {
     let schedule = schedule(loan);
+    let saved = if loan.extras.is_empty() {
+        saved(&schedule, &schedule)
+    } else {
+        let plain = Loan {
+            extras: Vec::new(),
+            ..loan.clone()
+        };
+        saved(&self::schedule(&plain), &schedule)
+    };
     let (done, left): (Vec<&Installment>, Vec<&Installment>) =
         schedule.iter().partition(|s| s.due <= today);
     let yearly_rate =
@@ -157,8 +269,51 @@ pub fn loan_line(loan: &Loan, today: NaiveDate) -> LoanLine {
         interest_left: left.iter().map(|s| s.interest).sum(),
         yearly_rate: yearly_rate.round_dp(6),
         last_due: schedule.last().map_or(loan.first_due, |s| s.due),
+        saved_interest: saved.interest,
+        saved_months: saved.months,
         loan: loan.clone(),
         schedule,
+    }
+}
+
+/// Interest and installments one schedule spares against another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Saved {
+    pub interest: Decimal,
+    pub months: u32,
+}
+
+fn saved(before: &[Installment], after: &[Installment]) -> Saved {
+    let interest = |s: &[Installment]| s.iter().map(|i| i.interest).sum::<Decimal>();
+    Saved {
+        interest: interest(before) - interest(after),
+        months: before.len().saturating_sub(after.len()) as u32,
+    }
+}
+
+/// What one more extra payment would change, against the loan as it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ExtraEffect {
+    pub saved: Saved,
+    /// When the loan ends with it; `None`: it pays the loan off.
+    pub last_due: Option<NaiveDate>,
+    /// The first installment after it, without and with the payment.
+    pub payment_before: Option<Decimal>,
+    pub payment: Option<Decimal>,
+}
+
+pub fn extra_effect(loan: &Loan, extra: Extra) -> ExtraEffect {
+    let before = schedule(loan);
+    let date = extra.date;
+    let mut with = loan.clone();
+    with.extras.push(extra);
+    let after = schedule(&with);
+    let next = |s: &[Installment]| s.iter().find(|i| i.due > date).map(|i| i.payment);
+    ExtraEffect {
+        saved: saved(&before, &after),
+        last_due: after.last().map(|i| i.due).filter(|d| *d > date),
+        payment_before: next(&before),
+        payment: next(&after),
     }
 }
 
@@ -196,7 +351,74 @@ mod tests {
             months: 12,
             first_due: NaiveDate::from_ymd_opt(2026, 1, 10).unwrap(),
             system,
+            extras: Vec::new(),
         }
+    }
+
+    fn extra(date: &str, amount: &str, effect: Effect) -> Extra {
+        Extra {
+            id: Uuid::nil(),
+            date: date.parse().unwrap(),
+            amount: d(amount),
+            effect,
+        }
+    }
+
+    #[test]
+    fn an_extra_payment_shortens_the_term_or_the_installments() {
+        for system in [System::Price, System::Sac] {
+            let plain = loan(system);
+            let before = schedule(&plain);
+            // Paid between the 3rd and 4th installments.
+            let owed = before[2].balance;
+            let mut term = plain.clone();
+            term.extras = vec![extra("2026-03-20", "3000", Effect::Term)];
+            let s = schedule(&term);
+            assert_eq!(s[..3], before[..3]);
+            assert_eq!(s[3].interest, cents((owed - d("3000")) * d("0.01")));
+            assert!(s.len() < before.len(), "{system:?}");
+            assert_eq!(s.last().unwrap().balance, Decimal::ZERO);
+            // The principal is all paid: installments plus the extra.
+            let amortized: Decimal = s.iter().map(|i| i.amortization).sum();
+            assert_eq!(amortized + d("3000"), d("10000"));
+            if system == System::Price {
+                assert_eq!(s[3].payment, before[3].payment);
+            }
+
+            let mut smaller = plain.clone();
+            smaller.extras = vec![extra("2026-03-20", "3000", Effect::Installment)];
+            let s = schedule(&smaller);
+            assert_eq!(s.len(), before.len());
+            assert!(s[3].payment < before[3].payment);
+            assert_eq!(s.last().unwrap().balance, Decimal::ZERO);
+
+            // What is owed drops on the day of the payment, not at the next installment.
+            let day = |dd| NaiveDate::from_ymd_opt(2026, 3, dd).unwrap();
+            assert_eq!(balance_on(&term, &schedule(&term), day(19)), owed);
+            assert_eq!(
+                balance_on(&term, &schedule(&term), day(20)),
+                owed - d("3000")
+            );
+
+            let line = loan_line(&term, day(25));
+            assert!(line.saved_interest > Decimal::ZERO && line.saved_months > 0);
+            let effect = extra_effect(&plain, extra("2026-03-20", "3000", Effect::Term));
+            assert_eq!(effect.saved.interest, line.saved_interest);
+            assert_eq!(effect.last_due, Some(line.last_due));
+        }
+    }
+
+    #[test]
+    fn an_extra_payment_of_all_that_is_owed_ends_the_loan() {
+        let mut l = loan(System::Price);
+        l.extras = vec![extra("2026-03-20", "999999", Effect::Term)];
+        let s = schedule(&l);
+        assert_eq!(s.len(), 3);
+        let today = NaiveDate::from_ymd_opt(2026, 4, 1).unwrap();
+        let line = loan_line(&l, today);
+        assert_eq!((line.balance, line.next), (Decimal::ZERO, None));
+        let effect = extra_effect(&loan(System::Price), l.extras[0].clone());
+        assert_eq!((effect.last_due, effect.payment), (None, None));
     }
 
     #[test]

@@ -10,12 +10,12 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use jabuti_core::b3::{BrokerNote, Quote, Trade, TradeKind};
 use jabuti_core::categories::{RETIRED_RULES, categorize, defaults, from_pluggy};
 use jabuti_core::goals::Goal;
-use jabuti_core::loans::{Loan, System as LoanSystem};
+use jabuti_core::loans::{Effect, Extra, Loan, System as LoanSystem};
 use jabuti_core::{
     Account, AccountKind, AssetClass, BankConnection, Budget, CardBill, Category, CategoryKind,
     Holding, NaiveDate, Rule, Snapshot, Transaction, new_id,
@@ -316,6 +316,18 @@ CREATE TABLE broker_notes (
     fees       TEXT NOT NULL,
     withheld   TEXT NOT NULL,
     net        TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+) STRICT;
+"#,
+    // Payments on top of a loan's installments, and what each shortens (term or installment).
+    r#"
+CREATE TABLE loan_extras (
+    id         TEXT PRIMARY KEY,
+    loan_id    TEXT NOT NULL,
+    date       TEXT NOT NULL,
+    amount     TEXT NOT NULL,
+    effect     TEXT NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER
 ) STRICT;
@@ -1369,14 +1381,39 @@ impl Store {
         Ok(())
     }
 
+    /// Every loan with its extra payments.
     pub fn list_loans(&self) -> Result<Vec<Loan>> {
+        let mut extras: HashMap<Uuid, Vec<Extra>> = HashMap::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT loan_id, id, date, amount, effect FROM loan_extras
+             WHERE deleted_at IS NULL ORDER BY date, id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                parse(row, 0, Uuid::parse_str)?,
+                Extra {
+                    id: parse(row, 1, Uuid::parse_str)?,
+                    date: parse(row, 2, NaiveDate::from_str)?,
+                    amount: parse(row, 3, Decimal::from_str)?,
+                    effect: parse(row, 4, |s: &str| {
+                        Effect::parse(s).ok_or_else(|| format!("unknown extra payment effect {s}"))
+                    })?,
+                },
+            ))
+        })?;
+        for row in rows {
+            let (loan, extra) = row?;
+            extras.entry(loan).or_default().push(extra);
+        }
         let mut stmt = self.conn.prepare(
             "SELECT id, name, owner, currency, principal, monthly_rate, months, first_due, system
              FROM loans WHERE deleted_at IS NULL ORDER BY first_due, name",
         )?;
         stmt.query_map([], |row| {
+            let id = parse(row, 0, Uuid::parse_str)?;
             Ok(Loan {
-                id: parse(row, 0, Uuid::parse_str)?,
+                extras: extras.remove(&id).unwrap_or_default(),
+                id,
                 name: row.get(1)?,
                 owner: row.get(2)?,
                 currency: row.get(3)?,
@@ -1392,7 +1429,36 @@ impl Store {
         .collect()
     }
 
-    /// Creates or replaces a loan (revives a deleted one).
+    /// Records an extra payment on a loan (or brings a removed one back).
+    pub fn set_loan_extra(&self, loan: Uuid, e: &Extra) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO loan_extras (id, loan_id, date, amount, effect, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(id) DO UPDATE SET
+                loan_id = excluded.loan_id, date = excluded.date, amount = excluded.amount,
+                effect = excluded.effect, updated_at = excluded.updated_at, deleted_at = NULL",
+            params![
+                e.id.to_string(),
+                loan.to_string(),
+                e.date.to_string(),
+                e.amount.to_string(),
+                e.effect.as_str(),
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_loan_extra(&self, id: Uuid) -> Result<()> {
+        self.conn.execute(
+            "UPDATE loan_extras SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![id.to_string(), now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Creates or replaces a loan (revives a deleted one). Its extra payments are kept
+    /// apart: see `set_loan_extra`.
     pub fn set_loan(&self, l: &Loan) -> Result<()> {
         self.conn.execute(
             "INSERT INTO loans (id, name, owner, currency, principal, monthly_rate, months,
@@ -2777,12 +2843,28 @@ mod tests {
             months: 48,
             first_due: "2026-02-10".parse().unwrap(),
             system: LoanSystem::Price,
+            extras: Vec::new(),
         };
         store.set_loan(&l).unwrap();
         assert_eq!(store.list_loans().unwrap(), vec![l.clone()]);
         l.system = LoanSystem::Sac;
         store.set_loan(&l).unwrap();
         assert_eq!(store.list_loans().unwrap(), vec![l.clone()]);
+        // An extra payment is kept with its loan, survives editing the loan, and is removed.
+        let extra = Extra {
+            id: Uuid::now_v7(),
+            date: "2026-06-15".parse().unwrap(),
+            amount: "5000.00".parse().unwrap(),
+            effect: Effect::Term,
+        };
+        store.set_loan_extra(l.id, &extra).unwrap();
+        store.set_loan(&l).unwrap();
+        assert_eq!(
+            store.list_loans().unwrap()[0].extras,
+            std::slice::from_ref(&extra)
+        );
+        store.delete_loan_extra(extra.id).unwrap();
+        assert!(store.list_loans().unwrap()[0].extras.is_empty());
         store.delete_loan(l.id).unwrap();
         assert!(store.list_loans().unwrap().is_empty());
     }

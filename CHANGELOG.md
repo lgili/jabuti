@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+**Loans and financing**
+- Extra payments on a loan: type the amount and the day, choose what it shortens (the term
+  or the installments, as the bank asks) and see what it changes before recording it: the
+  interest it spares, when the loan ends, the next installment.
+- Recorded extra payments redo the schedule, so what is owed, the net worth history and the
+  calendar's installments follow. Each can be removed.
+- An extra payment counts from the installment date before it, so that month's interest
+  can be a few reais off the bank's.
+- Extra payments sync to the paired devices, which need this version too.
+
 ## [0.8.0]
 
 **Loans and financing**

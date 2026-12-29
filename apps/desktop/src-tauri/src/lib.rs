@@ -397,6 +397,9 @@ fn load_demo_data(db: State<'_, Db>) -> Result<(), String> {
     }
     for l in demo::loans(today) {
         store.set_loan(&l).map_err(err)?;
+        for e in &l.extras {
+            store.set_loan_extra(l.id, e).map_err(err)?;
+        }
     }
     let rows = store.transaction_rows().map_err(err)?; // newest first
     for (description, latest, note) in demo::NOTES {
@@ -1064,8 +1067,66 @@ fn set_loan(db: State<'_, Db>, loan: LoanInput) -> Result<(), String> {
             months: loan.months,
             first_due: loan.first_due,
             system,
+            extras: Vec::new(), // kept apart: see `add_loan_extra`
         })
         .map_err(err)
+}
+
+#[derive(Deserialize)]
+struct ExtraInput {
+    loan: Uuid,
+    date: NaiveDate,
+    /// As typed, e.g. "5.000,00".
+    amount: String,
+    /// "term" or "installment".
+    effect: String,
+}
+
+fn read_extra(store: &Store, input: &ExtraInput) -> Result<(Loan, loans::Extra), String> {
+    let loan = store
+        .list_loans()
+        .map_err(err)?
+        .into_iter()
+        .find(|l| l.id == input.loan)
+        .ok_or("that loan no longer exists")?;
+    let amount = parse_amount(&input.amount)
+        .filter(|a| *a > Decimal::ZERO)
+        .ok_or("type the amount of the extra payment, e.g. 5000 or 5.000,00")?;
+    let effect = loans::Effect::parse(&input.effect)
+        .ok_or("an extra payment shortens the term or the installments")?;
+    let start = loan
+        .first_due
+        .checked_sub_months(chrono::Months::new(1))
+        .unwrap_or(loan.first_due);
+    if input.date < start {
+        return Err("an extra payment comes after the loan starts".into());
+    }
+    let extra = loans::Extra {
+        id: jabuti_core::new_id(),
+        date: input.date,
+        amount,
+        effect,
+    };
+    Ok((loan, extra))
+}
+
+/// What an extra payment would change, without recording it.
+#[tauri::command]
+fn preview_loan_extra(db: State<'_, Db>, extra: ExtraInput) -> Result<loans::ExtraEffect, String> {
+    let (loan, extra) = read_extra(&*db.0.lock().map_err(err)?, &extra)?;
+    Ok(loans::extra_effect(&loan, extra))
+}
+
+#[tauri::command]
+fn add_loan_extra(db: State<'_, Db>, extra: ExtraInput) -> Result<(), String> {
+    let store = db.0.lock().map_err(err)?;
+    let (loan, extra) = read_extra(&store, &extra)?;
+    store.set_loan_extra(loan.id, &extra).map_err(err)
+}
+
+#[tauri::command]
+fn delete_loan_extra(db: State<'_, Db>, id: Uuid) -> Result<(), String> {
+    db.0.lock().map_err(err)?.delete_loan_extra(id).map_err(err)
 }
 
 #[tauri::command]
@@ -1858,6 +1919,9 @@ pub fn run() {
             delete_goal,
             set_loan,
             delete_loan,
+            preview_loan_extra,
+            add_loan_extra,
+            delete_loan_extra,
             b3::set_darf_paid,
             b3::delete_broker_note,
             import_file,
@@ -1918,6 +1982,39 @@ mod tests {
             ("BRL", None)
         );
         assert_eq!(yearly.principal, Decimal::from(45_000));
+
+        // An extra payment is previewed without being kept, then recorded and removed.
+        let extra = |amount: &str, date: &str| ExtraInput {
+            loan: yearly.id,
+            date: date.parse().unwrap(),
+            amount: amount.into(),
+            effect: "term".into(),
+        };
+        let effect = preview_loan_extra(app.state(), extra("10.000,00", "2027-06-20")).unwrap();
+        assert!(effect.saved.interest > Decimal::ZERO && effect.saved.months > 0);
+        let stored = || {
+            let loans = app.state::<Db>().0.lock().unwrap().list_loans().unwrap();
+            loans
+                .into_iter()
+                .find(|l| l.id == yearly.id)
+                .unwrap()
+                .extras
+        };
+        assert!(stored().is_empty());
+        add_loan_extra(app.state(), extra("10.000,00", "2027-06-20")).unwrap();
+        assert_eq!(stored()[0].amount, Decimal::from(10_000));
+        for (amount, date) in [
+            ("0", "2027-06-20"),
+            ("abc", "2027-06-20"),
+            ("100", "2026-01-01"),
+        ] {
+            assert!(
+                add_loan_extra(app.state(), extra(amount, date)).is_err(),
+                "{amount} {date}"
+            );
+        }
+        delete_loan_extra(app.state(), stored()[0].id).unwrap();
+        assert!(stored().is_empty());
     }
 
     #[test]

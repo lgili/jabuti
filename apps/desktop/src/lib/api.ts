@@ -514,6 +514,33 @@ export interface Loan {
   months: number;
   first_due: string;
   system: "price" | "sac";
+  extras: LoanExtra[];
+}
+
+/** A payment on top of the installments; `effect`: what it shortens. */
+export interface LoanExtra {
+  id: string;
+  date: string;
+  amount: string;
+  effect: "term" | "installment";
+}
+
+/** What an extra payment would change (computed in Rust). */
+export interface ExtraEffect {
+  saved: { interest: string; months: number };
+  /** When the loan ends with it; null: it pays the loan off. */
+  last_due: string | null;
+  /** The first installment after it, without and with the payment. */
+  payment_before: string | null;
+  payment: string | null;
+}
+
+export interface ExtraInput {
+  loan: string;
+  date: string;
+  /** As typed, e.g. "5.000,00". */
+  amount: string;
+  effect: "term" | "installment";
 }
 
 export interface Installment {
@@ -536,6 +563,9 @@ export interface LoanLine {
   interest_left: string;
   yearly_rate: string;
   last_due: string;
+  /** What the extra payments spare, against the contract paid as written. */
+  saved_interest: string;
+  saved_months: number;
 }
 
 export interface LoanInput {
@@ -709,5 +739,8 @@ export const api = {
   setDarfPaid: (accountId: string, year: number, month: number, paid: boolean) =>
     invoke<void>("set_darf_paid", { accountId, year, month, paid }),
   deleteLoan: (id: string) => invoke<void>("delete_loan", { id }),
+  previewLoanExtra: (extra: ExtraInput) => invoke<ExtraEffect>("preview_loan_extra", { extra }),
+  addLoanExtra: (extra: ExtraInput) => invoke<void>("add_loan_extra", { extra }),
+  deleteLoanExtra: (id: string) => invoke<void>("delete_loan_extra", { id }),
   deleteBrokerNote: (id: string) => invoke<void>("delete_broker_note", { id }),
 };

@@ -40,6 +40,7 @@ pub const TABLES: &[(&str, &[&str])] = &[
     ("loans", &["id"]),
     ("darf_payments", &["account_id", "month"]),
     ("broker_notes", &["id"]),
+    ("loan_extras", &["id"]),
 ];
 
 /// One row as it is now on the sender; `row: None` means it was deleted there.
