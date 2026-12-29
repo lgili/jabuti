@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+**Budget**
+- A monthly limit for a `#tag`: what the month's spending carrying that tag in its note
+  adds up to, whatever the category, against the limit you set. On the Budget page, under
+  the categories.
+- The same alerts as a category's budget, at 80% and when it is used up.
+- Tag budgets sync to the paired devices, which need this version too.
+
 **Loans and financing**
 - Extra payments on a loan: type the amount and the day, choose what it shortens (the term
   or the installments, as the bank asks) and see what it changes before recording it: the

@@ -1,4 +1,4 @@
-import { Pencil } from "lucide-react";
+import { Hash, Pencil } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { CategoryIcon } from "@/components/category-icon";
@@ -62,6 +62,46 @@ function BudgetForm({
   );
 }
 
+/** A tag and its monthly limit, typed together; `tags` are the ones already in use. */
+function TagForm({ tags, onSave }: { tags: string[]; onSave: (tag: string, amount: string) => void }) {
+  const [tag, setTag] = useState("");
+  const [amount, setAmount] = useState("");
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    onSave(tag, amount);
+  };
+  return (
+    <form onSubmit={submit} className="flex flex-wrap items-center gap-1.5">
+      <Input
+        value={tag}
+        onChange={(e) => setTag(e.target.value)}
+        placeholder={t("Tag, e.g. trip")}
+        list="budget-tags"
+        className="h-8 w-full sm:w-56"
+        aria-label={t("Tag")}
+        {...RAW}
+      />
+      <datalist id="budget-tags">
+        {tags.map((x) => (
+          <option key={x} value={x} />
+        ))}
+      </datalist>
+      <Input
+        value={amount}
+        onChange={(e) => setAmount(e.target.value)}
+        placeholder={t("Monthly limit")}
+        inputMode="decimal"
+        className="h-8 w-32"
+        aria-label={t("Monthly limit")}
+        {...RAW}
+      />
+      <Button type="submit" size="sm" disabled={!tag.trim() || !amount.trim()}>
+        {t("Save")}
+      </Button>
+    </form>
+  );
+}
+
 function Row({
   line,
   name,
@@ -90,11 +130,19 @@ function Row({
   const ratio = line.limit ? Number(line.spent) / Number(line.limit) : Number(line.spent) / maxSpent;
   const over = line.remaining !== null && isNegative(line.remaining);
   const ahead = line.limit !== null && !over && ratio > progress;
+  // Uncategorized spending has no budget to set.
+  const filed = line.category_id !== null || line.tag !== null;
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 text-sm sm:grid-cols-[13rem_1fr_14rem]">
-      <span className={cn("flex min-w-0 items-center gap-3", !line.category_id && "text-muted-foreground")}>
-        <CategoryIcon category={category} className="size-8" />
+      <span className={cn("flex min-w-0 items-center gap-3", !filed && "text-muted-foreground")}>
+        {line.tag ? (
+          <span className="bg-muted text-foreground/70 flex size-8 shrink-0 items-center justify-center rounded-full">
+            <Hash className="size-4" aria-hidden />
+          </span>
+        ) : (
+          <CategoryIcon category={category} className="size-8" />
+        )}
         <span className="truncate">{name}</span>
       </span>
       <div className="bg-muted relative h-2 rounded-full max-sm:order-last max-sm:col-span-2">
@@ -133,7 +181,7 @@ function Row({
               </p>
             )}
           </div>
-          {line.category_id ? (
+          {filed ? (
             <button
               type="button"
               onClick={onEdit}
@@ -156,6 +204,8 @@ export function Spending({
   spending,
   total,
   budgetTotal,
+  tagSpending,
+  tags,
   categories,
   onChanged,
 }: {
@@ -163,6 +213,8 @@ export function Spending({
   spending: BudgetLine[];
   total: Record<string, string>;
   budgetTotal: Record<string, string>;
+  tagSpending: BudgetLine[];
+  tags: string[];
   categories: Category[];
   onChanged: () => void;
 }) {
@@ -268,6 +320,40 @@ export function Spending({
           ) : (
             <span className="text-muted-foreground text-sm">{t("Pick a category to set a monthly budget")}</span>
           )}
+        </div>
+        <div className="space-y-3 border-t pt-4">
+          <p className="text-muted-foreground text-sm">
+            {t("By tag: a monthly limit on what a #tag in your notes adds up to, whatever the category.")}
+          </p>
+          {tagSpending.map((line) => {
+            const tag = line.tag ?? "";
+            const key = `tag-${line.currency}-${tag}`;
+            const change = (call: Promise<void>) => call.then(done).catch((e) => setError(String(e)));
+            return (
+              <Row
+                key={key}
+                line={line}
+                name={`#${tag}`}
+                progress={progress}
+                maxSpent={1}
+                editing={editing === key}
+                onEdit={() => edit(key)}
+                onCancel={() => edit(null)}
+                onSave={(amount) => change(api.setTagBudget(tag, line.currency, amount))}
+                onRemove={() => change(api.deleteTagBudget(tag, line.currency))}
+              />
+            );
+          })}
+          <TagForm
+            key={tagSpending.length}
+            tags={tags.filter((x) => !tagSpending.some((s) => s.tag === x))}
+            onSave={(tag, amount) =>
+              api
+                .setTagBudget(tag, mainCurrency, amount)
+                .then(done)
+                .catch((e) => setError(String(e)))
+            }
+          />
         </div>
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       </CardContent>

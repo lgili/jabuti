@@ -7,7 +7,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{Datelike, Local, Months, NaiveDate};
-use jabuti_core::budgets::{budget_lines, parse_amount, parse_quantity};
+use jabuti_core::budgets::{budget_lines, parse_amount, parse_quantity, tag_lines};
 use jabuti_core::categories::spending_by_category;
 use jabuti_core::flows::{MonthFlows, month_flows};
 use jabuti_core::goals::{Goal, GoalLine, goal_lines};
@@ -16,7 +16,7 @@ use jabuti_core::investments::allocation;
 use jabuti_core::loans::{self, Loan, LoanLine, System as LoanSystem, loan_line};
 use jabuti_core::{
     Account, AccountKind, AssetClass, BankConnection, Budget, BudgetLine, CardBill, Category,
-    CategoryKind, Change, ClassTotal, Holding, NetWorthPoint, Recurring, Rule, Snapshot,
+    CategoryKind, Change, ClassTotal, Holding, NetWorthPoint, Recurring, Rule, Snapshot, TagBudget,
     Transaction, demo, net_worth, stable_id,
 };
 use jabuti_storage::{Store, TransactionRow};
@@ -65,6 +65,10 @@ struct Dashboard {
     spending_total: BTreeMap<String, Decimal>,
     /// Currency -> sum of the monthly limits.
     budget_total: BTreeMap<String, Decimal>,
+    /// This month's spending under each tag that has a limit.
+    tag_spending: Vec<BudgetLine>,
+    /// Every `#tag` in this view's notes, to pick one from.
+    tags: Vec<String>,
     /// Last full month: where the money came from and went (main currency only).
     flows: Option<MonthFlows>,
     /// The first day of the month `flows` covers.
@@ -233,12 +237,30 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     );
     let mut holdings = store.list_holdings().map_err(err)?;
     holdings.retain(|h| accounts.iter().any(|a| a.id == h.account_id));
-    let spending_only: Vec<Transaction> = store
-        .transaction_rows()
-        .map_err(err)?
+    let mut rows = store.transaction_rows().map_err(err)?;
+    rows.retain(|r| accounts.iter().any(|a| a.id == r.transaction.account_id));
+    let noted: Vec<(&Transaction, &str)> = rows
+        .iter()
+        .filter_map(|r| Some((&r.transaction, r.note.as_deref()?)))
+        .collect();
+    let mut tags: Vec<String> = noted
+        .iter()
+        .flat_map(|(_, note)| jabuti_core::categories::tags(note))
+        .collect();
+    tags.sort();
+    tags.dedup();
+    let noted_this_month: Vec<(&Transaction, &str)> = noted
+        .into_iter()
+        .filter(|(t, _)| (month..next).contains(&t.date))
+        .collect();
+    let tag_spending = tag_lines(
+        &noted_this_month,
+        &categories,
+        &store.list_tag_budgets().map_err(err)?,
+    );
+    let spending_only: Vec<Transaction> = rows
         .into_iter()
         .map(|r| r.transaction)
-        .filter(|t| accounts.iter().any(|a| a.id == t.account_id))
         .filter(|t| {
             t.category_id.is_none_or(|c| {
                 categories
@@ -275,8 +297,9 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     );
     let mut bills = store.list_bills().map_err(err)?;
     bills.retain(|b| accounts.iter().any(|a| a.id == b.account_id));
+    let limits = [spending.as_slice(), tag_spending.as_slice()].concat();
     let mut alerts =
-        jabuti_core::alerts::alerts(&bills, &spending, &recurring, &spending_only, today);
+        jabuti_core::alerts::alerts(&bills, &limits, &recurring, &spending_only, today);
     let mut trades = store.list_trades().map_err(err)?;
     trades.retain(|t| accounts.iter().any(|a| a.id == t.account_id));
     let mut calendar = jabuti_core::calendar::upcoming(
@@ -338,6 +361,8 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         spending,
         spending_total,
         budget_total,
+        tag_spending,
+        tags,
         categories,
         rules: store.list_rules().map_err(err)?,
         bills: store.list_bills().map_err(err)?,
@@ -410,6 +435,9 @@ fn load_demo_data(db: State<'_, Db>) -> Result<(), String> {
         {
             store.set_note(r.transaction.id, Some(note)).map_err(err)?;
         }
+    }
+    for b in demo::tag_budgets() {
+        store.set_tag_budget(&b).map_err(err)?;
     }
     b3::load_demo(&mut store, today).map_err(err)
 }
@@ -801,16 +829,50 @@ fn set_budget(
     currency: String,
     amount: String,
 ) -> Result<(), String> {
-    let amount = parse_amount(&amount)
+    let (amount, currency) = read_limit(&amount, &currency)?;
+    db.0.lock()
+        .map_err(err)?
+        .set_budget(&Budget::new(category_id, &currency, amount))
+        .map_err(err)
+}
+
+/// A limit as typed: a positive amount and a 3-letter currency.
+fn read_limit(amount: &str, currency: &str) -> Result<(Decimal, String), String> {
+    let amount = parse_amount(amount)
         .filter(|a| *a > Decimal::ZERO)
         .ok_or("type a positive amount, e.g. 800 or 1.200,50")?;
     let currency = currency.trim().to_uppercase();
     if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_alphabetic()) {
         return Err("currency must be a 3-letter code like BRL".into());
     }
+    Ok((amount, currency))
+}
+
+/// Sets a tag's monthly limit. `tag` is as typed, with or without the `#`.
+#[tauri::command]
+fn set_tag_budget(
+    db: State<'_, Db>,
+    tag: String,
+    currency: String,
+    amount: String,
+) -> Result<(), String> {
+    let (amount, currency) = read_limit(&amount, &currency)?;
+    let budget =
+        TagBudget::new(&tag, &currency, amount).ok_or("type a tag, e.g. viagem or casa-nova")?;
     db.0.lock()
         .map_err(err)?
-        .set_budget(&Budget::new(category_id, &currency, amount))
+        .set_tag_budget(&budget)
+        .map_err(err)
+}
+
+#[tauri::command]
+fn delete_tag_budget(db: State<'_, Db>, tag: String, currency: String) -> Result<(), String> {
+    let Some(budget) = TagBudget::new(&tag, &currency, Decimal::ZERO) else {
+        return Ok(());
+    };
+    db.0.lock()
+        .map_err(err)?
+        .delete_tag_budget(budget.id)
         .map_err(err)
 }
 
@@ -1232,6 +1294,9 @@ fn clear_demo(store: &mut Store) -> Result<(), String> {
     }
     for l in demo::loans(Local::now().date_naive()) {
         store.delete_loan(l.id).map_err(err)?;
+    }
+    for b in demo::tag_budgets() {
+        store.delete_tag_budget(b.id).map_err(err)?;
     }
     let mut ids: Vec<Uuid> = demo::accounts().iter().map(|a| a.id).collect();
     ids.push(b3);
@@ -1794,6 +1859,7 @@ struct FullExport {
     categories: Vec<Category>,
     rules: Vec<Rule>,
     budgets: Vec<Budget>,
+    tag_budgets: Vec<TagBudget>,
     holdings: Vec<Holding>,
     connections: Vec<BankConnection>,
 }
@@ -1813,6 +1879,7 @@ fn export_data(app: AppHandle, db: State<'_, Db>, format: String) -> Result<Stri
             categories: store.list_categories().map_err(err)?,
             rules: store.list_rules().map_err(err)?,
             budgets: store.list_budgets().map_err(err)?,
+            tag_budgets: store.list_tag_budgets().map_err(err)?,
             holdings: store.list_holdings().map_err(err)?,
             connections: store.list_connections().map_err(err)?,
         })
@@ -1911,6 +1978,8 @@ pub fn run() {
             undo_rule,
             set_budget,
             delete_budget,
+            set_tag_budget,
+            delete_tag_budget,
             set_goal,
             set_coin,
             delete_coin,
@@ -2157,6 +2226,68 @@ mod tests {
                 > 5
         ); // a real DB
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_tag_gets_a_monthly_limit_and_warns_when_it_runs_out() {
+        let app = tauri::test::mock_app();
+        app.manage(Db(Mutex::new(Store::open_in_memory().unwrap())));
+        let a = demo::accounts().remove(0);
+        let today = Local::now().date_naive();
+        let tx = |amount: &str| Transaction {
+            id: jabuti_core::new_id(),
+            account_id: a.id,
+            date: today,
+            description: "Pousada".into(),
+            amount: amount.parse().unwrap(),
+            currency: "BRL".into(),
+            pending: false,
+            category_id: None,
+            provider_category: None,
+            counterpart: None,
+            installment: None,
+        };
+        let (trip, other) = (tx("-450"), tx("-90"));
+        {
+            let db = app.state::<Db>();
+            let mut store = db.0.lock().unwrap();
+            store.upsert_account(&a).unwrap();
+            store
+                .import_transactions(&[trip.clone(), other.clone()])
+                .unwrap();
+            store
+                .set_note(trip.id, Some("fim de semana #Viagem"))
+                .unwrap();
+            store.set_note(other.id, Some("#casa")).unwrap();
+        }
+        set_tag_budget(app.state(), " #Viagem ".into(), "brl".into(), "500".into()).unwrap();
+        for (tag, amount) in [("#", "500"), ("viagem", "0"), ("viagem", "abc")] {
+            assert!(
+                set_tag_budget(app.state(), tag.into(), "BRL".into(), amount.into()).is_err(),
+                "{tag} {amount}"
+            );
+        }
+        let board = dashboard(app.state(), None).unwrap();
+        assert_eq!(board.tags, ["casa", "viagem"]);
+        let line = &board.tag_spending[0];
+        assert_eq!(
+            (line.tag.as_deref(), line.spent, line.remaining),
+            (
+                Some("viagem"),
+                "450".parse().unwrap(),
+                Some("50".parse().unwrap())
+            )
+        );
+        // 90% of the limit: the 80% warning, under the tag's own key.
+        assert!(board.alerts.iter().any(|a| matches!(a,
+            jabuti_core::alerts::Alert::Budget { key, level: 80, .. } if key.contains("tag:viagem"))));
+        delete_tag_budget(app.state(), "viagem".into(), "BRL".into()).unwrap();
+        assert!(
+            dashboard(app.state(), None)
+                .unwrap()
+                .tag_spending
+                .is_empty()
+        );
     }
 
     #[test]

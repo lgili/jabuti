@@ -29,7 +29,7 @@ function text(a: Alert, data: Dashboard): { title: string; body: string } {
     }
     case "budget": {
       const name = data.categories.find((c) => c.id === a.category_id)?.name;
-      const category = name ? t(name) : t("Uncategorized");
+      const category = a.tag ? `#${a.tag}` : name ? t(name) : t("Uncategorized");
       const amounts = { spent: formatMoney(a.spent, a.currency), limit: formatMoney(a.limit, a.currency) };
       return a.level >= 100
         ? { title: t("{category}: budget used up", { category }), body: t("{spent} of {limit} this month", amounts) }

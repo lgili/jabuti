@@ -38,6 +38,8 @@ pub enum Alert {
     Budget {
         key: String,
         category_id: Option<Uuid>,
+        /// Set when the budget is a tag's.
+        tag: Option<String>,
         currency: String,
         spent: Decimal,
         limit: Decimal,
@@ -104,10 +106,14 @@ pub fn alerts(
         } else {
             continue;
         };
-        let category = l.category_id.map_or("none".into(), |c| c.to_string());
+        let category = match &l.tag {
+            Some(tag) => format!("tag:{tag}"),
+            None => l.category_id.map_or("none".into(), |c| c.to_string()),
+        };
         out.push(Alert::Budget {
             key: format!("budget:{category}:{}:{month}:{level}", l.currency),
             category_id: l.category_id,
+            tag: l.tag.clone(),
             currency: l.currency.clone(),
             spent: l.spent,
             limit,
@@ -224,6 +230,7 @@ mod tests {
     fn budgets_warn_at_80_and_100_percent_with_a_key_per_level_and_month() {
         let line = |spent: Decimal| BudgetLine {
             category_id: None,
+            tag: None,
             currency: "BRL".into(),
             spent,
             limit: Some(dec("1000")),

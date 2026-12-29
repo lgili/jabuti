@@ -97,6 +97,9 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Tag, e.g. trip": "Tag, ex.: viagem",
+  "Tag": "Tag",
+  "By tag: a monthly limit on what a #tag in your notes adds up to, whatever the category.": "Por tag: um limite mensal para o que uma #tag das suas notas soma, seja qual for a categoria.",
   "Shorter term": "Reduzir o prazo",
   "Smaller installments": "Reduzir a parcela",
   "Extra payment": "Amortização extra",

@@ -29,7 +29,8 @@ data, nothing to install.
   the next 30 days of bills, repeating charges, loan installments and expected dividends.
 - **Loans and projects.** Car or house financing (Price or SAC) with what's still owed taken
   off your net worth, extra payments that show the interest they spare before you make
-  them, and `#tags` in notes to see what a trip or a renovation cost.
+  them, and `#tags` in notes to see what a trip or a renovation cost, with a monthly limit
+  per tag if you want one.
 - **Investments, with returns that mean something.** Import your B3 statements: positions
   at weighted average cost, valued at the exchange's close, and a time-weighted return
   next to the CDI and the Ibovespa, so contributions don't count as profit. Tesouro Direto

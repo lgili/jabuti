@@ -69,6 +69,8 @@ export function BudgetPage({ data, onChanged }: Props) {
         spending={data.spending}
         total={data.spending_total}
         budgetTotal={data.budget_total}
+        tagSpending={data.tag_spending}
+        tags={data.tags}
         categories={data.categories}
         onChanged={onChanged}
       />

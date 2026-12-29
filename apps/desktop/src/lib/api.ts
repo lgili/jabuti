@@ -39,9 +39,11 @@ export interface Rule {
   category_id: string;
 }
 
-/** One category's month: spent and, when budgeted, the limit and what is left. */
+/** One category's (or tag's) month: spent and, when budgeted, the limit and what is left. */
 export interface BudgetLine {
   category_id: string | null;
+  /** Set on the line of a tag budget. */
+  tag: string | null;
   currency: string;
   /** Positive decimal string. */
   spent: string;
@@ -426,7 +428,7 @@ export interface Recurring {
 /** Something to tell the person about today; `key` stays the same while the situation does. */
 export type Alert =
   | { kind: "bill"; key: string; account_id: string; due_date: string; total: string }
-  | { kind: "budget"; key: string; category_id: string | null; currency: string; spent: string; limit: string; level: number }
+  | { kind: "budget"; key: string; category_id: string | null; tag: string | null; currency: string; spent: string; limit: string; level: number }
   | { kind: "price_rise"; key: string; name: string; currency: string; from: string; to: string }
   | { kind: "darf"; key: string; account_id: string; year: number; month: number; due_date: string; amount: string }
   | { kind: "unusual"; key: string; description: string; currency: string; date: string; amount: string; typical: string };
@@ -466,6 +468,10 @@ export interface Dashboard {
   spending: BudgetLine[];
   spending_total: Record<string, string>;
   budget_total: Record<string, string>;
+  /** This month's spending under each tag that has a limit. */
+  tag_spending: BudgetLine[];
+  /** Every #tag in this view's notes. */
+  tags: string[];
   /** The household's savings goals, whatever the view. */
   goals: GoalLine[];
   loans: LoanLine[];
@@ -733,6 +739,8 @@ export const api = {
   setBudget: (categoryId: string, currency: string, amount: string) =>
     invoke<void>("set_budget", { categoryId, currency, amount }),
   deleteBudget: (categoryId: string, currency: string) => invoke<void>("delete_budget", { categoryId, currency }),
+  setTagBudget: (tag: string, currency: string, amount: string) => invoke<void>("set_tag_budget", { tag, currency, amount }),
+  deleteTagBudget: (tag: string, currency: string) => invoke<void>("delete_tag_budget", { tag, currency }),
   setGoal: (goal: GoalInput) => invoke<void>("set_goal", { goal }),
   deleteGoal: (id: string) => invoke<void>("delete_goal", { id }),
   setLoan: (loan: LoanInput) => invoke<void>("set_loan", { loan }),

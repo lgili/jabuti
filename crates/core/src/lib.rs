@@ -29,7 +29,7 @@ pub mod returns;
 pub mod screener;
 pub mod tax;
 
-pub use budgets::{Budget, BudgetLine};
+pub use budgets::{Budget, BudgetLine, TagBudget};
 pub use categories::{Category, CategoryKind, CategoryTotal, Rule};
 pub use flows::{Flow, MonthFlows};
 pub use history::{Change, NetWorthPoint, Snapshot};

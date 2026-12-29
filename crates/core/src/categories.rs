@@ -118,17 +118,22 @@ pub struct CategoryTotal {
     pub spent: Decimal,
 }
 
+/// Whether a transaction counts as spending: filed under an expense category, or unfiled
+/// money out.
+pub fn is_spending(t: &Transaction, kind: &BTreeMap<Uuid, CategoryKind>) -> bool {
+    match t.category_id {
+        Some(id) => kind.get(&id) == Some(&CategoryKind::Expense),
+        None => t.amount.is_sign_negative(),
+    }
+}
+
 /// Spending per category and currency, largest first. Income and transfers are left out;
 /// uncategorized transactions count only when money went out.
 pub fn spending_by_category(txs: &[Transaction], categories: &[Category]) -> Vec<CategoryTotal> {
     let kind: BTreeMap<Uuid, CategoryKind> = categories.iter().map(|c| (c.id, c.kind)).collect();
     let mut totals: BTreeMap<(Option<Uuid>, String), Decimal> = BTreeMap::new();
     for t in txs {
-        let counts = match t.category_id {
-            Some(id) => kind.get(&id) == Some(&CategoryKind::Expense),
-            None => t.amount.is_sign_negative(),
-        };
-        if counts {
+        if is_spending(t, &kind) {
             *totals
                 .entry((t.category_id, t.currency.clone()))
                 .or_default() -= t.amount;

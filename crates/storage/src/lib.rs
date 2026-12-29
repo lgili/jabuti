@@ -18,7 +18,7 @@ use jabuti_core::goals::Goal;
 use jabuti_core::loans::{Effect, Extra, Loan, System as LoanSystem};
 use jabuti_core::{
     Account, AccountKind, AssetClass, BankConnection, Budget, CardBill, Category, CategoryKind,
-    Holding, NaiveDate, Rule, Snapshot, Transaction, new_id,
+    Holding, NaiveDate, Rule, Snapshot, TagBudget, Transaction, new_id,
 };
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -328,6 +328,17 @@ CREATE TABLE loan_extras (
     date       TEXT NOT NULL,
     amount     TEXT NOT NULL,
     effect     TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+) STRICT;
+"#,
+    // Monthly limits on what is spent under a #tag, whatever the category.
+    r#"
+CREATE TABLE tag_budgets (
+    id         TEXT PRIMARY KEY,
+    tag        TEXT NOT NULL,
+    currency   TEXT NOT NULL,
+    amount     TEXT NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER
 ) STRICT;
@@ -1539,6 +1550,47 @@ impl Store {
     pub fn delete_budget(&self, id: Uuid) -> Result<()> {
         self.conn.execute(
             "UPDATE budgets SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![id.to_string(), now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_tag_budgets(&self) -> Result<Vec<TagBudget>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, tag, currency, amount FROM tag_budgets WHERE deleted_at IS NULL",
+        )?;
+        stmt.query_map([], |row| {
+            Ok(TagBudget {
+                id: parse(row, 0, Uuid::parse_str)?,
+                tag: row.get(1)?,
+                currency: row.get(2)?,
+                amount: parse(row, 3, Decimal::from_str)?,
+            })
+        })?
+        .collect()
+    }
+
+    /// Creates or replaces the monthly limit of a tag (revives a deleted one).
+    pub fn set_tag_budget(&self, b: &TagBudget) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO tag_budgets (id, tag, currency, amount, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                amount = excluded.amount, updated_at = excluded.updated_at, deleted_at = NULL",
+            params![
+                b.id.to_string(),
+                b.tag,
+                b.currency,
+                b.amount.to_string(),
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_tag_budget(&self, id: Uuid) -> Result<()> {
+        self.conn.execute(
+            "UPDATE tag_budgets SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
             params![id.to_string(), now_ms()],
         )?;
         Ok(())
@@ -2909,6 +2961,19 @@ mod tests {
         assert!(store.list_budgets().unwrap().is_empty());
         store.set_budget(&b).unwrap();
         assert_eq!(store.list_budgets().unwrap(), vec![b]);
+
+        // A tag's limit lives the same way.
+        let amount = |s: &str| s.parse().unwrap();
+        store
+            .set_tag_budget(&TagBudget::new("viagem", "BRL", amount("600")).unwrap())
+            .unwrap();
+        let t = TagBudget::new("#Viagem", "BRL", amount("750")).unwrap();
+        store.set_tag_budget(&t).unwrap();
+        assert_eq!(store.list_tag_budgets().unwrap(), vec![t.clone()]);
+        store.delete_tag_budget(t.id).unwrap();
+        assert!(store.list_tag_budgets().unwrap().is_empty());
+        store.set_tag_budget(&t).unwrap();
+        assert_eq!(store.list_tag_budgets().unwrap(), vec![t]);
     }
 
     #[test]

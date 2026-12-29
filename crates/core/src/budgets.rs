@@ -1,4 +1,4 @@
-//! Monthly budgets: a recurring spending limit per category and currency.
+//! Monthly budgets: a recurring spending limit per category (or `#tag`) and currency.
 
 use std::collections::BTreeMap;
 
@@ -6,7 +6,8 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{CategoryTotal, stable_id};
+use crate::categories::{is_spending, tags};
+use crate::{Category, CategoryKind, CategoryTotal, Transaction, stable_id};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Budget {
@@ -29,11 +30,37 @@ impl Budget {
     }
 }
 
+/// A monthly limit on what is spent under a `#tag`, whatever the category.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagBudget {
+    pub id: Uuid,
+    /// As `categories::tags` returns it: no `#`, no accents, lowercase.
+    pub tag: String,
+    pub currency: String,
+    pub amount: Decimal,
+}
+
+impl TagBudget {
+    /// One budget per tag and currency; the id is derived so devices converge. `None` when
+    /// `tag` has nothing a tag can be made of ("#" or blank).
+    pub fn new(tag: &str, currency: &str, amount: Decimal) -> Option<Self> {
+        let tag = tags(&format!("#{}", tag.trim().trim_start_matches('#'))).pop()?;
+        Some(Self {
+            id: stable_id(&format!("budget:tag:{tag}:{currency}")),
+            tag,
+            currency: currency.into(),
+            amount,
+        })
+    }
+}
+
 /// One row of the monthly view: what was spent and, if budgeted, the limit and what is left.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BudgetLine {
-    /// `None` = uncategorized.
+    /// `None` = uncategorized, or a tag's line.
     pub category_id: Option<Uuid>,
+    /// Set on the line of a tag budget.
+    pub tag: Option<String>,
     pub currency: String,
     pub spent: Decimal,
     pub limit: Option<Decimal>,
@@ -50,6 +77,7 @@ pub fn budget_lines(spending: &[CategoryTotal], budgets: &[Budget]) -> Vec<Budge
         .collect();
     let line = |category_id, currency: &str, spent: Decimal, limit: Option<Decimal>| BudgetLine {
         category_id,
+        tag: None,
         currency: currency.into(),
         spent,
         limit,
@@ -69,6 +97,43 @@ pub fn budget_lines(spending: &[CategoryTotal], budgets: &[Budget]) -> Vec<Budge
             .into_iter()
             .map(|((id, cur), limit)| line(Some(id), cur, Decimal::ZERO, Some(limit))),
     );
+    out
+}
+
+/// One line per tag budget: what the month's spending carrying that tag adds up to, against
+/// its limit. `txs` pairs each transaction with its note. A transaction with two budgeted
+/// tags counts in both.
+pub fn tag_lines(
+    txs: &[(&Transaction, &str)],
+    categories: &[Category],
+    budgets: &[TagBudget],
+) -> Vec<BudgetLine> {
+    let kind: BTreeMap<Uuid, CategoryKind> = categories.iter().map(|c| (c.id, c.kind)).collect();
+    let mut spent: BTreeMap<(String, &str), Decimal> = BTreeMap::new();
+    for (t, note) in txs {
+        if is_spending(t, &kind) {
+            for tag in tags(note) {
+                *spent.entry((tag, t.currency.as_str())).or_default() -= t.amount;
+            }
+        }
+    }
+    let mut out: Vec<BudgetLine> = budgets
+        .iter()
+        .map(|b| {
+            let spent = spent
+                .get(&(b.tag.clone(), b.currency.as_str()))
+                .map_or(Decimal::ZERO, |s| (*s).max(Decimal::ZERO));
+            BudgetLine {
+                category_id: None,
+                tag: Some(b.tag.clone()),
+                currency: b.currency.clone(),
+                spent,
+                limit: Some(b.amount),
+                remaining: Some(b.amount - spent),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.currency.cmp(&b.currency).then(b.spent.cmp(&a.spent)));
     out
 }
 
@@ -151,6 +216,63 @@ mod tests {
                 "{input}"
             );
         }
+    }
+
+    #[test]
+    fn a_tag_budget_adds_up_the_spending_that_carries_the_tag() {
+        let d = |s: &str| s.parse::<Decimal>().unwrap();
+        let (categories, _) = crate::categories::defaults();
+        let income = categories
+            .iter()
+            .find(|c| c.kind == CategoryKind::Income)
+            .unwrap()
+            .id;
+        let tx = |amount: &str, category_id| Transaction {
+            id: crate::new_id(),
+            account_id: crate::new_id(),
+            date: chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+            description: "x".into(),
+            amount: d(amount),
+            currency: "BRL".into(),
+            pending: false,
+            category_id,
+            provider_category: None,
+            counterpart: None,
+            installment: None,
+        };
+        let (hotel, gas, refund, salary, other) = (
+            tx("-900", None),
+            tx("-150.50", None),
+            tx("50", None),
+            tx("3000", Some(income)),
+            tx("-70", None),
+        );
+        let txs = [
+            (&hotel, "Pousada #Viagem #familia"),
+            (&gas, "#viagem"),
+            (&refund, "estorno #viagem"), // money in, uncategorized: not spending
+            (&salary, "#viagem"),         // income never counts
+            (&other, "#viagens"),         // another tag
+        ];
+        let budgets = [
+            TagBudget::new("#Viagem", "BRL", d("1000")).unwrap(),
+            TagBudget::new("família", "BRL", d("2000")).unwrap(),
+            TagBudget::new("viagem", "USD", d("100")).unwrap(),
+        ];
+        assert_eq!(budgets[0].tag, "viagem"); // typed with or without the #, any case
+        assert_eq!(budgets[1].tag, "familia");
+        assert_eq!(TagBudget::new(" # ", "BRL", d("1")), None);
+        let got = tag_lines(&txs, &categories, &budgets);
+        let line = |tag: &str, cur: &str| {
+            got.iter()
+                .find(|l| l.tag.as_deref() == Some(tag) && l.currency == cur)
+                .unwrap()
+        };
+        assert_eq!(line("viagem", "BRL").spent, d("1050.50"));
+        assert_eq!(line("viagem", "BRL").remaining, Some(d("-50.50")));
+        assert_eq!(line("familia", "BRL").spent, d("900")); // the hotel counts in both
+        assert_eq!(line("viagem", "USD").spent, Decimal::ZERO);
+        assert_eq!(got.len(), 3);
     }
 
     #[test]
