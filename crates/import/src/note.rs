@@ -29,6 +29,10 @@ pub fn looks_like_pdf(bytes: &[u8]) -> bool {
 }
 
 pub fn parse_pdf(bytes: &[u8]) -> Result<Vec<Note>, ImportError> {
+    parse_text(&pdf_text(bytes)?)
+}
+
+fn pdf_text(bytes: &[u8]) -> Result<String, ImportError> {
     let options = lopdf::LoadOptions::with_password("");
     let doc = lopdf::Document::load_mem_with_options(bytes, options).map_err(|e| {
         ImportError(format!(
@@ -37,13 +41,12 @@ pub fn parse_pdf(bytes: &[u8]) -> Result<Vec<Note>, ImportError> {
     })?;
     let pages: Vec<u32> = doc.get_pages().into_keys().collect();
     // A font the reader can't decode loses its text, not the whole file.
-    let text: String = doc
+    Ok(doc
         .extract_text_chunks(&pages)
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join("\n");
-    parse_text(&text)
+        .join("\n"))
 }
 
 /// The lines of the financial summary that are fees.
@@ -558,5 +561,44 @@ Líquido para 07/03/2024 11.996,70 C
         let notes = parse_pdf(&bytes).unwrap();
         assert_eq!((notes[0].date, notes[0].fees), (d(2024, 3, 5), dec("3.90")));
         assert!(parse_pdf(b"%PDF-1.5 not really").is_err());
+    }
+
+    /// How a real note draws its summary, to tune the reader without anyone's numbers: only
+    /// the summary's own lines are printed, every digit as 0, and other text as `<text>`.
+    /// `JABUTI_NOTE_PDF=/path/nota.pdf cargo test -p jabuti-import real_note -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_note() {
+        let path = std::env::var("JABUTI_NOTE_PDF").expect("set JABUTI_NOTE_PDF");
+        let mask = |s: &str| s.replace(|c: char| c.is_ascii_digit(), "0");
+        let text = match pdf_text(&std::fs::read(path).unwrap()) {
+            Ok(text) => text,
+            Err(e) => return println!("{}", e.0),
+        };
+        match parse_text(&text) {
+            Ok(notes) => println!("read {} note(s)", notes.len()),
+            Err(e) => println!("refused: {}", mask(&e.0)),
+        }
+        let lines: Vec<String> = text.lines().map(fold).collect();
+        let more = [
+            NET,
+            "valor liquido das operacoes",
+            "irrf",
+            "i.r.r.f",
+            "data pregao",
+            "total",
+        ];
+        let is_label = |l: &str| FEES.iter().chain(&more).any(|k| l.contains(k));
+        for (i, line) in lines.iter().enumerate() {
+            if is_label(line) {
+                println!("{i}: {}", mask(line));
+            } else if (i > 0 && is_label(&lines[i - 1]))
+                || lines.get(i + 1).is_some_and(|l| is_label(l))
+            {
+                // Next to a label: the number that goes with it, or somebody's name.
+                let number = !line.contains(|c: char| c.is_alphabetic() && !"cd".contains(c));
+                println!("{i}: {}", if number { mask(line) } else { "<text>".into() });
+            }
+        }
     }
 }
