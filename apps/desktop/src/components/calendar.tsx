@@ -1,8 +1,8 @@
-import { Coins, CreditCard, Landmark, Receipt, Repeat } from "lucide-react";
+import { Coins, CreditCard, Landmark, Receipt, Repeat, TriangleAlert } from "lucide-react";
 
 import { Amount } from "@/components/amount";
 import { Card } from "@/components/ui/card";
-import type { Account, CalendarEvent } from "@/lib/api";
+import type { Account, BalanceProjection, CalendarEvent } from "@/lib/api";
 import { formatMoney, monthName } from "@/lib/format";
 import { locale, t, tName } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -60,7 +60,18 @@ function EventRow({ event, accounts }: { event: CalendarEvent; accounts: Account
 }
 
 /** The next weeks, grouped by day. `limit` cuts the list (Home shows a few). */
-export function Agenda({ events, accounts, limit }: { events: CalendarEvent[]; accounts: Account[]; limit?: number }) {
+export function Agenda({
+  events,
+  accounts,
+  limit,
+  balance = {},
+}: {
+  events: CalendarEvent[];
+  accounts: Account[];
+  limit?: number;
+  /** Shows what's left in the bank at the end of each day. */
+  balance?: Record<string, BalanceProjection>;
+}) {
   const shown = limit ? events.slice(0, limit) : events;
   const days = [...new Set(shown.map((e) => e.date))];
   if (shown.length === 0)
@@ -69,7 +80,15 @@ export function Agenda({ events, accounts, limit }: { events: CalendarEvent[]; a
     <div className="space-y-3">
       {days.map((day) => (
         <section key={day}>
-          <h3 className="text-muted-foreground text-xs font-medium first-letter:uppercase">{dayLabel(day)}</h3>
+          <div className="text-muted-foreground flex items-baseline justify-between gap-3 text-xs">
+            <h3 className="font-medium first-letter:uppercase">{dayLabel(day)}</h3>
+            <p className="tabular-nums">
+              {Object.entries(balance)
+                .filter(([, p]) => p.days[day] !== undefined)
+                .map(([cur, p]) => t("balance {amount}", { amount: formatMoney(p.days[day], cur) }))
+                .join(" · ")}
+            </p>
+          </div>
           <div className="divide-y">
             {shown
               .filter((e) => e.date === day)
@@ -87,10 +106,12 @@ export function Calendar({
   events,
   totals,
   accounts,
+  balance,
 }: {
   events: CalendarEvent[];
   totals: Record<string, { out: string; income: string }>;
   accounts: Account[];
+  balance: Record<string, BalanceProjection>;
 }) {
   return (
     <div className="space-y-4">
@@ -108,12 +129,40 @@ export function Calendar({
           </div>
         ))}
       </div>
+      {Object.entries(balance).map(([cur, p]) => (
+        <Card key={cur} className="gap-3 px-5 py-4">
+          <p className="text-muted-foreground text-sm">{t("Money in the bank")}</p>
+          <dl className="grid gap-3 sm:grid-cols-3">
+            {[
+              [t("Today"), p.start],
+              [t("Lowest, {date}", { date: dayLabel(p.lowest_date).toLowerCase() }), p.lowest],
+              [t("After all of this"), p.end],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-muted-foreground text-xs">{label}</dt>
+                <dd className="text-lg font-semibold tabular-nums">{formatMoney(value, cur)}</dd>
+              </div>
+            ))}
+          </dl>
+          {p.negative_from && (
+            <p className="flex items-start gap-2 text-sm">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
+              {p.start.startsWith("-")
+                ? t("The balance is already below zero.")
+                : t("Runs out {date}: {amount} short of what's due.", {
+                    date: dayLabel(p.negative_from).toLowerCase(),
+                    amount: formatMoney(p.days[p.negative_from].replace("-", ""), cur),
+                  })}
+            </p>
+          )}
+        </Card>
+      ))}
       <Card className="px-5 py-4">
-        <Agenda events={events} accounts={accounts} />
+        <Agenda events={events} accounts={accounts} balance={balance} />
       </Card>
       <p className="text-muted-foreground text-xs">
         {t(
-          "Card bills, loan installments, DARFs, charges that repeat and income that repeats (a salary, a pension), both found in your history, and investment income paid every month. Charges on a card are paid with its bill, so they're not added twice. Expected income repeats the last amount paid.",
+          "Card bills, loan installments, DARFs, charges that repeat and income that repeats (a salary, a pension), both found in your history, and investment income paid every month. Charges on a card are paid with its bill, so they're not added twice. Expected income repeats the last amount paid. The money in the bank is what's in checking, savings and cash today, less what's due and plus the income paid into those accounts; a dividend that stays at the broker isn't added.",
         )}
       </p>
     </div>

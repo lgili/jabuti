@@ -48,6 +48,11 @@ function text(a: Alert, data: Dashboard): { title: string; body: string } {
           amount: formatMoney(a.amount, "BRL"),
         }),
       };
+    case "shortfall":
+      return {
+        title: t("Money runs out on {date}", { date: formatDate(a.date) }),
+        body: t("{amount} short of what's due by then", { amount: formatMoney(a.balance.replace("-", ""), a.currency) }),
+      };
     case "unusual":
       return {
         title: t("A bigger charge than usual"),

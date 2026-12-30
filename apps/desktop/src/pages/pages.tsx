@@ -101,7 +101,12 @@ export function CalendarPage({ data }: Props) {
   return (
     <div className="space-y-6">
       <PageHeader title={t("Calendar")} description={t("What's due and what's coming in over the next 30 days.")} />
-      <Calendar events={data.calendar} totals={data.calendar_total} accounts={data.accounts} />
+      <Calendar
+        events={data.calendar}
+        totals={data.calendar_total}
+        accounts={data.accounts}
+        balance={data.calendar_balance}
+      />
     </div>
   );
 }

@@ -11,6 +11,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::budgets::BudgetLine;
+use crate::calendar::Projection;
 use crate::recurring::Recurring;
 use crate::{CardBill, Transaction};
 
@@ -60,6 +61,14 @@ pub enum Alert {
         month: u32,
         due_date: NaiveDate,
         amount: Decimal,
+    },
+    /// What's due won't be covered by the money in the bank: the first day it runs out.
+    Shortfall {
+        key: String,
+        currency: String,
+        date: NaiveDate,
+        /// Negative: how far below zero the balance ends that day.
+        balance: Decimal,
     },
     Unusual {
         key: String,
@@ -135,6 +144,23 @@ pub fn alerts(
     }
     out.extend(unusual(expenses, today));
     out
+}
+
+/// One alert per currency whose balance is above zero today and falls below it.
+pub fn shortfalls(projections: &BTreeMap<String, Projection>) -> Vec<Alert> {
+    projections
+        .iter()
+        .filter(|(_, p)| p.start >= Decimal::ZERO)
+        .filter_map(|(currency, p)| {
+            let date = p.negative_from?;
+            Some(Alert::Shortfall {
+                key: format!("shortfall:{currency}:{date}"),
+                currency: currency.clone(),
+                date,
+                balance: p.days[&date],
+            })
+        })
+        .collect()
 }
 
 fn unusual(expenses: &[Transaction], today: NaiveDate) -> Vec<Alert> {

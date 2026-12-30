@@ -105,6 +105,8 @@ struct Dashboard {
     calendar: Vec<jabuti_core::calendar::Event>,
     /// Currency -> what goes out and comes in over those 30 days.
     calendar_total: BTreeMap<String, jabuti_core::calendar::Totals>,
+    /// The bank balance over the calendar's days, per currency.
+    calendar_balance: BTreeMap<String, jabuti_core::calendar::Projection>,
 }
 
 #[derive(Serialize)]
@@ -353,6 +355,8 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         }
     }
     calendar.sort_by_key(|e| e.date);
+    let calendar_balance = jabuti_core::calendar::projection(&accounts, &calendar, today);
+    alerts.extend(jabuti_core::alerts::shortfalls(&calendar_balance));
     let recurring_total = recurring.iter().fold(BTreeMap::new(), |mut m, r| {
         *m.entry(r.currency.clone()).or_insert(Decimal::ZERO) += r.monthly;
         m
@@ -406,6 +410,7 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         debt_total,
         avg_spending,
         calendar_total: jabuti_core::calendar::totals(&calendar),
+        calendar_balance,
         calendar,
     })
 }

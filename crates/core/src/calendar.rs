@@ -240,6 +240,79 @@ pub fn totals(events: &[Event]) -> BTreeMap<String, Totals> {
     m
 }
 
+/// The money in the bank over the calendar's window, in one currency.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Projection {
+    /// In checking, savings and cash today.
+    pub start: Decimal,
+    /// After the last event.
+    pub end: Decimal,
+    /// The lowest it gets, and the first day it's there.
+    pub lowest: Decimal,
+    pub lowest_date: NaiveDate,
+    /// The first day it's below zero.
+    pub negative_from: Option<NaiveDate>,
+    /// What's left at the end of each day that has an event.
+    pub days: BTreeMap<NaiveDate, Decimal>,
+}
+
+/// Today's balance of the checking, savings and cash accounts, then each event's amount on
+/// its day, per currency that has such an account and something on the calendar. Charges on
+/// a card are left out (the bill has them), and so is income that lands elsewhere: a
+/// dividend stays at the broker.
+pub fn projection(
+    accounts: &[Account],
+    events: &[Event],
+    today: NaiveDate,
+) -> BTreeMap<String, Projection> {
+    let cash = |a: &&Account| {
+        matches!(
+            a.kind,
+            AccountKind::Checking | AccountKind::Savings | AccountKind::Cash
+        )
+    };
+    let mut start: BTreeMap<&str, Decimal> = BTreeMap::new();
+    for a in accounts.iter().filter(cash) {
+        *start.entry(&a.currency).or_default() += a.balance;
+    }
+    start
+        .into_iter()
+        .filter_map(|(currency, start)| {
+            let mut moves: BTreeMap<NaiveDate, Decimal> = BTreeMap::new();
+            for e in events.iter().filter(|e| e.currency == currency) {
+                let lands = e.amount < Decimal::ZERO
+                    || accounts.iter().filter(cash).any(|a| a.id == e.account_id);
+                let day = moves.entry(e.date).or_default();
+                if !e.on_card && lands {
+                    *day += e.amount;
+                }
+            }
+            if moves.is_empty() {
+                return None;
+            }
+            let mut p = Projection {
+                start,
+                end: start,
+                lowest: start,
+                lowest_date: today,
+                negative_from: (start < Decimal::ZERO).then_some(today),
+                days: BTreeMap::new(),
+            };
+            for (date, amount) in moves {
+                p.end += amount;
+                p.days.insert(date, p.end);
+                if p.end < p.lowest {
+                    (p.lowest, p.lowest_date) = (p.end, date);
+                }
+                if p.end < Decimal::ZERO && p.negative_from.is_none() {
+                    p.negative_from = Some(date);
+                }
+            }
+            Some((currency.to_owned(), p))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,5 +452,69 @@ mod tests {
                 income: d("10.50")
             }
         );
+    }
+
+    #[test]
+    fn the_bank_balance_follows_what_is_due_and_what_comes_in() {
+        let today = day("2026-12-15");
+        let mut accounts = [
+            account(1, AccountKind::Checking),
+            account(2, AccountKind::CreditCard),
+            account(3, AccountKind::Investment),
+            account(4, AccountKind::Savings),
+        ];
+        accounts[0].balance = d("1000");
+        accounts[1].balance = d("-1842.30"); // owed on the card: not money in the bank
+        accounts[2].balance = d("50000");
+        accounts[3].balance = d("500");
+        let event = |date: &str, account: u128, amount: &str, on_card: bool| Event {
+            date: day(date),
+            kind: EventKind::Recurring,
+            name: "x".into(),
+            account_id: Uuid::from_u128(account),
+            currency: "BRL".into(),
+            amount: d(amount),
+            on_card,
+            estimated: false,
+        };
+        let events = [
+            event("2026-12-20", 2, "-1842.30", false), // the bill: more than there is
+            event("2026-12-28", 2, "-55.90", true),    // on the card: next bill's problem
+            event("2027-01-05", 1, "8500", false),     // salary
+            event("2027-01-05", 1, "-2000", false),    // rent, the same day
+            event("2027-01-14", 3, "10.50", false),    // a dividend stays at the broker
+            Event {
+                currency: "USD".into(), // no account in dollars: nothing to project
+                ..event("2026-12-21", 1, "-10", false)
+            },
+        ];
+        let got = projection(&accounts, &events, today);
+        assert_eq!(got.len(), 1);
+        let p = &got["BRL"];
+        assert_eq!((p.start, p.end), (d("1500"), d("6157.70")));
+        assert_eq!((p.lowest, p.lowest_date), (d("-342.30"), day("2026-12-20")));
+        assert_eq!(p.negative_from, Some(day("2026-12-20")));
+        assert_eq!(
+            p.days.iter().map(|(k, v)| (*k, *v)).collect::<Vec<_>>(),
+            [
+                (day("2026-12-20"), d("-342.30")),
+                (day("2026-12-28"), d("-342.30")),
+                (day("2027-01-05"), d("6157.70")),
+                (day("2027-01-14"), d("6157.70")),
+            ]
+        );
+        assert!(matches!(
+            crate::alerts::shortfalls(&got).as_slice(),
+            [crate::alerts::Alert::Shortfall { date, balance, .. }]
+                if *date == day("2026-12-20") && *balance == d("-342.30")
+        ));
+        // Covered by what's there: nobody is warned. Nothing due: nothing to show.
+        let fine = projection(&accounts, &events[1..], today);
+        assert_eq!(
+            (fine["BRL"].lowest, fine["BRL"].negative_from),
+            (d("1500"), None)
+        );
+        assert!(crate::alerts::shortfalls(&fine).is_empty());
+        assert!(projection(&accounts, &[], today).is_empty());
     }
 }

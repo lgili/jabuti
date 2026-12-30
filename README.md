@@ -27,7 +27,8 @@ data, nothing to install.
 - **Goals and what's coming.** Savings goals and an emergency fund (N months of your own
   spending), each with the pace you're saving at and when you'll get there; a calendar of
   the next 30 days of bills, repeating charges, loan installments, your salary and
-  expected dividends.
+  expected dividends, with the bank balance day by day and a warning when it won't cover
+  what's due.
 - **Loans and projects.** Car or house financing (Price or SAC) with what's still owed taken
   off your net worth, extra payments that show the interest they spare before you make
   them, and `#tags` in notes to see what a trip or a renovation cost, with a monthly limit

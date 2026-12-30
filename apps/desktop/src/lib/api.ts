@@ -431,6 +431,7 @@ export type Alert =
   | { kind: "budget"; key: string; category_id: string | null; tag: string | null; currency: string; spent: string; limit: string; level: number }
   | { kind: "price_rise"; key: string; name: string; currency: string; from: string; to: string }
   | { kind: "darf"; key: string; account_id: string; year: number; month: number; due_date: string; amount: string }
+  | { kind: "shortfall"; key: string; currency: string; date: string; balance: string }
   | { kind: "unusual"; key: string; description: string; currency: string; date: string; amount: string; typical: string };
 
 /** Something that changed for a held stock or fund since the screener's previous download. */
@@ -482,6 +483,7 @@ export interface Dashboard {
   calendar: CalendarEvent[];
   /** Currency -> money out and in over the same 30 days (card charges left out). */
   calendar_total: Record<string, { out: string; income: string }>;
+  calendar_balance: Record<string, BalanceProjection>;
 }
 
 export interface Goal {
@@ -597,6 +599,18 @@ export interface GoalInput {
   due: string | null;
   accounts: string[];
   saved: string | null;
+}
+
+/** The checking, savings and cash balance over the calendar's days, in one currency. */
+export interface BalanceProjection {
+  start: string;
+  end: string;
+  lowest: string;
+  lowest_date: string;
+  /** The first day it's below zero. */
+  negative_from: string | null;
+  /** Date -> what's left at the end of each day that has an event. */
+  days: Record<string, string>;
 }
 
 /** Something due or expected in the next 30 days. */

@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+**Calendar**
+- Money in the bank over the next 30 days: today's balance in checking, savings and cash,
+  less what's due and plus the income expected into those accounts. The calendar shows
+  where it stands today, the lowest it gets and where it ends, and the balance left at the
+  end of each day.
+- A warning, on the page and as a notification, when what's due won't be covered: the
+  first day the balance falls below zero and how much is missing.
+
 ## [0.9.0]
 
 **Budget**
