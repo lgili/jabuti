@@ -12,7 +12,7 @@ Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu co
 ▶️ **[Try it in your browser](https://lgili.github.io/jabuti/demo/)**: the real app with made-up
 data, nothing to install.
 
-[![A tour of the app: home, transactions, goals, calendar, investments, returns and the stock screener](docs/screenshots/tour.gif)](https://lgili.github.io/jabuti/demo/)
+[![A tour of the app: home, the calendar with the bank balance day by day, budget, transactions, goals, investments, returns and the stock screener](docs/screenshots/tour.gif)](https://lgili.github.io/jabuti/demo/)
 
 <sub>All screenshots use the built-in demo data: fake people, fake balances.</sub>
 
