@@ -223,8 +223,10 @@ pub fn holdings(accounts: &[Account]) -> Vec<Holding> {
 /// An emergency fund filled by the savings account, and a trip typed by hand.
 /// The demo's one tag budget: the trip's notes carry `#viagem`.
 pub fn tag_budgets() -> Vec<crate::TagBudget> {
+    let whole = |b: crate::TagBudget| crate::TagBudget { whole: true, ..b };
     crate::TagBudget::new("viagem", "BRL", Decimal::from(600))
         .into_iter()
+        .chain(crate::TagBudget::new("casa-nova", "BRL", Decimal::from(3000)).map(whole))
         .collect()
 }
 

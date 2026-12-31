@@ -343,6 +343,8 @@ CREATE TABLE tag_budgets (
     deleted_at INTEGER
 ) STRICT;
 "#,
+    // A tag's limit can be for everything it ever adds up to (a trip), not per month.
+    "ALTER TABLE tag_budgets ADD COLUMN whole INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// Devices sync only when both run the same schema.
@@ -1557,7 +1559,7 @@ impl Store {
 
     pub fn list_tag_budgets(&self) -> Result<Vec<TagBudget>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, tag, currency, amount FROM tag_budgets WHERE deleted_at IS NULL",
+            "SELECT id, tag, currency, amount, whole FROM tag_budgets WHERE deleted_at IS NULL",
         )?;
         stmt.query_map([], |row| {
             Ok(TagBudget {
@@ -1565,23 +1567,26 @@ impl Store {
                 tag: row.get(1)?,
                 currency: row.get(2)?,
                 amount: parse(row, 3, Decimal::from_str)?,
+                whole: row.get(4)?,
             })
         })?
         .collect()
     }
 
-    /// Creates or replaces the monthly limit of a tag (revives a deleted one).
+    /// Creates or replaces the limit of a tag (revives a deleted one).
     pub fn set_tag_budget(&self, b: &TagBudget) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO tag_budgets (id, tag, currency, amount, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO tag_budgets (id, tag, currency, amount, whole, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET
-                amount = excluded.amount, updated_at = excluded.updated_at, deleted_at = NULL",
+                amount = excluded.amount, whole = excluded.whole,
+                updated_at = excluded.updated_at, deleted_at = NULL",
             params![
                 b.id.to_string(),
                 b.tag,
                 b.currency,
                 b.amount.to_string(),
+                b.whole,
                 now_ms()
             ],
         )?;
@@ -2967,7 +2972,11 @@ mod tests {
         store
             .set_tag_budget(&TagBudget::new("viagem", "BRL", amount("600")).unwrap())
             .unwrap();
-        let t = TagBudget::new("#Viagem", "BRL", amount("750")).unwrap();
+        // The same tag again replaces it, this time as a limit for the whole trip.
+        let t = TagBudget {
+            whole: true,
+            ..TagBudget::new("#Viagem", "BRL", amount("750")).unwrap()
+        };
         store.set_tag_budget(&t).unwrap();
         assert_eq!(store.list_tag_budgets().unwrap(), vec![t.clone()]);
         store.delete_tag_budget(t.id).unwrap();

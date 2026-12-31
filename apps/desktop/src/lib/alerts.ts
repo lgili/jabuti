@@ -31,9 +31,10 @@ function text(a: Alert, data: Dashboard): { title: string; body: string } {
       const name = data.categories.find((c) => c.id === a.category_id)?.name;
       const category = a.tag ? `#${a.tag}` : name ? t(name) : t("Uncategorized");
       const amounts = { spent: formatMoney(a.spent, a.currency), limit: formatMoney(a.limit, a.currency) };
+      const body = a.whole ? t("{spent} of {limit} in total", amounts) : t("{spent} of {limit} this month", amounts);
       return a.level >= 100
-        ? { title: t("{category}: budget used up", { category }), body: t("{spent} of {limit} this month", amounts) }
-        : { title: t("{category}: 80% of the budget spent", { category }), body: t("{spent} of {limit} this month", amounts) };
+        ? { title: t("{category}: budget used up", { category }), body }
+        : { title: t("{category}: 80% of the budget spent", { category }), body };
     }
     case "price_rise":
       return {

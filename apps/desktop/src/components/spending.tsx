@@ -6,6 +6,7 @@ import { CategorySelect } from "@/components/category-select";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, type BudgetLine, type Category } from "@/lib/api";
 import { formatMoney, isNegative } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
@@ -62,13 +63,20 @@ function BudgetForm({
   );
 }
 
-/** A tag and its monthly limit, typed together; `tags` are the ones already in use. */
-function TagForm({ tags, onSave }: { tags: string[]; onSave: (tag: string, amount: string) => void }) {
+/** A tag and its limit, typed together; `tags` are the ones already in use. */
+function TagForm({
+  tags,
+  onSave,
+}: {
+  tags: string[];
+  onSave: (tag: string, amount: string, whole: boolean) => void;
+}) {
   const [tag, setTag] = useState("");
   const [amount, setAmount] = useState("");
+  const [whole, setWhole] = useState(false);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    onSave(tag, amount);
+    onSave(tag, amount, whole);
   };
   return (
     <form onSubmit={submit} className="flex flex-wrap items-center gap-1.5">
@@ -89,12 +97,21 @@ function TagForm({ tags, onSave }: { tags: string[]; onSave: (tag: string, amoun
       <Input
         value={amount}
         onChange={(e) => setAmount(e.target.value)}
-        placeholder={t("Monthly limit")}
+        placeholder={t("Limit")}
         inputMode="decimal"
         className="h-8 w-32"
-        aria-label={t("Monthly limit")}
+        aria-label={t("Limit")}
         {...RAW}
       />
+      <Select value={whole ? "whole" : "month"} onValueChange={(v) => setWhole(v === "whole")}>
+        <SelectTrigger size="sm" className="w-32" aria-label={t("What the limit is for")}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="month">{t("each month")}</SelectItem>
+          <SelectItem value="whole">{t("in total")}</SelectItem>
+        </SelectContent>
+      </Select>
       <Button type="submit" size="sm" disabled={!tag.trim() || !amount.trim()}>
         {t("Save")}
       </Button>
@@ -129,7 +146,8 @@ function Row({
   // Number() only for bar proportions, never for money shown to the user.
   const ratio = line.limit ? Number(line.spent) / Number(line.limit) : Number(line.spent) / maxSpent;
   const over = line.remaining !== null && isNegative(line.remaining);
-  const ahead = line.limit !== null && !over && ratio > progress;
+  // A limit for all time has no pace to be ahead of.
+  const ahead = line.limit !== null && !line.whole && !over && ratio > progress;
   // Uncategorized spending has no budget to set.
   const filed = line.category_id !== null || line.tag !== null;
 
@@ -156,7 +174,7 @@ function Row({
           )}
           style={{ width: `${Math.min(ratio, 1) * 100}%` }}
         />
-        {line.limit && (
+        {line.limit && !line.whole && (
           <div
             className="bg-foreground/50 absolute -top-1 h-4 w-px"
             style={{ left: `${progress * 100}%` }}
@@ -172,7 +190,12 @@ function Row({
         <div className="group flex items-center justify-end gap-2">
           <div className="text-right tabular-nums">
             <span className="font-medium">{formatMoney(line.spent, cur)}</span>
-            {line.limit && <span className="text-muted-foreground"> {t("of {amount}", { amount: formatMoney(line.limit, cur) })}</span>}
+            {line.limit && (
+              <span className="text-muted-foreground">
+                {" "}
+                {t(line.whole ? "of {amount} in total" : "of {amount}", { amount: formatMoney(line.limit, cur) })}
+              </span>
+            )}
             {line.remaining !== null && (
               <p className={cn("text-xs", over ? "text-red-600 dark:text-red-400" : "text-muted-foreground")}>
                 {over
@@ -323,7 +346,9 @@ export function Spending({
         </div>
         <div className="space-y-3 border-t pt-4">
           <p className="text-muted-foreground text-sm">
-            {t("By tag: a monthly limit on what a #tag in your notes adds up to, whatever the category.")}
+            {t(
+              "By tag: a limit on what a #tag in your notes adds up to, whatever the category. Each month, or in total for something with an end, like a trip or a renovation.",
+            )}
           </p>
           {tagSpending.map((line) => {
             const tag = line.tag ?? "";
@@ -339,7 +364,7 @@ export function Spending({
                 editing={editing === key}
                 onEdit={() => edit(key)}
                 onCancel={() => edit(null)}
-                onSave={(amount) => change(api.setTagBudget(tag, line.currency, amount))}
+                onSave={(amount) => change(api.setTagBudget(tag, line.currency, amount, line.whole))}
                 onRemove={() => change(api.deleteTagBudget(tag, line.currency))}
               />
             );
@@ -347,9 +372,9 @@ export function Spending({
           <TagForm
             key={tagSpending.length}
             tags={tags.filter((x) => !tagSpending.some((s) => s.tag === x))}
-            onSave={(tag, amount) =>
+            onSave={(tag, amount, whole) =>
               api
-                .setTagBudget(tag, mainCurrency, amount)
+                .setTagBudget(tag, mainCurrency, amount, whole)
                 .then(done)
                 .catch((e) => setError(String(e)))
             }

@@ -1,7 +1,9 @@
-//! Monthly budgets: a recurring spending limit per category (or `#tag`) and currency.
+//! Budgets: a monthly spending limit per category (or `#tag`) and currency, and a limit on
+//! everything a `#tag` ever adds up to (a trip, a renovation).
 
 use std::collections::BTreeMap;
 
+use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -30,7 +32,7 @@ impl Budget {
     }
 }
 
-/// A monthly limit on what is spent under a `#tag`, whatever the category.
+/// A limit on what is spent under a `#tag`, whatever the category.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagBudget {
     pub id: Uuid,
@@ -38,6 +40,9 @@ pub struct TagBudget {
     pub tag: String,
     pub currency: String,
     pub amount: Decimal,
+    /// The limit is for everything the tag ever adds up to, not for each month.
+    #[serde(default)]
+    pub whole: bool,
 }
 
 impl TagBudget {
@@ -50,6 +55,7 @@ impl TagBudget {
             tag,
             currency: currency.into(),
             amount,
+            whole: false,
         })
     }
 }
@@ -66,6 +72,8 @@ pub struct BudgetLine {
     pub limit: Option<Decimal>,
     /// `limit - spent`; negative when over budget.
     pub remaining: Option<Decimal>,
+    /// A tag budget for all time: `spent` is not just this month's.
+    pub whole: bool,
 }
 
 /// Merges this month's spending with the budgets. Budgeted categories with no spending yet
@@ -82,6 +90,7 @@ pub fn budget_lines(spending: &[CategoryTotal], budgets: &[Budget]) -> Vec<Budge
         spent,
         limit,
         remaining: limit.map(|l| l - spent),
+        whole: false,
     };
     let mut out: Vec<BudgetLine> = spending
         .iter()
@@ -100,20 +109,27 @@ pub fn budget_lines(spending: &[CategoryTotal], budgets: &[Budget]) -> Vec<Budge
     out
 }
 
-/// One line per tag budget: what the month's spending carrying that tag adds up to, against
-/// its limit. `txs` pairs each transaction with its note. A transaction with two budgeted
-/// tags counts in both.
+/// One line per tag budget: what the spending carrying that tag adds up to, in `month` or
+/// (a `whole` budget) ever, against its limit. `txs` pairs each transaction with its note,
+/// all of them. A transaction with two budgeted tags counts in both.
 pub fn tag_lines(
     txs: &[(&Transaction, &str)],
+    month: &std::ops::Range<NaiveDate>,
     categories: &[Category],
     budgets: &[TagBudget],
 ) -> Vec<BudgetLine> {
     let kind: BTreeMap<Uuid, CategoryKind> = categories.iter().map(|c| (c.id, c.kind)).collect();
-    let mut spent: BTreeMap<(String, &str), Decimal> = BTreeMap::new();
+    // (tag, currency, whole) -> spent.
+    let mut spent: BTreeMap<(String, &str, bool), Decimal> = BTreeMap::new();
     for (t, note) in txs {
         if is_spending(t, &kind) {
             for tag in tags(note) {
-                *spent.entry((tag, t.currency.as_str())).or_default() -= t.amount;
+                if month.contains(&t.date) {
+                    *spent
+                        .entry((tag.clone(), t.currency.as_str(), false))
+                        .or_default() -= t.amount;
+                }
+                *spent.entry((tag, t.currency.as_str(), true)).or_default() -= t.amount;
             }
         }
     }
@@ -121,7 +137,7 @@ pub fn tag_lines(
         .iter()
         .map(|b| {
             let spent = spent
-                .get(&(b.tag.clone(), b.currency.as_str()))
+                .get(&(b.tag.clone(), b.currency.as_str(), b.whole))
                 .map_or(Decimal::ZERO, |s| (*s).max(Decimal::ZERO));
             BudgetLine {
                 category_id: None,
@@ -130,6 +146,7 @@ pub fn tag_lines(
                 spent,
                 limit: Some(b.amount),
                 remaining: Some(b.amount - spent),
+                whole: b.whole,
             }
         })
         .collect();
@@ -247,7 +264,14 @@ mod tests {
             tx("3000", Some(income)),
             tx("-70", None),
         );
+        let flight = Transaction {
+            date: chrono::NaiveDate::from_ymd_opt(2026, 9, 20).unwrap(),
+            ..tx("-2000", None)
+        };
+        let month = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()
+            ..chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
         let txs = [
+            (&flight, "#viagem"), // months ago: only a budget for the whole of it counts this
             (&hotel, "Pousada #Viagem #familia"),
             (&gas, "#viagem"),
             (&refund, "estorno #viagem"), // money in, uncategorized: not spending
@@ -262,7 +286,17 @@ mod tests {
         assert_eq!(budgets[0].tag, "viagem"); // typed with or without the #, any case
         assert_eq!(budgets[1].tag, "familia");
         assert_eq!(TagBudget::new(" # ", "BRL", d("1")), None);
-        let got = tag_lines(&txs, &categories, &budgets);
+        let got = tag_lines(&txs, &month, &categories, &budgets);
+        let whole = TagBudget {
+            whole: true,
+            amount: d("5000"),
+            ..budgets[0].clone()
+        };
+        let all = &tag_lines(&txs, &month, &categories, &[whole])[0];
+        assert_eq!(
+            (all.whole, all.spent, all.remaining),
+            (true, d("3050.50"), Some(d("1949.50")))
+        );
         let line = |tag: &str, cur: &str| {
             got.iter()
                 .find(|l| l.tag.as_deref() == Some(tag) && l.currency == cur)

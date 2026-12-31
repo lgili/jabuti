@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+**Budget**
+- A tag's limit can be for the total instead of each month: everything ever spent under
+  `#trip` against what the trip may cost. Pick "in total" when setting the limit.
+
 **Calendar**
 - Money in the bank over the next 30 days: today's balance in checking, savings and cash,
   less what's due and plus the income expected into those accounts. The calendar shows

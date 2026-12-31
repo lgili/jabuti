@@ -41,6 +41,8 @@ pub enum Alert {
         category_id: Option<Uuid>,
         /// Set when the budget is a tag's.
         tag: Option<String>,
+        /// A tag's budget for all time, not this month's.
+        whole: bool,
         currency: String,
         spent: Decimal,
         limit: Decimal,
@@ -119,10 +121,12 @@ pub fn alerts(
             Some(tag) => format!("tag:{tag}"),
             None => l.category_id.map_or("none".into(), |c| c.to_string()),
         };
+        let period = if l.whole { "whole" } else { &month };
         out.push(Alert::Budget {
-            key: format!("budget:{category}:{}:{month}:{level}", l.currency),
+            key: format!("budget:{category}:{}:{period}:{level}", l.currency),
             category_id: l.category_id,
             tag: l.tag.clone(),
+            whole: l.whole,
             currency: l.currency.clone(),
             spent: l.spent,
             limit,
@@ -261,6 +265,7 @@ mod tests {
             spent,
             limit: Some(dec("1000")),
             remaining: Some(dec("1000") - spent),
+            whole: false,
         };
         let today = day("2026-12-10");
         let got = alerts(

@@ -251,12 +251,9 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         .collect();
     tags.sort();
     tags.dedup();
-    let noted_this_month: Vec<(&Transaction, &str)> = noted
-        .into_iter()
-        .filter(|(t, _)| (month..next).contains(&t.date))
-        .collect();
     let tag_spending = tag_lines(
-        &noted_this_month,
+        &noted,
+        &(month..next),
         &categories,
         &store.list_tag_budgets().map_err(err)?,
     );
@@ -875,17 +872,21 @@ fn read_limit(amount: &str, currency: &str) -> Result<(Decimal, String), String>
     Ok((amount, currency))
 }
 
-/// Sets a tag's monthly limit. `tag` is as typed, with or without the `#`.
+/// Sets a tag's limit: per month, or (`whole`) for everything the tag ever adds up to. `tag`
+/// is as typed, with or without the `#`.
 #[tauri::command]
 fn set_tag_budget(
     db: State<'_, Db>,
     tag: String,
     currency: String,
     amount: String,
+    whole: bool,
 ) -> Result<(), String> {
     let (amount, currency) = read_limit(&amount, &currency)?;
-    let budget =
-        TagBudget::new(&tag, &currency, amount).ok_or("type a tag, e.g. viagem or casa-nova")?;
+    let budget = TagBudget {
+        whole,
+        ..TagBudget::new(&tag, &currency, amount).ok_or("type a tag, e.g. viagem or casa-nova")?
+    };
     db.0.lock()
         .map_err(err)?
         .set_tag_budget(&budget)
@@ -2287,10 +2288,18 @@ mod tests {
                 .unwrap();
             store.set_note(other.id, Some("#casa")).unwrap();
         }
-        set_tag_budget(app.state(), " #Viagem ".into(), "brl".into(), "500".into()).unwrap();
+        set_tag_budget(
+            app.state(),
+            " #Viagem ".into(),
+            "brl".into(),
+            "500".into(),
+            false,
+        )
+        .unwrap();
         for (tag, amount) in [("#", "500"), ("viagem", "0"), ("viagem", "abc")] {
             assert!(
-                set_tag_budget(app.state(), tag.into(), "BRL".into(), amount.into()).is_err(),
+                set_tag_budget(app.state(), tag.into(), "BRL".into(), amount.into(), false)
+                    .is_err(),
                 "{tag} {amount}"
             );
         }
@@ -2308,6 +2317,35 @@ mod tests {
         // 90% of the limit: the 80% warning, under the tag's own key.
         assert!(board.alerts.iter().any(|a| matches!(a,
             jabuti_core::alerts::Alert::Budget { key, level: 80, .. } if key.contains("tag:viagem"))));
+        // The flight bought months ago counts once the limit is for the whole trip.
+        let flight = Transaction {
+            date: today - chrono::Days::new(70),
+            ..tx("-1000")
+        };
+        {
+            let db = app.state::<Db>();
+            let mut store = db.0.lock().unwrap();
+            store
+                .import_transactions(std::slice::from_ref(&flight))
+                .unwrap();
+            store.set_note(flight.id, Some("#viagem")).unwrap();
+        }
+        let month = &dashboard(app.state(), None).unwrap().tag_spending[0];
+        assert_eq!((month.whole, month.spent), (false, "450".parse().unwrap()));
+        set_tag_budget(
+            app.state(),
+            "viagem".into(),
+            "BRL".into(),
+            "2000".into(),
+            true,
+        )
+        .unwrap();
+        let board = dashboard(app.state(), None).unwrap();
+        assert_eq!(
+            (board.tag_spending[0].whole, board.tag_spending[0].spent),
+            (true, "1450".parse().unwrap())
+        );
+        assert_eq!(board.tag_spending.len(), 1);
         delete_tag_budget(app.state(), "viagem".into(), "BRL".into()).unwrap();
         assert!(
             dashboard(app.state(), None)
