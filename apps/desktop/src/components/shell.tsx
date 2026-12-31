@@ -256,7 +256,7 @@ export function TabBar({ page, onNavigate, toReview }: { page: Page; onNavigate:
             onClick={() => onNavigate(id)}
             aria-current={page === id ? "page" : undefined}
             className={cn(
-              "flex min-h-12 flex-1 flex-col items-center justify-center gap-1 pt-2 pb-1 text-[11px] outline-none",
+              "flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 pt-2 pb-1 text-[11px] outline-none",
               page === id ? "text-sidebar-primary font-medium" : "text-muted-foreground",
             )}
           >

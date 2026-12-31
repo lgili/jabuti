@@ -25,7 +25,7 @@ import {
 } from "@/pages/pages";
 
 const PAGE_KEY = "jabuti.page";
-const PAGES: Page[] = ["overview", "transactions", "budget", "subscriptions", "investments", "accounts", "screener", "assistant", "settings"];
+const PAGES: Page[] = ["overview", "transactions", "budget", "goals", "calendar", "subscriptions", "investments", "accounts", "screener", "assistant", "settings"];
 
 export default function App() {
   const [data, setData] = useState<Dashboard | null>(null);
@@ -142,7 +142,7 @@ export default function App() {
         syncing={syncing}
         onSync={sync}
       />
-      <main ref={main} className="flex-1 overflow-y-auto">
+      <main ref={main} className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain">
         {/* The top strip drags the window, like a native title bar; on the phone it clears the notch. */}
         <div
           data-tauri-drag-region

@@ -60,8 +60,8 @@ function Income({ report }: { report: InvestmentReport }) {
             const [y, mo] = m.month.split("-").map(Number);
             const label = `${monthName(mo, "short")} ${y}`;
             return (
-              <div key={m.month} role="listitem" className="group flex flex-1 flex-col items-center gap-1.5" title={`${label}: ${formatMoney(m.total, "BRL")}`}>
-                <span className="text-muted-foreground text-[10px] tabular-nums opacity-0 transition-opacity group-hover:opacity-100">
+              <div key={m.month} role="listitem" className="group flex min-w-0 flex-1 flex-col items-center gap-1.5" title={`${label}: ${formatMoney(m.total, "BRL")}`}>
+                <span className="text-muted-foreground text-[10px] whitespace-nowrap tabular-nums opacity-0 transition-opacity group-hover:opacity-100">
                   {formatMoney(m.total, "BRL")}
                 </span>
                 <div

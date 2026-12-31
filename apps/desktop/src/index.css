@@ -125,6 +125,19 @@
   body {
     @apply bg-background text-foreground;
     }
+  /* The page itself never moves: only <main> scrolls, and only up and down. On the phone the
+     whole web view would otherwise slide and bounce under the finger like a web page. */
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    }
+  /* A grid cell shrinks to its column instead of stretching it to its widest line. */
+  .grid > * {
+    min-width: 0;
+    }
 }
 
 /* Numbers line up in columns everywhere. */

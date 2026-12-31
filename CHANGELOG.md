@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+**Fixed**
+- Shares counted twice: with a B3 statement imported and the same broker connected by Open
+  Finance, each ticker showed in both and the investments total nearly doubled. A ticker the
+  connected broker reports now counts there only, for that person; the B3 portfolio keeps
+  what the connection doesn't show. Taxes and returns still come from the statement.
+- On the phone the screen no longer slides sideways or bounces like a web page: the page
+  stays put and only the content scrolls, up and down. Home, Investments and Assistant had
+  content wider than the screen; a field no longer zooms the page when tapped.
+- Goals and Calendar reopen after the app restarts, like the other pages.
+
 ## [0.10.0]
 
 **Budget**

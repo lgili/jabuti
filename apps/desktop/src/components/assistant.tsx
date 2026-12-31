@@ -278,7 +278,7 @@ function ChatSettings({ chat, onSaved }: { chat: AiChat; onSaved: () => void }) 
   return (
     <Card>
       <CardContent className="space-y-4 text-sm">
-        <div className="flex gap-1" role="group" aria-label={t("Where the assistant runs")}>
+        <div className="flex flex-wrap gap-1" role="group" aria-label={t("Where the assistant runs")}>
           {(
             [
               ["anthropic", t("Claude (your API key)")],
