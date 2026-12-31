@@ -162,7 +162,7 @@ export function Calendar({
       </Card>
       <p className="text-muted-foreground text-xs">
         {t(
-          "Card bills, loan installments, DARFs, charges that repeat and income that repeats (a salary, a pension), both found in your history, and investment income paid every month. Charges on a card are paid with its bill, so they're not added twice. Expected income repeats the last amount paid. The money in the bank is what's in checking, savings and cash today, less what's due and plus the income paid into those accounts; a dividend that stays at the broker isn't added.",
+          "Card bills, loan installments, DARFs, charges that repeat and income that repeats (a salary, a pension), both found in your history, and investment income paid every month or every quarter. Charges on a card are paid with its bill, so they're not added twice. Expected income repeats the last amount paid. The money in the bank is what's in checking, savings and cash today, less what's due and plus the income paid into those accounts; a dividend that stays at the broker isn't added.",
         )}
       </p>
     </div>

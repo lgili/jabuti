@@ -13,6 +13,9 @@
   end of each day.
 - A warning, on the page and as a notification, when what's due won't be covered: the
   first day the balance falls below zero and how much is missing.
+- Dividends paid by the quarter are expected too: a stock still held whose last three
+  payments came some three months apart shows the next one, at what the last payment day
+  brought. Twice-a-year and yearly payers aren't guessed.
 - A loan's installment that leaves the bank by automatic debit is no longer due twice (once
   as the installment, once as a charge that repeats).
 

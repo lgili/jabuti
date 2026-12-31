@@ -184,10 +184,13 @@ pub fn upcoming(
         }
     }
 
-    // Income paid in at least 2 of the last 3 months, for something still held: the same
-    // amount again, a month after the last payment.
-    // shortcut: monthly payers only (FIIs, mostly); quarterly dividends aren't guessed.
-    let since = today.with_day(1).unwrap_or(today) - Months::new(3);
+    // Income from something still held that comes with a rhythm: paid in at least 2 of the
+    // last 3 months (FIIs, mostly), or its last three payments some 3 months apart (a stock
+    // that pays by the quarter) and the next not long overdue. What the last payment day
+    // brought comes again, one period after it.
+    // shortcut: twice-a-year and yearly payers aren't guessed, nor a changed position.
+    let month = |d: NaiveDate| d.year() * 12 + d.month() as i32;
+    let since = today.with_day(1).unwrap_or(today) - Months::new(10);
     let held: BTreeSet<&str> = holdings
         .iter()
         .filter(|h| h.quantity.is_none_or(|q| q > Decimal::ZERO))
@@ -208,20 +211,35 @@ pub fn upcoming(
             .push(t);
     }
     for ((ticker, account_id), paid) in by_ticker {
-        let months: BTreeSet<(i32, u32)> = paid
+        let months: Vec<i32> = paid
             .iter()
-            .map(|t| (t.date.year(), t.date.month()))
+            .map(|t| month(t.date))
+            .collect::<BTreeSet<i32>>()
+            .into_iter()
             .collect();
-        let Some(last) = paid.iter().max_by_key(|t| t.date) else {
+        let Some(last) = paid.iter().map(|t| t.date).max() else {
             continue;
         };
         let Some(a) = account(account_id) else {
             continue;
         };
-        if months.len() < 2 {
-            continue;
-        }
-        let mut date = step(last.date, Period::Monthly);
+        let monthly = months.iter().filter(|m| **m >= month(today) - 3).count() >= 2;
+        let quarterly = months.len() >= 3
+            && months[months.len() - 3..]
+                .windows(2)
+                .all(|w| (2..=4).contains(&(w[1] - w[0])))
+            && last + Months::new(3) + Days::new(30) >= today;
+        let every = Months::new(match (monthly, quarterly) {
+            (true, _) => 1,
+            (false, true) => 3,
+            _ => continue,
+        });
+        let amount: Decimal = paid
+            .iter()
+            .filter(|t| t.date == last)
+            .filter_map(|t| t.value)
+            .sum();
+        let mut date = last.checked_add_months(every);
         while let Some(d) = date.filter(|d| *d <= end) {
             if d >= today {
                 out.push(Event {
@@ -230,12 +248,12 @@ pub fn upcoming(
                     name: ticker.to_string(),
                     account_id: a.id,
                     currency: a.currency.clone(),
-                    amount: last.value.unwrap_or_default(),
+                    amount,
                     on_card: false,
                     estimated: true,
                 });
             }
-            date = step(d, Period::Monthly);
+            date = d.checked_add_months(every);
         }
     }
 
@@ -430,13 +448,26 @@ mod tests {
             income("HGLG11", "2026-11-14", "15.00"), // only one month: no guess
             income("KNRI11", "2026-10-14", "8.00"),
             income("KNRI11", "2026-11-14", "8.00"), // sold since: no guess
+            // By the quarter: January's is expected, at what October's day brought in all.
+            income("ITSA4", "2026-04-10", "18.00"),
+            income("ITSA4", "2026-07-10", "19.00"),
+            income("ITSA4", "2026-10-10", "20.00"),
+            income("ITSA4", "2026-10-10", "5.00"),
+            // By the quarter until August, then nothing in November: it stopped.
+            income("VALE3", "2026-02-10", "30.00"),
+            income("VALE3", "2026-05-10", "30.00"),
+            income("VALE3", "2026-08-10", "30.00"),
+            // No rhythm: twice in a row, then half a year later.
+            income("PETR4", "2026-03-10", "40.00"),
+            income("PETR4", "2026-04-10", "40.00"),
+            income("PETR4", "2026-10-10", "40.00"),
         ];
         let events = upcoming(
             &accounts,
             &bills,
             &recurring,
             &trades,
-            &[holding("MXRF11"), holding("HGLG11")],
+            &["MXRF11", "HGLG11", "ITSA4", "VALE3", "PETR4"].map(holding),
             today,
             30,
         );
@@ -450,12 +481,14 @@ mod tests {
                 (day("2026-12-15"), "ALUGUEL", false, false),
                 (day("2026-12-20"), "a2", false, false),
                 (day("2026-12-28"), "NETFLIX", true, false),
+                (day("2027-01-10"), "ITSA4", false, true),
                 (day("2027-01-14"), "ALUGUEL", false, false),
                 (day("2027-01-14"), "MXRF11", false, true),
             ]
         );
         assert_eq!(events[1].amount, d("-1842.30"));
-        assert_eq!(events[4].amount, d("10.50"));
+        assert_eq!(events[3].amount, d("25.00"));
+        assert_eq!(events[5].amount, d("10.50"));
         // A salary found in the history comes again, as a guess; one of a closed account doesn't.
         let salary = |account: u128| Recurring {
             amount: d("8500"),
@@ -472,7 +505,7 @@ mod tests {
             totals(&events)["BRL"],
             Totals {
                 out: d("1954.10"),
-                income: d("10.50")
+                income: d("35.50")
             }
         );
     }
