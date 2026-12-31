@@ -1516,6 +1516,10 @@ fn sync_one(db: &Db, c: &BankConnection) -> Result<SyncOutcome, String> {
         .map_err(err)?;
     let ids: Vec<Uuid> = inv_accounts.iter().map(|a| a.id).collect();
     store.replace_holdings(&ids, &holdings).map_err(err)?;
+    if !ids.is_empty() {
+        // What this broker reports comes out of the same person's B3 portfolio.
+        b3::revalue(&mut store, chrono::Local::now().date_naive()).map_err(err)?;
+    }
     let link = BankLink {
         keys: jabuti_pluggy::account_keys(&fetched),
         accounts: accounts.iter().map(|a| a.id).chain(ids).collect(),

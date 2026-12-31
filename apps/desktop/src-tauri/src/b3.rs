@@ -138,16 +138,43 @@ pub fn revalue(store: &mut Store, today: NaiveDate) -> jabuti_storage::Result<()
     for t in trades {
         by_account.entry(t.account_id).or_default().push(t);
     }
-    let mut known = store.list_accounts()?;
+    let shown = store.list_accounts()?;
+    // What each person's connected broker already reports, and since when: their B3 portfolio
+    // leaves those tickers out, or the same shares count twice (statement + Open Finance).
+    // shortcut: a ticker held at two brokers with only one connected counts at the connected
+    // one's quantity alone; split positions by broker if people hit this.
+    let owners = store.account_owners()?;
+    let mut first_seen: HashMap<Uuid, NaiveDate> = HashMap::new();
+    for s in store.list_snapshots()? {
+        first_seen.entry(s.account_id).or_insert(s.date);
+    }
+    let mut elsewhere: HashMap<Option<&String>, (BTreeSet<String>, NaiveDate)> = HashMap::new();
+    for h in store.list_holdings()? {
+        let visible = shown.iter().any(|a| a.id == h.account_id);
+        let Some(code) = h
+            .code
+            .filter(|_| visible && !by_account.contains_key(&h.account_id))
+        else {
+            continue;
+        };
+        let (codes, since) = elsewhere
+            .entry(owners.get(&h.account_id))
+            .or_insert((BTreeSet::new(), today));
+        codes.insert(code);
+        *since = (*since).min(first_seen.get(&h.account_id).copied().unwrap_or(today));
+    }
+    let nothing = (BTreeSet::new(), today);
+    let mut known = shown;
     known.extend(store.list_hidden_accounts()?);
     for (account_id, trades) in by_account {
         let Some(mut account) = known.iter().find(|a| a.id == account_id).cloned() else {
             continue;
         };
+        let (taken, since) = elsewhere.get(&owners.get(&account_id)).unwrap_or(&nothing);
         let (positions, _) = ledger(&trades);
         let holdings: Vec<Holding> = positions
             .into_iter()
-            .filter(|p| p.quantity > Decimal::ZERO)
+            .filter(|p| p.quantity > Decimal::ZERO && !taken.contains(&p.ticker))
             .map(|p| Holding {
                 id: stable_id(&format!("b3:holding:{account_id}:{}", p.ticker)),
                 account_id,
@@ -166,11 +193,16 @@ pub fn revalue(store: &mut Store, today: NaiveDate) -> jabuti_storage::Result<()
         store.upsert_account(&account)?;
 
         let first = first_position(&trades).unwrap_or(today);
+        let rest: Vec<Trade> = trades
+            .iter()
+            .filter(|t| !taken.contains(&t.ticker))
+            .cloned()
+            .collect();
         let mut snapshots: Vec<Snapshot> = days
             .iter()
             .filter(|d| **d >= first && **d < today)
             .map(|&day| {
-                let balance = prices.portfolio(&trades, day);
+                let balance = prices.portfolio(if day >= *since { &rest } else { &trades }, day);
                 Snapshot {
                     account_id,
                     date: day,
@@ -894,6 +926,66 @@ mod tests {
                 .iter()
                 .any(|l| l.ticker == "TAEE11" && l.target.is_zero())
         );
+    }
+
+    #[test]
+    fn a_ticker_the_connected_broker_reports_is_not_counted_twice() {
+        let mut store = Store::open_in_memory().unwrap();
+        let account = account_for(Some("Ana"));
+        store.upsert_account(&account).unwrap();
+        store.set_account_owner(account.id, Some("Ana")).unwrap();
+        let bytes = include_bytes!("../../../../crates/import/tests/fixtures/b3-movimentacao.xlsx");
+        let parsed = jabuti_import::b3::parse(bytes, account.id).unwrap();
+        store.import_trades(&parsed.trades).unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        // The broker connected by Open Finance reports the same BOVA11.
+        let broker = |owner: &str| Account {
+            id: stable_id(&format!("test:broker:{owner}")),
+            name: "Investments".into(),
+            institution: "Broker".into(),
+            ..account_for(None)
+        };
+        let reports = |a: &Account| Holding {
+            id: stable_id(&format!("test:holding:{}", a.id)),
+            account_id: a.id,
+            name: "BOVA11".into(),
+            class: AssetClass::Etf,
+            quantity: Some(Decimal::from(4)),
+            value: Decimal::from(650),
+            cost: None,
+            currency: "BRL".into(),
+            due_date: None,
+            code: Some("BOVA11".into()),
+        };
+        let b3_holdings = |store: &Store| {
+            let all = store.list_holdings().unwrap();
+            all.iter().filter(|h| h.account_id == account.id).count()
+        };
+
+        // Someone else's broker takes nothing from Ana's portfolio.
+        let other = broker("Luiz");
+        store.upsert_account(&other).unwrap();
+        store.set_account_owner(other.id, Some("Luiz")).unwrap();
+        store
+            .replace_holdings(&[other.id], &[reports(&other)])
+            .unwrap();
+        revalue(&mut store, day).unwrap();
+        assert_eq!(b3_holdings(&store), 1);
+
+        let own = broker("Ana");
+        store.upsert_account(&own).unwrap();
+        store.set_account_owner(own.id, Some("Ana")).unwrap();
+        store.replace_holdings(&[own.id], &[reports(&own)]).unwrap();
+        revalue(&mut store, day).unwrap();
+        assert_eq!(b3_holdings(&store), 0);
+        let b3 = store.list_accounts().unwrap();
+        let b3 = b3.iter().find(|a| a.id == account.id).unwrap();
+        assert_eq!(b3.balance, Decimal::ZERO);
+
+        // Hidden, the broker's account is out of the totals, so the statement counts again.
+        store.set_account_prefs(own.id, None, true).unwrap();
+        revalue(&mut store, day).unwrap();
+        assert_eq!(b3_holdings(&store), 1);
     }
 
     #[test]
