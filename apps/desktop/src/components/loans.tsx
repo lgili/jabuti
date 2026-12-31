@@ -504,33 +504,38 @@ function LoanCard({
             })}
       </p>
       {line.overdue > 0 && line.overdue_since && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="flex items-start gap-2 text-sm">
           <TriangleAlert
-            className="size-4 shrink-0 text-amber-600"
+            className="mt-0.5 size-4 shrink-0 text-amber-600"
             aria-hidden
           />
-          <p className="min-w-0 flex-1">
-            {t(
-              "Installments overdue: {n}, since {date}: {amount}. The bank's fine and late interest aren't included.",
-              {
-                n: line.overdue,
-                date: shortDate(line.overdue_since),
-                amount: formatMoney(line.overdue_amount, cur),
-              },
-            )}
-          </p>
-          <Button variant="outline" size="sm" onClick={() => mark(true)}>
-            {t("I paid one")}
-          </Button>
+          <div className="min-w-0 flex-1 space-y-2">
+            <p>
+              {t(
+                "Installments overdue: {n}, since {date}: {amount}. The bank's fine and late interest aren't included.",
+                {
+                  n: line.overdue,
+                  date: shortDate(line.overdue_since),
+                  amount: formatMoney(line.overdue_amount, cur),
+                },
+              )}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => mark(true)}>
+              {t("I paid one")}
+            </Button>
+          </div>
         </div>
       )}
       {l.extras.length > 0 && (
         <div className="space-y-1 text-xs">
           <p className="text-muted-foreground">
-            {t("Extra payments: {amount} less interest, installments spared: {n}.", {
-              amount: formatMoney(line.saved_interest, cur),
-              n: line.saved_months,
-            })}
+            {t(
+              "Extra payments: {amount} less interest, installments spared: {n}.",
+              {
+                amount: formatMoney(line.saved_interest, cur),
+                n: line.saved_months,
+              },
+            )}
           </p>
           <ul>
             {l.extras.map((e) => (
@@ -572,11 +577,7 @@ function LoanCard({
       ) : (
         !done && (
           <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setPaying(true)}
-            >
+            <Button variant="outline" size="sm" onClick={() => setPaying(true)}>
               <HandCoins /> {t("Extra payment")}
             </Button>
             {/* shortcut: the very last installment can't be marked once its date has

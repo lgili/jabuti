@@ -190,17 +190,13 @@ function Row({
         <div className="group flex items-center justify-end gap-2">
           <div className="text-right tabular-nums">
             <span className="font-medium">{formatMoney(line.spent, cur)}</span>
-            {line.limit && (
-              <span className="text-muted-foreground">
-                {" "}
-                {t(line.whole ? "of {amount} in total" : "of {amount}", { amount: formatMoney(line.limit, cur) })}
-              </span>
-            )}
+            {line.limit && <span className="text-muted-foreground"> {t("of {amount}", { amount: formatMoney(line.limit, cur) })}</span>}
             {line.remaining !== null && (
               <p className={cn("text-xs", over ? "text-red-600 dark:text-red-400" : "text-muted-foreground")}>
                 {over
                   ? t("{amount} over", { amount: formatMoney(line.remaining.replace("-", ""), cur) })
                   : t("{amount} left", { amount: formatMoney(line.remaining, cur) })}
+                {line.whole && ` · ${t("in total")}`}
               </p>
             )}
           </div>

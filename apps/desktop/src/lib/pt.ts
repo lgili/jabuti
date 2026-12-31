@@ -105,7 +105,6 @@ export const PT: Record<string, string> = {
   "What the limit is for": "A que o limite se refere",
   "each month": "por mês",
   "in total": "no total",
-  "of {amount} in total": "de {amount} no total",
   "{spent} of {limit} in total": "{spent} de {limit} no total",
   "Money runs out on {date}": "O dinheiro acaba em {date}",
   "{amount} short of what's due by then": "Faltam {amount} para o que vence até lá",
