@@ -113,6 +113,29 @@ pub fn installments(loans: &[crate::loans::LoanLine], today: NaiveDate, days: u6
         .collect()
 }
 
+/// Drops the repeating charge that is a loan's installment leaving the bank, so it isn't
+/// due twice: same currency, within 5 days and 5% of an installment on the calendar. A card
+/// bill's payment isn't a repeating charge to begin with (it's filed as a transfer).
+pub fn drop_installment_debits(events: &mut Vec<Event>) {
+    let installments: Vec<Event> = events
+        .iter()
+        .filter(|e| e.kind == EventKind::Installment)
+        .cloned()
+        .collect();
+    for i in installments {
+        let same = |e: &Event| {
+            e.kind == EventKind::Recurring
+                && !e.on_card
+                && e.currency == i.currency
+                && (e.date - i.date).num_days().abs() <= 5
+                && (e.amount - i.amount).abs() * Decimal::from(20) <= i.amount.abs()
+        };
+        if let Some(at) = events.iter().position(same) {
+            events.remove(at);
+        }
+    }
+}
+
 /// Events from `today` to `today + days`, by date.
 pub fn upcoming(
     accounts: &[Account],
@@ -508,6 +531,23 @@ mod tests {
             [crate::alerts::Alert::Shortfall { date, balance, .. }]
                 if *date == day("2026-12-20") && *balance == d("-342.30")
         ));
+        // The car loan's debit, found in the history as a charge that repeats, is the
+        // installment itself; the rent due the same week is not, nor is a charge on a card.
+        let loan = |kind, date: &str, amount: &str, on_card| Event {
+            kind,
+            ..event(date, 1, amount, on_card)
+        };
+        let mut both = vec![
+            loan(EventKind::Installment, "2027-01-10", "-1491.87", false),
+            loan(EventKind::Recurring, "2027-01-08", "-1500.00", false),
+            loan(EventKind::Recurring, "2027-01-08", "-2800", false),
+            loan(EventKind::Recurring, "2027-01-10", "-1491.87", true),
+        ];
+        drop_installment_debits(&mut both);
+        assert_eq!(
+            both.iter().map(|e| e.amount).collect::<Vec<_>>(),
+            [d("-1491.87"), d("-2800"), d("-1491.87")]
+        );
         // Covered by what's there: nobody is warned. Nothing due: nothing to show.
         let fine = projection(&accounts, &events[1..], today);
         assert_eq!(

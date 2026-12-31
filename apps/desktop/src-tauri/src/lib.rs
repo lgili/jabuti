@@ -323,6 +323,7 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         &accounts, &bills, &recurring, &trades, &holdings, today, 30,
     );
     calendar.extend(jabuti_core::calendar::installments(&loans, today, 30));
+    jabuti_core::calendar::drop_installment_debits(&mut calendar);
     calendar.extend(jabuti_core::calendar::paydays(
         &accounts,
         &jabuti_core::recurring::detect_income(&income_only, today),

@@ -9,6 +9,8 @@
   end of each day.
 - A warning, on the page and as a notification, when what's due won't be covered: the
   first day the balance falls below zero and how much is missing.
+- A loan's installment that leaves the bank by automatic debit is no longer due twice (once
+  as the installment, once as a charge that repeats).
 
 ## [0.9.0]
 
