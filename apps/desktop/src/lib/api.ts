@@ -525,6 +525,8 @@ export interface Loan {
   first_due: string;
   system: "price" | "sac";
   extras: LoanExtra[];
+  /** Behind on it: installments from this number on haven't been paid. */
+  unpaid_from: number | null;
 }
 
 /** A payment on top of the installments; `effect`: what it shortens. */
@@ -576,6 +578,10 @@ export interface LoanLine {
   /** What the extra payments spare, against the contract paid as written. */
   saved_interest: string;
   saved_months: number;
+  /** Installments due and not paid, what they add up to and since when. */
+  overdue: number;
+  overdue_amount: string;
+  overdue_since: string | null;
 }
 
 export interface LoanInput {
@@ -767,5 +773,7 @@ export const api = {
   previewLoanExtra: (extra: ExtraInput) => invoke<ExtraEffect>("preview_loan_extra", { extra }),
   addLoanExtra: (extra: ExtraInput) => invoke<void>("add_loan_extra", { extra }),
   deleteLoanExtra: (id: string) => invoke<void>("delete_loan_extra", { id }),
+  /** An installment missed (`paid: false`: the last one due) or one caught up with. */
+  markLoanInstallment: (id: string, paid: boolean) => invoke<void>("mark_loan_installment", { id, paid }),
   deleteBrokerNote: (id: string) => invoke<void>("delete_broker_note", { id }),
 };

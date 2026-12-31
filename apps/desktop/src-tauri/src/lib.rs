@@ -1158,6 +1158,7 @@ fn set_loan(db: State<'_, Db>, loan: LoanInput) -> Result<(), String> {
             first_due: loan.first_due,
             system,
             extras: Vec::new(), // kept apart: see `add_loan_extra`
+            unpaid_from: None,  // and so is this: see `mark_loan_installment`
         })
         .map_err(err)
 }
@@ -1217,6 +1218,22 @@ fn add_loan_extra(db: State<'_, Db>, extra: ExtraInput) -> Result<(), String> {
 #[tauri::command]
 fn delete_loan_extra(db: State<'_, Db>, id: Uuid) -> Result<(), String> {
     db.0.lock().map_err(err)?.delete_loan_extra(id).map_err(err)
+}
+
+/// An installment missed (`paid: false`: the last one due) or one caught up with.
+#[tauri::command]
+fn mark_loan_installment(db: State<'_, Db>, id: Uuid, paid: bool) -> Result<(), String> {
+    let store = db.0.lock().map_err(err)?;
+    let mut loan = store
+        .list_loans()
+        .map_err(err)?
+        .into_iter()
+        .find(|l| l.id == id)
+        .ok_or("that loan no longer exists")?;
+    loan.mark(paid, Local::now().date_naive())?;
+    store
+        .set_loan_unpaid_from(id, loan.unpaid_from)
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -2019,6 +2036,7 @@ pub fn run() {
             preview_loan_extra,
             add_loan_extra,
             delete_loan_extra,
+            mark_loan_installment,
             b3::set_darf_paid,
             b3::delete_broker_note,
             import_file,
@@ -2045,6 +2063,28 @@ mod tests {
 
     /// The answers the web demo (`pnpm build:demo`) shows instead of calling Rust:
     /// `JABUTI_DEMO_OUT=apps/desktop/src/demo/data.json cargo test -p jabuti-desktop dump_web_demo -- --ignored`
+    #[test]
+    fn a_missed_installment_is_owed_today_until_it_is_paid() {
+        let app = tauri::test::mock_app();
+        app.manage(Db(Mutex::new(Store::open_in_memory().unwrap())));
+        let today = Local::now().date_naive();
+        let loan = demo::loans(today).remove(0);
+        app.state::<Db>().0.lock().unwrap().set_loan(&loan).unwrap();
+        let owed = dashboard(app.state(), None).unwrap().loans[0].balance;
+        mark_loan_installment(app.state(), loan.id, false).unwrap();
+        let board = dashboard(app.state(), None).unwrap();
+        let line = &board.loans[0];
+        assert_eq!(line.overdue, 1);
+        assert_eq!(line.balance, owed + line.overdue_amount);
+        assert!(board.calendar.iter().any(|e| {
+            e.kind == jabuti_core::calendar::EventKind::Installment
+                && e.date == today
+                && e.amount == -line.overdue_amount
+        }));
+        mark_loan_installment(app.state(), loan.id, true).unwrap();
+        assert_eq!(dashboard(app.state(), None).unwrap().loans[0].overdue, 0);
+    }
+
     #[test]
     fn a_loan_is_typed_the_way_contracts_say_it() {
         let app = tauri::test::mock_app();

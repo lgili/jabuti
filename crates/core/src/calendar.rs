@@ -90,7 +90,7 @@ pub fn paydays(
         .collect()
 }
 
-/// Loan installments from `today` to `today + days`.
+/// Loan installments from `today` to `today + days`; the overdue ones are due today.
 pub fn installments(loans: &[crate::loans::LoanLine], today: NaiveDate, days: u64) -> Vec<Event> {
     let end = today + chrono::Days::new(days);
     loans
@@ -98,9 +98,9 @@ pub fn installments(loans: &[crate::loans::LoanLine], today: NaiveDate, days: u6
         .flat_map(|l| {
             l.schedule
                 .iter()
-                .filter(move |s| s.due >= today && s.due <= end)
-                .map(|s| Event {
-                    date: s.due,
+                .filter(move |s| (s.due >= today || l.loan.overdue(s, today)) && s.due <= end)
+                .map(move |s| Event {
+                    date: s.due.max(today),
                     kind: EventKind::Installment,
                     name: l.loan.name.clone(),
                     account_id: l.loan.id,

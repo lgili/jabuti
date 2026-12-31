@@ -1,4 +1,4 @@
-import { HandCoins, Landmark, Pencil, Plus } from "lucide-react";
+import { HandCoins, Landmark, Pencil, Plus, TriangleAlert } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -415,6 +415,11 @@ function LoanCard({
   const done = !line.next;
   const [paying, setPaying] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const mark = (paid: boolean) =>
+    api
+      .markLoanInstallment(l.id, paid)
+      .then(onChanged)
+      .catch((err) => onError(String(err)));
   const remove = (id: string) =>
     confirm === id
       ? api
@@ -498,6 +503,27 @@ function LoanCard({
               amount: formatMoney(line.interest_left, cur),
             })}
       </p>
+      {line.overdue > 0 && line.overdue_since && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <TriangleAlert
+            className="size-4 shrink-0 text-amber-600"
+            aria-hidden
+          />
+          <p className="min-w-0 flex-1">
+            {t(
+              "Installments overdue: {n}, since {date}: {amount}. The bank's fine and late interest aren't included.",
+              {
+                n: line.overdue,
+                date: shortDate(line.overdue_since),
+                amount: formatMoney(line.overdue_amount, cur),
+              },
+            )}
+          </p>
+          <Button variant="outline" size="sm" onClick={() => mark(true)}>
+            {t("I paid one")}
+          </Button>
+        </div>
+      )}
       {l.extras.length > 0 && (
         <div className="space-y-1 text-xs">
           <p className="text-muted-foreground">
@@ -545,7 +571,7 @@ function LoanCard({
         />
       ) : (
         !done && (
-          <div>
+          <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
               size="sm"
@@ -553,6 +579,13 @@ function LoanCard({
             >
               <HandCoins /> {t("Extra payment")}
             </Button>
+            {/* shortcut: the very last installment can't be marked once its date has
+                passed (the loan shows as paid off); add it if someone needs it. */}
+            {line.overdue === 0 && line.paid > 0 && (
+              <Button variant="ghost" size="sm" onClick={() => mark(false)}>
+                {t("I didn't pay the last installment")}
+              </Button>
+            )}
           </div>
         )
       )}

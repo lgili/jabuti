@@ -88,6 +88,29 @@ pub struct Loan {
     /// Extra payments made (or planned), in any order.
     #[serde(default)]
     pub extras: Vec<Extra>,
+    /// Behind on it: the installments from this number on haven't been paid.
+    #[serde(default)]
+    pub unpaid_from: Option<u32>,
+}
+
+impl Loan {
+    /// Whether an installment is due and unpaid on `day`.
+    pub fn overdue(&self, s: &Installment, day: NaiveDate) -> bool {
+        s.due <= day && self.unpaid_from.is_some_and(|k| s.number >= k)
+    }
+
+    /// One installment missed (`paid: false`: the last one due by `today`, unless already
+    /// behind) or one caught up with; `Err` when none is due yet.
+    pub fn mark(&mut self, paid: bool, today: NaiveDate) -> Result<(), &'static str> {
+        let due = schedule(self).iter().filter(|s| s.due <= today).count() as u32;
+        self.unpaid_from = match (self.unpaid_from, paid) {
+            (None, false) if due == 0 => return Err("no installment is due yet"),
+            (None, false) => Some(due),
+            (Some(k), true) => Some(k + 1).filter(|k| *k <= due),
+            (kept, _) => kept,
+        };
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -201,9 +224,9 @@ pub fn schedule(loan: &Loan) -> Vec<Installment> {
 
 /// What was owed at the end of `day`: nothing before the contract (a month before the first
 /// installment), then the balance after the installments due and the extra payments made
-/// by then.
-/// shortcut: assumes every installment was paid on its date; let one be marked as late if
-/// people ask for it.
+/// by then, plus the installments overdue that day.
+/// shortcut: an overdue installment is owed at its own amount; the bank's fine and late
+/// interest aren't guessed.
 pub fn balance_on(loan: &Loan, schedule: &[Installment], day: NaiveDate) -> Decimal {
     let start = loan
         .first_due
@@ -224,7 +247,12 @@ pub fn balance_on(loan: &Loan, schedule: &[Installment], day: NaiveDate) -> Deci
         .filter(|e| e.date >= since && e.date <= day)
         .map(|e| e.amount)
         .sum();
-    (owed - extra).max(Decimal::ZERO)
+    let overdue: Decimal = schedule
+        .iter()
+        .filter(|s| loan.overdue(s, day))
+        .map(|s| s.payment)
+        .sum();
+    (owed - extra).max(Decimal::ZERO) + overdue
 }
 
 /// A loan as it stands today.
@@ -244,6 +272,10 @@ pub struct LoanLine {
     /// What the extra payments spare, against the contract paid as written.
     pub saved_interest: Decimal,
     pub saved_months: u32,
+    /// Installments due and not paid, what they add up to and since when.
+    pub overdue: u32,
+    pub overdue_amount: Decimal,
+    pub overdue_since: Option<NaiveDate>,
 }
 
 pub fn loan_line(loan: &Loan, today: NaiveDate) -> LoanLine {
@@ -257,16 +289,22 @@ pub fn loan_line(loan: &Loan, today: NaiveDate) -> LoanLine {
         };
         saved(&self::schedule(&plain), &schedule)
     };
-    let (done, left): (Vec<&Installment>, Vec<&Installment>) =
+    let (due, left): (Vec<&Installment>, Vec<&Installment>) =
         schedule.iter().partition(|s| s.due <= today);
+    let (late, done): (Vec<&Installment>, Vec<&Installment>) =
+        due.into_iter().partition(|s| loan.overdue(s, today));
+    let interest = |s: &[&Installment]| s.iter().map(|s| s.interest).sum::<Decimal>();
     let yearly_rate =
         (0..12).fold(Decimal::ONE, |g, _| g * (Decimal::ONE + loan.monthly_rate)) - Decimal::ONE;
     LoanLine {
         paid: done.len() as u32,
         balance: balance_on(loan, &schedule, today),
         next: left.first().map(|s| (*s).clone()),
-        interest_paid: done.iter().map(|s| s.interest).sum(),
-        interest_left: left.iter().map(|s| s.interest).sum(),
+        interest_paid: interest(&done),
+        interest_left: interest(&left) + interest(&late),
+        overdue: late.len() as u32,
+        overdue_amount: late.iter().map(|s| s.payment).sum(),
+        overdue_since: late.first().map(|s| s.due),
         yearly_rate: yearly_rate.round_dp(6),
         last_due: schedule.last().map_or(loan.first_due, |s| s.due),
         saved_interest: saved.interest,
@@ -352,6 +390,7 @@ mod tests {
             first_due: NaiveDate::from_ymd_opt(2026, 1, 10).unwrap(),
             system,
             extras: Vec::new(),
+            unpaid_from: None,
         }
     }
 
@@ -467,5 +506,47 @@ mod tests {
         // A yearly rate turns into the monthly one that compounds to it.
         let m = monthly_from_yearly(d("0.126825")).unwrap();
         assert!((m - d("0.01")).abs() < d("0.000001"));
+    }
+
+    #[test]
+    fn a_missed_installment_is_still_owed_until_it_is_caught_up_with() {
+        let mut l = loan(System::Price);
+        let s = schedule(&l);
+        let day = |m, dd| NaiveDate::from_ymd_opt(2026, m, dd).unwrap();
+        assert!(l.mark(false, day(1, 9)).is_err()); // nothing due yet
+        // March's installment (the 3rd) wasn't paid.
+        l.mark(false, day(3, 15)).unwrap();
+        l.mark(false, day(3, 16)).unwrap(); // said twice: still the same one
+        assert_eq!(l.unpaid_from, Some(3));
+        let line = loan_line(&l, day(3, 15));
+        assert_eq!((line.paid, line.overdue), (2, 1));
+        assert_eq!(line.overdue_amount, s[2].payment);
+        assert_eq!(line.overdue_since, Some(day(3, 10)));
+        assert_eq!(line.balance, s[2].balance + s[2].payment);
+        assert_eq!(
+            line.interest_paid + line.interest_left,
+            s.iter().map(|i| i.interest).sum::<Decimal>()
+        );
+        // Before it fell due nothing was late; a month on, April's is late too.
+        assert_eq!(balance_on(&l, &s, day(3, 9)), s[1].balance);
+        let later = loan_line(&l, day(4, 20));
+        assert_eq!(
+            (later.overdue, later.overdue_amount),
+            (2, s[2].payment + s[3].payment)
+        );
+        // Both are due today on the calendar, ahead of May's.
+        let events = crate::calendar::installments(std::slice::from_ref(&later), day(4, 20), 30);
+        assert_eq!(
+            events.iter().map(|e| e.date).collect::<Vec<_>>(),
+            [day(4, 20), day(4, 20), day(5, 10)]
+        );
+        // One paid: April's is left. The other paid: up to date again.
+        l.mark(true, day(4, 20)).unwrap();
+        assert_eq!(loan_line(&l, day(4, 20)).overdue, 1);
+        l.mark(true, day(4, 20)).unwrap();
+        assert_eq!(l.unpaid_from, None);
+        assert_eq!(loan_line(&l, day(4, 20)).balance, s[3].balance);
+        l.mark(true, day(4, 20)).unwrap(); // nothing to catch up with
+        assert_eq!(l.unpaid_from, None);
     }
 }

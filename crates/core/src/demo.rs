@@ -265,6 +265,7 @@ pub fn loans(today: NaiveDate) -> Vec<crate::loans::Loan> {
             amount: Decimal::from(6_000),
             effect: crate::loans::Effect::Term,
         }],
+        unpaid_from: None,
     }]
 }
 

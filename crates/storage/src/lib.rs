@@ -345,6 +345,8 @@ CREATE TABLE tag_budgets (
 "#,
     // A tag's limit can be for everything it ever adds up to (a trip), not per month.
     "ALTER TABLE tag_budgets ADD COLUMN whole INTEGER NOT NULL DEFAULT 0;",
+    // Behind on a loan: the installments from this number on haven't been paid.
+    "ALTER TABLE loans ADD COLUMN unpaid_from INTEGER;",
 ];
 
 /// Devices sync only when both run the same schema.
@@ -1419,7 +1421,8 @@ impl Store {
             extras.entry(loan).or_default().push(extra);
         }
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, owner, currency, principal, monthly_rate, months, first_due, system
+            "SELECT id, name, owner, currency, principal, monthly_rate, months, first_due, system,
+                    unpaid_from
              FROM loans WHERE deleted_at IS NULL ORDER BY first_due, name",
         )?;
         stmt.query_map([], |row| {
@@ -1437,6 +1440,7 @@ impl Store {
                 system: parse(row, 8, |s: &str| {
                     LoanSystem::parse(s).ok_or_else(|| format!("unknown loan system {s}"))
                 })?,
+                unpaid_from: row.get(9)?,
             })
         })?
         .collect()
@@ -1470,8 +1474,17 @@ impl Store {
         Ok(())
     }
 
-    /// Creates or replaces a loan (revives a deleted one). Its extra payments are kept
-    /// apart: see `set_loan_extra`.
+    /// Marks a loan as behind from an installment on, or (`None`) up to date.
+    pub fn set_loan_unpaid_from(&self, id: Uuid, number: Option<u32>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE loans SET unpaid_from = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id.to_string(), number, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Creates or replaces a loan (revives a deleted one). Its extra payments and whether
+    /// it's behind are kept apart: see `set_loan_extra` and `set_loan_unpaid_from`.
     pub fn set_loan(&self, l: &Loan) -> Result<()> {
         self.conn.execute(
             "INSERT INTO loans (id, name, owner, currency, principal, monthly_rate, months,
@@ -2901,11 +2914,18 @@ mod tests {
             first_due: "2026-02-10".parse().unwrap(),
             system: LoanSystem::Price,
             extras: Vec::new(),
+            unpaid_from: None,
         };
         store.set_loan(&l).unwrap();
         assert_eq!(store.list_loans().unwrap(), vec![l.clone()]);
         l.system = LoanSystem::Sac;
         store.set_loan(&l).unwrap();
+        assert_eq!(store.list_loans().unwrap(), vec![l.clone()]);
+        // Being behind on it survives editing the loan, until it's caught up with.
+        store.set_loan_unpaid_from(l.id, Some(3)).unwrap();
+        store.set_loan(&l).unwrap();
+        assert_eq!(store.list_loans().unwrap()[0].unpaid_from, Some(3));
+        store.set_loan_unpaid_from(l.id, None).unwrap();
         assert_eq!(store.list_loans().unwrap(), vec![l.clone()]);
         // An extra payment is kept with its loan, survives editing the loan, and is removed.
         let extra = Extra {

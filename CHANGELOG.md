@@ -16,6 +16,11 @@
 - A loan's installment that leaves the bank by automatic debit is no longer due twice (once
   as the installment, once as a charge that repeats).
 
+**Loans and financing**
+- An installment you didn't pay can be said so: it stays owed (in what's still owed and in
+  the net worth) and due today on the calendar, the following ones pile up while you're
+  behind, and "I paid one" catches up. The bank's fine and late interest aren't guessed.
+
 ## [0.9.0]
 
 **Budget**

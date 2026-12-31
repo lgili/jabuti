@@ -97,6 +97,9 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Installments overdue: {n}, since {date}: {amount}. The bank's fine and late interest aren't included.": "Parcelas em atraso: {n}, desde {date}: {amount}. A multa e os juros de mora do banco não estão incluídos.",
+  "I paid one": "Paguei uma",
+  "I didn't pay the last installment": "Não paguei a última parcela",
   "By tag: a limit on what a #tag in your notes adds up to, whatever the category. Each month, or in total for something with an end, like a trip or a renovation.": "Por tag: um limite para o que uma #tag das suas notas soma, seja qual for a categoria. Por mês, ou no total para algo que tem fim, como uma viagem ou uma reforma.",
   "Limit": "Limite",
   "What the limit is for": "A que o limite se refere",
