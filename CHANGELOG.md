@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.10.0]
 
 **Budget**
 - A tag's limit can be for the total instead of each month: everything ever spent under
