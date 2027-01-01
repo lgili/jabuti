@@ -165,24 +165,26 @@ pub fn net_worth(accounts: &[Account]) -> BTreeMap<String, Decimal> {
 
 /// What a card's open cycle adds up to so far (positive: owed): the purchases the bank still
 /// marks as pending, so not yet on a closed bill, from the last purchase it closed up to
-/// `today`. Payments of earlier bills (transfers) are left out and refunds net out. `None`
-/// when the bank marks none as pending: not every bank does.
+/// `today`. Payments of earlier bills (money in, filed as a transfer) are left out and refunds
+/// net out; a purchase stays whatever its category. `None` when the bank marks none as
+/// pending: not every bank does.
 pub fn open_cycle(
     txs: &[Transaction],
     categories: &[Category],
     card: Uuid,
     today: NaiveDate,
 ) -> Option<Decimal> {
-    let transfer = |t: &Transaction| {
-        t.category_id.is_some_and(|id| {
-            categories
-                .iter()
-                .any(|c| c.id == id && c.kind == CategoryKind::Transfer)
-        })
+    let payment = |t: &Transaction| {
+        t.amount > Decimal::ZERO
+            && t.category_id.is_some_and(|id| {
+                categories
+                    .iter()
+                    .any(|c| c.id == id && c.kind == CategoryKind::Transfer)
+            })
     };
     let bought = || {
         txs.iter()
-            .filter(|t| t.account_id == card && t.date <= today && !transfer(t))
+            .filter(|t| t.account_id == card && t.date <= today && !payment(t))
     };
     // A pending row older than the last closed purchase is a leftover, not this cycle.
     let closed = bought().filter(|t| !t.pending).map(|t| t.date).max();
@@ -223,15 +225,16 @@ mod tests {
             tx(card, "2026-10-03", "-10.00", true, None), // a leftover the bank never settled
             tx(card, "2026-12-04", "-99.00", false, None), // on the closed bill
             tx(card, "2026-12-10", "-100.00", true, None),
+            tx(card, "2026-12-11", "-5.00", true, Some(transfers)), // a purchase filed as a transfer
             tx(card, "2026-12-14", "500.00", true, Some(transfers)), // paying the closed bill
-            tx(card, "2026-12-20", "30.00", true, None),             // a refund
-            tx(card, "2027-01-07", "-40.00", true, None),            // a later installment
+            tx(card, "2026-12-20", "30.00", true, None),            // a refund
+            tx(card, "2027-01-07", "-40.00", true, None),           // a later installment
             tx(other, "2026-12-11", "-7.00", true, None),
         ];
         let today = day("2027-01-01");
         assert_eq!(
             open_cycle(&txs, &categories, card, today),
-            Some("70.00".parse().unwrap())
+            Some("75.00".parse().unwrap())
         );
         // A bank that marks nothing as pending gives no open cycle, not a zero.
         assert_eq!(open_cycle(&txs[1..2], &categories, card, today), None);

@@ -56,13 +56,20 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** A credit card drawn as a card: how much of the limit is in use, and the bill to pay. */
+/** A credit card drawn as a card: the bill adding up, the one to pay, and the limit in use. */
 function CardArt({ a, bill, outlook, owner, onOpen }: { a: Account; bill?: CardBill; outlook?: CardOutlook; owner?: string; onOpen: () => void }) {
   const { bg, fg } = brand(a.institution);
   const money = (v: string) => formatMoney(v, a.currency);
   const used = unsigned(a.balance);
   // Number() only for the bar's proportion.
   const share = a.credit_limit ? Math.min(Number(used) / Number(a.credit_limit), 1) : null;
+  const open = outlook?.open_cycle;
+  const head =
+    open != null
+      ? { label: outlook?.next_due ? t("Open bill · around {date}", { date: formatDate(outlook.next_due) }) : t("Open bill"), value: money(open) }
+      : bill
+        ? { label: t("Closed bill · due {date}", { date: formatDate(bill.due_date) }), value: money(bill.total) }
+        : { label: t("No open bill"), value: null };
   return (
     <button
       type="button"
@@ -81,26 +88,19 @@ function CardArt({ a, bill, outlook, owner, onOpen }: { a: Account; bill?: CardB
         <CreditCard className="size-5 shrink-0 opacity-80" aria-hidden />
       </span>
       <span className="space-y-1.5">
-        <span className="flex flex-wrap items-baseline gap-x-1.5">
-          <span className="text-xl font-semibold tabular-nums">{money(used)}</span>
-          <span className="text-xs tabular-nums opacity-80">
-            {a.credit_limit ? t("of {limit} limit", { limit: money(a.credit_limit) }) : t("of the limit in use")}
-          </span>
+        {/* The bill is the headline: it is the number the bank's app shows. */}
+        <span className="block">
+          <span className="block text-xs opacity-80">{head.label}</span>
+          {head.value && <span className="block text-xl font-semibold tabular-nums">{head.value}</span>}
         </span>
+        {open != null && bill && <Row label={t("Closed bill · due {date}", { date: formatDate(bill.due_date) })} value={money(bill.total)} />}
         {share !== null && (
           <span className="block h-1.5 overflow-hidden rounded-full bg-current/20" aria-hidden>
             <span className="block h-full rounded-full bg-current" style={{ width: `${Math.max(share * 100, 2)}%` }} />
           </span>
         )}
-        {/* The bill already closed, to be paid, and the one still adding up. */}
-        {bill && <Row label={t("Closed bill · due {date}", { date: formatDate(bill.due_date) })} value={money(bill.total)} />}
-        {outlook?.open_cycle != null && (
-          <Row
-            label={outlook.next_due ? t("Open bill · around {date}", { date: formatDate(outlook.next_due) }) : t("Open bill")}
-            value={money(outlook.open_cycle)}
-          />
-        )}
-        {!bill && outlook?.open_cycle == null && <span className="block text-xs opacity-90">{t("No open bill")}</span>}
+        {/* Everything owed on the card: the bills and the installments still to come. */}
+        <Row label={t("Limit in use")} value={a.credit_limit ? t("{used} of {limit}", { used: money(used), limit: money(a.credit_limit) }) : money(used)} />
       </span>
     </button>
   );
