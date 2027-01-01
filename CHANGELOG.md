@@ -24,6 +24,11 @@
   bank still marks as pending, whatever their category, with the installments that still
   land on it before it closes. The closed bill, with its due date, and the limit in use
   come under it.
+- The card carries its bank's logo, in the card's own colour like the print on a real one:
+  Nubank, Itaú, Bradesco, Santander, Banco do Brasil, Caixa, Inter, C6, BTG, XP, Sicredi,
+  Banrisul, Original, PicPay, Mercado Pago and PagBank. Other banks keep their name. The
+  logos are trademarks of their banks; `apps/desktop/src/assets/banks/README.md` says where
+  each file comes from.
 - The card says when its open bill closes ("closes in 4 days") and when it should be due.
   Open Finance sends no closing date, so it is read from the card: the day of its past due
   dates, and the line the bank draws between purchases on a closed bill and pending ones. A

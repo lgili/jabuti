@@ -265,4 +265,5 @@ Lose that key and installed apps can no longer update, so keep a backup of it.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Bank logos are trademarks of their banks, used only to identify accounts: see
+[where each comes from](apps/desktop/src/assets/banks/README.md).

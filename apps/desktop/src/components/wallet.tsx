@@ -6,43 +6,48 @@ import { formatDate, formatMoney, isNegative } from "@/lib/format";
 import { t, tName } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-// A bank's colour by a word of its name: the colour only, never its logo.
-const BRANDS: [string, string][] = [
-  ["nubank", "#820ad1"],
-  ["nu pagamentos", "#820ad1"],
-  ["itaú", "#ec7000"],
-  ["itau", "#ec7000"],
-  ["bradesco", "#cc092f"],
-  ["santander", "#d40000"],
-  ["banco do brasil", "#fcec00"],
-  ["caixa", "#005ca9"],
-  ["inter", "#ff7a00"],
-  ["c6", "#242424"],
-  ["btg", "#0b2859"],
-  ["xp", "#1f1f1f"],
-  ["picpay", "#11c76f"],
-  ["mercado pago", "#00a5e0"],
+// Each logo file's address. See assets/banks/README.md for where each comes from.
+const LOGOS = import.meta.glob<string>("../assets/banks/*.svg", { eager: true, query: "?url", import: "default" });
+
+// A bank's colour and logo file by a word of its name.
+const BRANDS: [word: string, colour: string, logo?: string][] = [
+  ["nubank", "#820ad1", "nubank"],
+  ["nu pagamentos", "#820ad1", "nubank"],
+  ["itaú", "#ec7000", "itau"],
+  ["itau", "#ec7000", "itau"],
+  ["bradesco", "#cc092f", "bradesco"],
+  ["santander", "#d40000", "santander"],
+  ["banco do brasil", "#fcec00", "bb"],
+  ["caixa", "#005ca9", "caixa"],
+  ["inter", "#ff7a00", "inter"],
+  ["c6", "#242424", "c6"],
+  ["btg", "#0b2859", "btg"],
+  ["xp", "#1f1f1f", "xp"],
+  ["picpay", "#11c76f", "picpay"],
+  ["mercado pago", "#00a5e0", "mercadopago"],
   ["wise", "#9fe870"],
-  ["pagbank", "#1bb99a"],
-  ["pagseguro", "#1bb99a"],
-  ["sicredi", "#2f7d0c"],
+  ["pagbank", "#1bb99a", "pagseguro"],
+  ["pagseguro", "#1bb99a", "pagseguro"],
+  ["sicredi", "#2f7d0c", "sicredi"],
   ["sicoob", "#003641"],
   ["safra", "#1a2451"],
   ["neon", "#0090d4"],
+  ["banrisul", "#0a4ea0", "banrisul"],
+  ["original", "#00a857", "original"],
 ];
 const NEUTRAL = "#3f3f46";
 
-/** The brand colour and the text colour that reads on it (white or near-black, by contrast). */
-export function brand(institution: string): { bg: string; fg: string } {
+/** The brand colour, the text colour that reads on it (white or near-black, by contrast), and the logo. */
+export function brand(institution: string): { bg: string; fg: string; logo?: string } {
   // Whole words only: "xp" is not in "express".
   const name = ` ${institution.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
-  const bg = BRANDS.find(([word]) => name.includes(` ${word} `))?.[1] ?? NEUTRAL;
+  const [, bg, file] = BRANDS.find(([word]) => name.includes(` ${word} `)) ?? ["", NEUTRAL];
   // WCAG relative luminance; above 0.18 near-black has the better contrast.
   const [r, g, b] = [1, 3, 5].map((i) => {
     const c = parseInt(bg.slice(i, i + 2), 16) / 255;
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   });
-  return { bg, fg: 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? "#111111" : "#ffffff" };
+  return { bg, fg: 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? "#111111" : "#ffffff", logo: file && LOGOS[`../assets/banks/${file}.svg`] };
 }
 
 const unsigned = (amount: string) => amount.replace("-", "");
@@ -58,7 +63,9 @@ function Row({ label, value }: { label: string; value: string }) {
 
 /** A credit card drawn as a card: the bill adding up, the one to pay, and the limit in use. */
 function CardArt({ a, bill, outlook, owner, today, onOpen }: { a: Account; bill?: CardBill; outlook?: CardOutlook; owner?: string; today: string; onOpen: () => void }) {
-  const { bg, fg } = brand(a.institution);
+  const { bg, fg, logo } = brand(a.institution);
+  // The logo as a mask: its shape in the card's text colour, like the print on a card.
+  const mask = logo && `url("${logo}") left center / contain no-repeat`;
   const money = (v: string) => formatMoney(v, a.currency);
   const used = unsigned(a.balance);
   // Number() only for the bar's proportion.
@@ -94,7 +101,11 @@ function CardArt({ a, bill, outlook, owner, today, onOpen }: { a: Account; bill?
       <span className="pointer-events-none absolute -right-16 -bottom-16 size-44 rounded-full bg-current opacity-[0.05]" aria-hidden />
       <span className="flex items-start justify-between gap-3">
         <span className="min-w-0">
-          <span className="block truncate font-semibold">{a.institution}</span>
+          {mask ? (
+            <span role="img" aria-label={a.institution} className="mb-1 block h-8 w-28 bg-current" style={{ mask, WebkitMask: mask }} />
+          ) : (
+            <span className="block truncate font-semibold">{a.institution}</span>
+          )}
           <span className="block truncate text-xs opacity-80">{[tName(a.name), owner].filter(Boolean).join(" · ")}</span>
         </span>
         <CreditCard className="size-5 shrink-0 opacity-80" aria-hidden />
@@ -189,7 +200,8 @@ export function Wallet({
       {cards.length > 0 && (
         <>
           <h2 className={cn(heading, banks.length > 0 && "pt-2")}>{t("Cards")}</h2>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {/* As many as fit at a width where the lines under the bill do not wrap. */}
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3">
             {cards.map((a) => {
               const outlook = outlooks.find((o) => o.account_id === a.id);
               return (
