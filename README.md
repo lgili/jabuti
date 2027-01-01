@@ -12,7 +12,7 @@ Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu co
 ▶️ **[Try it in your browser](https://lgili.github.io/jabuti/demo/)**: the real app with made-up
 data, nothing to install.
 
-[![A tour of the app: home, the calendar with the bank balance day by day, budget, transactions, goals, investments, returns and the stock screener](docs/screenshots/tour.gif)](https://lgili.github.io/jabuti/demo/)
+[![A tour of the app: home with the accounts and the card's open bill, the month, the calendar with the bank balance day by day, budget, transactions, goals, investments, returns and the stock screener](docs/screenshots/tour.gif)](https://lgili.github.io/jabuti/demo/)
 
 <sub>All screenshots use the built-in demo data: fake people, fake balances.</sub>
 
@@ -104,7 +104,7 @@ you own.
 
 ## Phone (iPhone and Android)
 
-<img src="docs/screenshots/phone.gif" width="260" align="right" alt="The phone app: home, transactions, investments and accounts">
+<img src="docs/screenshots/phone.gif" width="260" align="right" alt="The phone app: home, the card's open bill, the month, transactions, investments and accounts">
 
 The phone app syncs straight with your computer over Wi-Fi: no account, no server in
 between. On the computer, Settings → Pair phone shows a QR code; scan it in the phone app
