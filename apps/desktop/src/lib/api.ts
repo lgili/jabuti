@@ -525,6 +525,8 @@ export interface Dashboard {
   /** The last 12 months in `currency`, oldest first. */
   months: MonthSummary[];
   pace: Pace | null;
+  /** How the rest of the month's expected spending splits: already spoken for, and still a choice. */
+  rest: { fixed: string; free: string } | null;
   /** The main currency: the one most of the accounts use. */
   currency: string;
   fact: Fact | null;

@@ -126,6 +126,7 @@ function Progress({ label, dot, bar, value, share, note }: { label: string; dot:
 export function MonthNow({
   months,
   pace,
+  rest,
   budget,
   currency,
   categories,
@@ -134,6 +135,8 @@ export function MonthNow({
 }: {
   months: MonthSummary[];
   pace: Pace | null;
+  /** What is still expected to go out: the fixed bills to come, and what is left for the rest. */
+  rest?: { fixed: string; free: string } | null;
   /** The month's total budget: shown when there is no history to expect from. */
   budget?: string;
   currency: string;
@@ -181,6 +184,19 @@ export function MonthNow({
               note={pace && t("of {amount} expected", { amount: money(pace.forecast_income) })}
             />
           </div>
+          {rest && (
+            <dl className="border-border grid grid-cols-2 gap-4 border-t pt-3">
+              {[
+                [t("Fixed bills still to come"), rest.fixed],
+                [t("Free until the month ends"), rest.free],
+              ].map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-muted-foreground text-xs">{label}</dt>
+                  <dd className="truncate font-semibold tabular-nums">{money(value)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           {pace ? (
             <div className="border-border space-y-1 border-t pt-3">
               <p className="flex items-baseline justify-between gap-3 text-sm">

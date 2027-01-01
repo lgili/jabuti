@@ -229,6 +229,7 @@ export function Overview({
         <MonthNow
           months={data.months}
           pace={data.pace}
+          rest={data.rest}
           budget={data.budget_total[data.currency]}
           currency={data.currency}
           categories={data.categories}

@@ -261,6 +261,21 @@ pub fn upcoming(
     out
 }
 
+/// What is already spoken for up to `end` (positive), in `currency`: the charges that repeat
+/// and the loan installments still to come. A card's bill is not new spending, so it is out.
+pub fn fixed_ahead(events: &[Event], currency: &str, end: NaiveDate) -> Decimal {
+    -events
+        .iter()
+        .filter(|e| {
+            matches!(e.kind, EventKind::Recurring | EventKind::Installment)
+                && e.currency == currency
+                && e.date <= end
+                && e.amount < Decimal::ZERO
+        })
+        .map(|e| e.amount)
+        .sum::<Decimal>()
+}
+
 /// Money out and in per currency. Charges on a card are left out: the bill already has them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Totals {
@@ -362,6 +377,29 @@ mod tests {
     fn d(s: &str) -> Decimal {
         s.parse().unwrap()
     }
+    #[test]
+    fn what_is_fixed_ahead_is_the_repeating_charges_and_installments_of_the_month() {
+        let event = |date: &str, kind, currency: &str, amount: &str| Event {
+            date: day(date),
+            kind,
+            name: "x".into(),
+            account_id: Uuid::nil(),
+            currency: currency.into(),
+            amount: d(amount),
+            on_card: false,
+            estimated: false,
+        };
+        let events = [
+            event("2027-01-10", EventKind::Recurring, "BRL", "-100.00"),
+            event("2027-01-20", EventKind::Installment, "BRL", "-50.00"),
+            event("2027-01-14", EventKind::Bill, "BRL", "-900.00"),
+            event("2027-01-15", EventKind::Income, "BRL", "5000.00"),
+            event("2027-01-12", EventKind::Recurring, "USD", "-7.00"),
+            event("2027-02-02", EventKind::Recurring, "BRL", "-30.00"),
+        ];
+        assert_eq!(fixed_ahead(&events, "BRL", day("2027-01-31")), d("150.00"));
+    }
+
     fn day(s: &str) -> NaiveDate {
         s.parse().unwrap()
     }

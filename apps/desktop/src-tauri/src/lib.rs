@@ -77,6 +77,8 @@ struct Dashboard {
     months: Vec<MonthSummary>,
     /// The running month by today's day against the months before; `None` with no history.
     pace: Option<jabuti_core::flows::Pace>,
+    /// How the rest of the month's expected spending splits; with `pace` only.
+    rest: Option<RestOfMonth>,
     /// The main currency: the one most of the accounts use.
     currency: String,
     /// One headline worth reading first, if any.
@@ -362,6 +364,14 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     calendar.sort_by_key(|e| e.date);
     let calendar_balance = jabuti_core::calendar::projection(&accounts, &calendar, today);
     alerts.extend(jabuti_core::alerts::shortfalls(&calendar_balance));
+    let rest = pace.as_ref().map(|p| {
+        let end = next.pred_opt().unwrap_or(next);
+        let fixed = jabuti_core::calendar::fixed_ahead(&calendar, &currency, end);
+        RestOfMonth {
+            fixed,
+            free: (p.forecast_spending - p.spent - fixed).max(Decimal::ZERO),
+        }
+    });
     let recurring_total = recurring.iter().fold(BTreeMap::new(), |mut m, r| {
         *m.entry(r.currency.clone()).or_insert(Decimal::ZERO) += r.monthly;
         m
@@ -373,6 +383,7 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         flows_month,
         months,
         pace,
+        rest,
         currency,
         fact,
         owners: owners.into_iter().collect(),
@@ -1793,6 +1804,15 @@ fn list_backups(dir: &Path) -> Result<Vec<PathBuf>, String> {
         .collect();
     copies.sort_by(|a, b| b.cmp(a));
     Ok(copies)
+}
+
+/// What is still expected to go out this month, split in two (main currency).
+#[derive(Serialize)]
+struct RestOfMonth {
+    /// Already spoken for: the charges that repeat and the loan installments still to come.
+    fixed: Decimal,
+    /// The rest of what is expected, which is still a choice; zero when `fixed` takes it all.
+    free: Decimal,
 }
 
 #[derive(Serialize)]

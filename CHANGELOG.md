@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+**Home**
+- The month card splits what is still expected to go out: the fixed bills to come (charges
+  that repeat and loan installments, from the calendar) and what is left for everything else
+  until the month ends.
+
 **Cards**
 - You can say which day a card's bill closes on (Accounts, under the card). The bank does not
   send it, and a card used rarely only lets the app estimate it; with your day, "closes in N
