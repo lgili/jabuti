@@ -277,6 +277,12 @@ pub fn fixed_ahead(events: &[Event], currency: &str, end: NaiveDate) -> Decimal 
         .abs() // not a negation: with nothing ahead that would be "-0"
 }
 
+/// `amount` spread over the days from `today` to `end`, both counted (at least one day).
+pub fn per_day(amount: Decimal, today: NaiveDate, end: NaiveDate) -> Decimal {
+    let days = (end - today).num_days().max(0) + 1;
+    (amount / Decimal::from(days)).round_dp(2)
+}
+
 /// Money out and in per currency. Charges on a card are left out: the bill already has them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Totals {
@@ -399,6 +405,15 @@ mod tests {
             event("2027-02-02", EventKind::Recurring, "BRL", "-30.00"),
         ];
         assert_eq!(fixed_ahead(&events, "BRL", day("2027-01-31")), d("150.00"));
+        // What is free, a day: today and the last day both count.
+        assert_eq!(
+            per_day(d("310"), day("2027-01-01"), day("2027-01-31")),
+            d("10")
+        );
+        assert_eq!(
+            per_day(d("310"), day("2027-01-31"), day("2027-01-31")),
+            d("310")
+        );
         // Nothing ahead is a plain zero, not "-0".
         assert_eq!(fixed_ahead(&[], "BRL", day("2027-01-31")).to_string(), "0");
     }

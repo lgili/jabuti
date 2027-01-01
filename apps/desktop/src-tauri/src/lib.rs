@@ -376,9 +376,11 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     let rest = pace.as_ref().map(|p| {
         let end = next.pred_opt().unwrap_or(next);
         let fixed = jabuti_core::calendar::fixed_ahead(&calendar, &currency, end);
+        let free = (p.forecast_spending - p.spent - fixed).max(Decimal::ZERO);
         RestOfMonth {
             fixed,
-            free: (p.forecast_spending - p.spent - fixed).max(Decimal::ZERO),
+            free,
+            per_day: jabuti_core::calendar::per_day(free, today, end),
         }
     });
     let recurring_total = recurring.iter().fold(BTreeMap::new(), |mut m, r| {
@@ -1874,6 +1876,8 @@ struct RestOfMonth {
     fixed: Decimal,
     /// The rest of what is expected, which is still a choice; zero when `fixed` takes it all.
     free: Decimal,
+    /// `free` spread over the days left in the month, today included.
+    per_day: Decimal,
 }
 
 #[derive(Serialize)]

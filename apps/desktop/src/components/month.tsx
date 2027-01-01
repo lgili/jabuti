@@ -136,7 +136,7 @@ export function MonthNow({
   months: MonthSummary[];
   pace: Pace | null;
   /** What is still expected to go out: the fixed bills to come, and what is left for the rest. */
-  rest?: { fixed: string; free: string } | null;
+  rest?: { fixed: string; free: string; per_day: string } | null;
   /** The month's total budget: shown when there is no history to expect from. */
   budget?: string;
   currency: string;
@@ -187,12 +187,13 @@ export function MonthNow({
           {rest && (
             <dl className="border-border grid grid-cols-2 gap-4 border-t pt-3">
               {[
-                [t("Fixed bills still to come"), rest.fixed],
-                [t("Free until the month ends"), rest.free],
-              ].map(([label, value]) => (
+                [t("Fixed bills still to come"), rest.fixed, ""],
+                [t("Free until the month ends"), rest.free, Number(rest.free) > 0 ? t("{amount} a day", { amount: money(rest.per_day) }) : ""],
+              ].map(([label, value, note]) => (
                 <div key={label} className="min-w-0">
                   <dt className="text-muted-foreground text-xs">{label}</dt>
                   <dd className="truncate font-semibold tabular-nums">{money(value)}</dd>
+                  {note && <dd className="text-muted-foreground truncate text-xs tabular-nums">{note}</dd>}
                 </div>
               ))}
             </dl>

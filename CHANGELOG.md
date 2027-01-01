@@ -9,6 +9,7 @@
 - The month card splits what is still expected to go out: the fixed bills to come (charges
   that repeat and loan installments, from the calendar) and what is left for everything else
   until the month ends.
+- Next to what is free until the month ends, what that is a day.
 
 **Month**
 - Per person: with accounts of two or more people in view, what went out and came in for each

@@ -539,7 +539,7 @@ export interface Dashboard {
   months: MonthSummary[];
   pace: Pace | null;
   /** How the rest of the month's expected spending splits: already spoken for, and still a choice. */
-  rest: { fixed: string; free: string } | null;
+  rest: { fixed: string; free: string; per_day: string } | null;
   /** `months` added up, with each category's total and what it takes a month. */
   year: YearSummary | null;
   /** Each person's months (owner null: the shared accounts); empty unless everyone is in view. */
