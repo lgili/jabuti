@@ -97,6 +97,9 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "{category} per month": "{category} por mês",
+  "{month}: {amount}": "{month}: {amount}",
+  "Show all ({n})": "Ver todos ({n})",
   "By day {day} you have usually spent {usual}. This month is about the same.": "Até o dia {day} você costuma ter gasto {usual}. Este mês está parecido.",
   "By day {day} you have usually spent {usual}. This month: {amount} more.": "Até o dia {day} você costuma ter gasto {usual}. Neste mês: {amount} a mais.",
   "By day {day} you have usually spent {usual}. This month: {amount} less.": "Até o dia {day} você costuma ter gasto {usual}. Neste mês: {amount} a menos.",

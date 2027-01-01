@@ -49,6 +49,14 @@ export async function invoke<T>(cmd: string, args?: Args): Promise<T> {
         return d.dashboard[owner] ?? d.dashboard[""];
       case "search_transactions":
         return transactions(args?.filter as Record<string, string>);
+      case "category_detail":
+        // A month with nothing in the category was not dumped: keep the year's chart.
+        return (
+          d.category_detail[`${owner}|${args?.category}|${args?.month}`] ?? {
+            months: Object.entries(d.category_detail).find(([k]) => k.startsWith(`${owner}|${args?.category}|`))?.[1].months ?? [],
+            payees: [],
+          }
+        );
       case "unfiled":
         return d.unfiled?.[owner] ?? d.unfiled?.[""] ?? [];
       case "investment_report":

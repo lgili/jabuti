@@ -295,16 +295,7 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         .transactions_between(flows_month, month)
         .map_err(err)?;
     last_month.retain(|t| accounts.iter().any(|a| a.id == t.account_id));
-    // The main currency: the one most of the accounts use.
-    let mut by_currency: BTreeMap<&str, usize> = BTreeMap::new();
-    for a in &accounts {
-        *by_currency.entry(a.currency.as_str()).or_default() += 1;
-    }
-    let currency = by_currency
-        .into_iter()
-        .max_by_key(|(_, n)| *n)
-        .map_or("BRL", |(c, _)| c)
-        .to_owned();
+    let currency = main_currency(&accounts);
     let flows = Some(month_flows(&last_month, &categories, &currency))
         .filter(|f| !f.income.is_empty() || !f.spending.is_empty());
     // 12 months to show, plus the 3 before them that the first one is compared with.
@@ -821,6 +812,57 @@ fn search_transactions(
     let mut all = store.transaction_rows().map_err(err)?;
     all.retain(|r| belongs(&owners, r.transaction.account_id, filter.owner.as_deref()));
     Ok(filter_transactions(all, &filter))
+}
+
+/// The main currency: the one most of the accounts use.
+fn main_currency(accounts: &[Account]) -> String {
+    let mut by_currency: BTreeMap<&str, usize> = BTreeMap::new();
+    for a in accounts {
+        *by_currency.entry(a.currency.as_str()).or_default() += 1;
+    }
+    by_currency
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .map_or("BRL", |(c, _)| c)
+        .to_owned()
+}
+
+/// One category over the last 12 months and who its money went to in `month` ("YYYY-MM"),
+/// in the main currency, like the Month page.
+#[tauri::command]
+fn category_detail(
+    db: State<'_, Db>,
+    owner: Option<String>,
+    category: Uuid,
+    month: String,
+) -> Result<jabuti_core::flows::CategoryDetail, String> {
+    let month = NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d")
+        .map_err(|_| "month must be YYYY-MM")?;
+    let store = db.0.lock().map_err(err)?;
+    let today = Local::now().date_naive();
+    let last = today.with_day(1).unwrap_or(today);
+    let next = last.checked_add_months(Months::new(1)).unwrap_or(last);
+    let owners = store.account_owners().map_err(err)?;
+    let mut accounts = store.list_accounts().map_err(err)?;
+    accounts.retain(|a| belongs(&owners, a.id, owner.as_deref()));
+    let currency = main_currency(&accounts);
+    let income = store
+        .list_categories()
+        .map_err(err)?
+        .iter()
+        .any(|c| c.id == category && c.kind == CategoryKind::Income);
+    let from = last.checked_sub_months(Months::new(11)).unwrap_or(last);
+    let mut txs = store
+        .transactions_between(from.min(month), next)
+        .map_err(err)?;
+    txs.retain(|t| {
+        t.category_id == Some(category)
+            && t.currency == currency
+            && accounts.iter().any(|a| a.id == t.account_id)
+    });
+    Ok(jabuti_core::flows::category_detail(
+        &txs, income, month, last, 12,
+    ))
 }
 
 /// What is left to file, grouped by who it was paid to or came from.
@@ -2047,6 +2089,7 @@ pub fn run() {
             set_account_owner,
             search_transactions,
             unfiled,
+            category_detail,
             confirm_category,
             set_note,
             backup_info,
@@ -2216,7 +2259,7 @@ mod tests {
         let key = |o: &Option<String>| o.clone().unwrap_or_default();
         let (mut dash, mut txs, mut reports, mut plans, mut sheets) =
             (Map::new(), Map::new(), Map::new(), Map::new(), Map::new());
-        let mut left = Map::new();
+        let (mut left, mut details) = (Map::new(), Map::new());
         for o in &owners {
             dash.insert(key(o), v(dashboard(app.state(), o.clone())));
             let filter = TransactionFilter {
@@ -2237,6 +2280,24 @@ mod tests {
             }
             txs.insert(key(o), page);
             left.insert(key(o), v(unfiled(app.state(), o.clone())));
+            // Every category of every month the Month page can open.
+            let board = dash[&key(o)].clone();
+            for m in board["months"].as_array().unwrap() {
+                let month = m["month"].as_str().unwrap()[..7].to_owned();
+                for line in m["categories"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .chain(m["sources"].as_array().into_iter().flatten())
+                {
+                    let Some(id) = line["category_id"].as_str() else {
+                        continue;
+                    };
+                    let detail =
+                        category_detail(app.state(), o.clone(), id.parse().unwrap(), month.clone());
+                    details.insert(format!("{}|{id}|{month}", key(o)), v(detail));
+                }
+            }
             let report = v(b3::investment_report(app.state(), o.clone(), None));
             let years: Vec<i32> = serde_json::from_value(report["years"].clone()).unwrap();
             for y in years {
@@ -2280,6 +2341,7 @@ mod tests {
             "dashboard": dash,
             "search_transactions": txs,
             "unfiled": left,
+            "category_detail": details,
             "investment_report": reports,
             "contribution_plan": plans,
             "tax_sheet": sheets,

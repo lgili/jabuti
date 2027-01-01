@@ -440,6 +440,14 @@ export interface MonthSummary {
   categories: CategoryLine[];
 }
 
+/** A category over the year and inside one month. */
+export interface CategoryDetail {
+  /** Oldest first; `month` is the first day of each. */
+  months: { month: string; amount: string }[];
+  /** Who the money went to (or came from) in the chosen month, the largest first. */
+  payees: { name: string; pattern: string | null; count: number; amount: string }[];
+}
+
 /** The running month by today's day, against the same days of the three months before. */
 export interface Pace {
   day: number;
@@ -789,6 +797,8 @@ export const api = {
   addRule: (pattern: string, categoryId: string, applyToPast = false) =>
     invoke<number>("add_rule", { pattern, categoryId, applyToPast }),
   searchTransactions: (filter: TransactionFilter) => invoke<TransactionPage>("search_transactions", { filter }),
+  categoryDetail: (owner: string | null, category: string, month: string) =>
+    invoke<CategoryDetail>("category_detail", { owner, category, month }),
   unfiled: (owner: string | null) => invoke<Unfiled[]>("unfiled", { owner }),
   confirmCategory: (transactionId: string) => invoke<void>("confirm_category", { transactionId }),
   setNote: (transactionId: string, note: string | null) => invoke<void>("set_note", { transactionId, note }),

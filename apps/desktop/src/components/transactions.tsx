@@ -3,6 +3,7 @@ import { type FormEvent, Fragment, useEffect, useState } from "react";
 
 import { Amount } from "@/components/amount";
 import { CategorySelect } from "@/components/category-select";
+import { CategorySummary } from "@/components/category-summary";
 import { RuleOffer } from "@/components/rule-offer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -62,6 +63,7 @@ export function Transactions({
   accounts,
   categories,
   owner,
+  currency,
   onChanged,
   onError,
   initial,
@@ -69,6 +71,8 @@ export function Transactions({
   accounts: Account[];
   categories: Category[];
   owner: string | null;
+  /** The main currency, the one the Month page adds up. */
+  currency: string;
   onChanged: () => void;
   onError: (e: string) => void;
   /** The filter to open with (a category of one month, from the Month page). */
@@ -118,9 +122,22 @@ export function Transactions({
       .catch((e) => onError(String(e)));
 
   const filtering = Boolean(query || filter.account_id || filter.category || filter.review || filter.month);
+  // A category of one month (from the Month page) opens with its summary.
+  const summarized = filter.month && filter.category ? categoryById.get(filter.category) : undefined;
 
   return (
     <section className="space-y-3">
+      {summarized && filter.month && (
+        <CategorySummary
+          owner={owner}
+          category={summarized}
+          month={filter.month}
+          currency={currency}
+          refresh={categories}
+          onMonth={(month) => setFilter((f) => ({ ...f, month }))}
+          onPayee={setQuery}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative max-sm:w-full sm:mr-auto">
           <Search className="text-muted-foreground absolute top-2 left-2.5 size-4" />

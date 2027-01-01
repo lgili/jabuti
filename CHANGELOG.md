@@ -12,6 +12,9 @@
 - The running month says how it compares so far: what had usually gone out by today's day
   (the average of the three months before) and how much more or less went out this time, and
   where the month ends if the rest of it goes as usual.
+- A category opens with its summary before its transactions: the year month by month (a tap
+  on a bar changes the month) and who the money went to in that month, how many times and
+  how much. A tap on a payee searches for them in the list below.
 
 **Filing**
 - Transactions with no category are filed one payee at a time: Transactions shows how many

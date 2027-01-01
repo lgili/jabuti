@@ -105,6 +105,88 @@ pub struct MonthSummary {
     pub categories: Vec<CategoryLine>,
 }
 
+/// One category in one month.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CategoryMonth {
+    /// First day of the month.
+    pub month: NaiveDate,
+    /// What it took (or brought, for income), refunds netted out; never below zero.
+    pub amount: Decimal,
+}
+
+/// Who a category's money went to (or came from) in a month.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Payee {
+    /// The newest description, as the bank wrote it.
+    pub name: String,
+    /// Words that find all of theirs; `None` when the description names nobody.
+    pub pattern: Option<String>,
+    pub count: usize,
+    pub amount: Decimal,
+}
+
+/// A category over the year and inside one month.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CategoryDetail {
+    /// Oldest first, up to `count` months ending at `last`, from the first with anything in it
+    /// (or from `month`, if that comes earlier).
+    pub months: Vec<CategoryMonth>,
+    /// The payees of `month`, the largest first.
+    pub payees: Vec<Payee>,
+}
+
+/// `txs`: the category's transactions in one currency. `income`: whether money in is what
+/// counts (else money out). `month` and `last` are first days of months.
+pub fn category_detail(
+    txs: &[Transaction],
+    income: bool,
+    month: NaiveDate,
+    last: NaiveDate,
+    count: u32,
+) -> CategoryDetail {
+    let signed = |t: &Transaction| if income { t.amount } else { -t.amount };
+    let same =
+        |t: &Transaction, m: NaiveDate| (t.date.year(), t.date.month()) == (m.year(), m.month());
+    let months: Vec<CategoryMonth> = (0..count)
+        .rev()
+        .filter_map(|back| last.checked_sub_months(Months::new(back)))
+        .map(|m| CategoryMonth {
+            month: m,
+            amount: txs
+                .iter()
+                .filter(|t| same(t, m))
+                .map(signed)
+                .sum::<Decimal>()
+                .max(Decimal::ZERO),
+        })
+        .skip_while(|m| m.amount.is_zero() && m.month < month)
+        .collect();
+    let mut payees: Vec<Payee> = Vec::new();
+    // Newest first, so a payee is named by its latest description.
+    let mut of_month: Vec<&Transaction> = txs.iter().filter(|t| same(t, month)).collect();
+    of_month.sort_by_key(|t| std::cmp::Reverse(t.date));
+    for t in of_month {
+        let pattern = crate::categories::suggest_pattern(&t.description);
+        let found = payees.iter().position(|p| match &pattern {
+            Some(_) => p.pattern == pattern,
+            None => p.pattern.is_none() && p.name == t.description,
+        });
+        let at = found.unwrap_or_else(|| {
+            payees.push(Payee {
+                name: t.description.clone(),
+                pattern,
+                count: 0,
+                amount: Decimal::ZERO,
+            });
+            payees.len() - 1
+        });
+        payees[at].count += 1;
+        payees[at].amount += signed(t);
+    }
+    payees.sort_by_key(|p| std::cmp::Reverse(p.amount));
+    CategoryDetail { months, payees }
+}
+
 /// The running month by today's day, against the same days of the months before it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Pace {
@@ -321,6 +403,46 @@ mod tests {
         ];
         let got = months(&txs, &cats, "BRL", "2026-12-01".parse().unwrap(), 12);
         let dec = |s: &str| -> Decimal { s.parse().unwrap() };
+
+        // Groceries over the year, and who they went to in December.
+        let groceries: Vec<Transaction> = [
+            ("2026-10-09", "Mercado Bom 01", "-1000"),
+            ("2026-12-03", "Mercado Bom 01", "-700"),
+            ("2026-12-09", "MERCADO BOM 02", "-900"),
+            ("2026-12-12", "Mercado Bom 01", "100"), // a refund
+            ("2026-12-15", "Feira", "-50"),
+        ]
+        .into_iter()
+        .map(|(date, description, amount)| Transaction {
+            description: description.into(),
+            ..tx(date, "groceries", amount)
+        })
+        .collect();
+        let dec_1 = "2026-12-01".parse().unwrap();
+        let detail = category_detail(&groceries, false, dec_1, dec_1, 12);
+        let series: Vec<(String, Decimal)> = detail
+            .months
+            .iter()
+            .map(|m| (m.month.to_string(), m.amount))
+            .collect();
+        assert_eq!(
+            series,
+            [
+                ("2026-10-01".to_owned(), dec("1000")),
+                ("2026-11-01".to_owned(), dec("0")),
+                ("2026-12-01".to_owned(), dec("1550")),
+            ]
+        );
+        let payees: Vec<(&str, usize, Decimal)> = detail
+            .payees
+            .iter()
+            .map(|p| (p.name.as_str(), p.count, p.amount))
+            .collect();
+        assert_eq!(
+            payees,
+            [("Mercado Bom 01", 3, dec("1500")), ("Feira", 1, dec("50"))]
+        );
+        assert_eq!(detail.payees[0].pattern.as_deref(), Some("mercado bom"));
 
         // On the 10th of December: 1500 out so far, against 1000 and 1400 by the 10th before.
         let p = pace(&txs, &cats, "BRL", "2026-12-10".parse().unwrap()).unwrap();
