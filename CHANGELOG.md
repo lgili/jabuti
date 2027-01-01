@@ -7,6 +7,12 @@
   that repeat and loan installments, from the calendar) and what is left for everything else
   until the month ends.
 
+**Month**
+- Per person: with accounts of two or more people in view, what went out and came in for each
+  of them (and for the shared accounts) in the month picked.
+- The last 12 months added up: what came in, went out and was left, and each category's total
+  with what it takes a month. A tap opens the category's transactions.
+
 **Cards**
 - You can say which day a card's bill closes on (Accounts, under the card). The bank does not
   send it, and a card used rarely only lets the app estimate it; with your day, "closes in N

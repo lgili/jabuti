@@ -105,6 +105,58 @@ pub struct MonthSummary {
     pub categories: Vec<CategoryLine>,
 }
 
+/// Several months added up: what came in, went out and was left, and each category's total.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct YearSummary {
+    /// How many months it adds up.
+    pub months: usize,
+    pub income: Decimal,
+    pub spending: Decimal,
+    pub left: Decimal,
+    /// Spending per category, largest first.
+    pub categories: Vec<YearLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct YearLine {
+    /// `None`: uncategorized.
+    pub category_id: Option<Uuid>,
+    pub amount: Decimal,
+    /// `amount` over the number of months.
+    pub monthly: Decimal,
+}
+
+/// `None` with fewer than two months: one month is already the Month page itself.
+pub fn year_summary(months: &[MonthSummary]) -> Option<YearSummary> {
+    if months.len() < 2 {
+        return None;
+    }
+    let count = Decimal::from(months.len());
+    let mut by: BTreeMap<Option<Uuid>, Decimal> = BTreeMap::new();
+    for line in months.iter().flat_map(|m| &m.categories) {
+        *by.entry(line.category_id).or_default() += line.amount;
+    }
+    let mut categories: Vec<YearLine> = by
+        .into_iter()
+        .map(|(category_id, amount)| YearLine {
+            category_id,
+            amount,
+            monthly: (amount / count).round_dp(2),
+        })
+        .collect();
+    categories.sort_by_key(|l| std::cmp::Reverse(l.amount));
+    let (income, spending) = months.iter().fold((Decimal::ZERO, Decimal::ZERO), |t, m| {
+        (t.0 + m.income, t.1 + m.spending)
+    });
+    Some(YearSummary {
+        months: months.len(),
+        income,
+        spending,
+        left: income - spending,
+        categories,
+    })
+}
+
 /// One category in one month.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CategoryMonth {
@@ -403,6 +455,26 @@ mod tests {
         ];
         let got = months(&txs, &cats, "BRL", "2026-12-01".parse().unwrap(), 12);
         let dec = |s: &str| -> Decimal { s.parse().unwrap() };
+
+        // The three months added up, with each category's total and what it takes a month.
+        let year = year_summary(&got).unwrap();
+        assert_eq!(
+            (year.months, year.income, year.spending, year.left),
+            (3, dec("16000"), dec("4200"), dec("11800"))
+        );
+        let lines: Vec<(Option<Uuid>, Decimal, Decimal)> = year
+            .categories
+            .iter()
+            .map(|l| (l.category_id, l.amount, l.monthly))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                (id("groceries"), dec("3900"), dec("1300")),
+                (id("restaurants"), dec("300"), dec("100")),
+            ]
+        );
+        assert_eq!(year_summary(&got[..1]), None);
 
         // Groceries over the year, and who they went to in December.
         let groceries: Vec<Transaction> = [

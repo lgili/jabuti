@@ -62,7 +62,7 @@ export function MonthPage({ data, onOpen }: Props & { onOpen: (filter: Transacti
           {t("Connect a bank or import a statement and each month shows here.")}
         </Empty>
       ) : (
-        <Month months={data.months} pace={data.pace} currency={data.currency} categories={data.categories} onOpen={onOpen} />
+        <Month months={data.months} pace={data.pace} year={data.year} people={data.by_person} currency={data.currency} categories={data.categories} onOpen={onOpen} />
       )}
     </div>
   );

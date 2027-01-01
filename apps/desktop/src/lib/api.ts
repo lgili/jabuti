@@ -432,6 +432,19 @@ export interface CategoryLine {
   over: string | null;
 }
 
+export interface YearSummary {
+  months: number;
+  income: string;
+  spending: string;
+  left: string;
+  categories: { category_id: string | null; amount: string; monthly: string }[];
+}
+
+export interface PersonMonths {
+  owner: string | null;
+  months: { month: string; income: string; spending: string }[];
+}
+
 export interface MonthSummary {
   /** First day of the month. */
   month: string;
@@ -527,6 +540,10 @@ export interface Dashboard {
   pace: Pace | null;
   /** How the rest of the month's expected spending splits: already spoken for, and still a choice. */
   rest: { fixed: string; free: string } | null;
+  /** `months` added up, with each category's total and what it takes a month. */
+  year: YearSummary | null;
+  /** Each person's months (owner null: the shared accounts); empty unless everyone is in view. */
+  by_person: PersonMonths[];
   /** The main currency: the one most of the accounts use. */
   currency: string;
   fact: Fact | null;

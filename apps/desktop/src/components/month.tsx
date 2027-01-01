@@ -4,7 +4,7 @@ import { type ReactNode, useState } from "react";
 import { CategoryIcon } from "@/components/category-icon";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import type { Category, MonthSummary, Pace, TransactionFilter } from "@/lib/api";
+import type { Category, MonthSummary, Pace, PersonMonths, TransactionFilter, YearSummary } from "@/lib/api";
 import { formatMoney, isNegative } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -50,7 +50,7 @@ export function Line({ category, name, amount, share, bar, note, warn, onOpen }:
   );
 }
 
-function Totals({ m, money, inNote, outNote }: { m: MonthSummary; money: (v: string) => string; inNote?: ReactNode; outNote?: ReactNode }) {
+function Totals({ m, money, inNote, outNote }: { m: Pick<MonthSummary, "income" | "spending" | "left">; money: (v: string) => string; inNote?: ReactNode; outNote?: ReactNode }) {
   return (
     <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-3">
       <Tile label={t("Came in")} dot="bg-chart-1" value={money(m.income)}>
@@ -243,7 +243,7 @@ export function MonthNow({
 }
 
 /** What came in, what went out and what was left in a month, with the last 12 to pick from. */
-export function Month({ months, pace, currency, categories, onOpen }: { months: MonthSummary[]; pace: Pace | null; currency: string; categories: Category[]; onOpen: (filter: TransactionFilter) => void }) {
+export function Month({ months, pace, year, people = [], currency, categories, onOpen }: { months: MonthSummary[]; pace: Pace | null; year?: YearSummary | null; people?: PersonMonths[]; currency: string; categories: Category[]; onOpen: (filter: TransactionFilter) => void }) {
   const [at, setAt] = useState(months.length - 1);
   const i = Math.min(at, months.length - 1);
   const m = months[i];
@@ -266,6 +266,12 @@ export function Month({ months, pace, currency, categories, onOpen }: { months: 
   const label = (id: string | null) => (id ? t(category.get(id)?.name ?? "Uncategorized") : t("Uncategorized"));
   const most = Math.max(...m.categories.map((c) => Number(c.amount)), 1);
   const mostIn = Math.max(...m.sources.map((c) => Number(c.amount)), 1);
+  // Who the month's money belongs to: one row per person with anything in it.
+  const shares = people.flatMap((p) => p.months.filter((x) => x.month === m.month).map((x) => ({ owner: p.owner, ...x })));
+  const mostOut = Math.max(...shares.map((x) => Number(x.spending)), 1);
+  const [wholeYear, setWholeYear] = useState(false);
+  const yearLines = year ? (wholeYear ? year.categories : year.categories.slice(0, 8)) : [];
+  const mostYear = Math.max(...yearLines.map((c) => Number(c.amount)), 1);
 
   return (
     <div className="space-y-6">
@@ -325,6 +331,28 @@ export function Month({ months, pace, currency, categories, onOpen }: { months: 
           </div>
         </CardContent>
       </Card>
+
+      {shares.length > 1 && (
+        <Card className="gap-0 py-0">
+          <h2 className="px-5 py-4 font-semibold">{t("Per person")}</h2>
+          <div className="divide-y border-t">
+            {shares.map((x) => (
+              <div key={x.owner ?? ""} className="space-y-1.5 px-5 py-3 text-sm">
+                <p className="flex items-baseline justify-between gap-3">
+                  <span className="truncate font-medium">{x.owner ?? t("Shared")}</span>
+                  <span className="shrink-0 tabular-nums">{money(x.spending)}</span>
+                </p>
+                <span className="bg-muted block h-1.5 overflow-hidden rounded-full" aria-hidden>
+                  <span className="bg-chart-2 block h-full rounded-full" style={{ width: `${Math.max((Number(x.spending) / mostOut) * 100, 2)}%` }} />
+                </span>
+                <p className="text-muted-foreground text-xs tabular-nums">
+                  {t("Came in")}: {money(x.income)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card className="gap-0 py-0">
@@ -391,6 +419,36 @@ export function Month({ months, pace, currency, categories, onOpen }: { months: 
           )}
         </Card>
       </div>
+
+      {year && (
+        <Card className="gap-0 py-0">
+          <div className="space-y-4 px-5 py-4">
+            <h2 className="font-semibold">{t("The last {n} months", { n: year.months })}</h2>
+            <Totals m={year} money={money} />
+          </div>
+          <div className="divide-y border-t">
+            {yearLines.map((c) => (
+              <Line
+                key={c.category_id ?? "none"}
+                category={c.category_id ? category.get(c.category_id) : undefined}
+                name={label(c.category_id)}
+                amount={money(c.amount)}
+                share={Number(c.amount) / mostYear}
+                bar="bg-chart-2"
+                note={t("{amount} a month", { amount: money(c.monthly) })}
+                onOpen={() => onOpen({ category: c.category_id ?? "none" })}
+              />
+            ))}
+            {year.categories.length > 8 && !wholeYear && (
+              <div className="px-5 py-2">
+                <Button variant="ghost" size="sm" className="max-md:h-11" onClick={() => setWholeYear(true)}>
+                  {t("Show all ({n})", { n: year.categories.length })}
+                </Button>
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

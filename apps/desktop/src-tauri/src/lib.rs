@@ -79,6 +79,11 @@ struct Dashboard {
     pace: Option<jabuti_core::flows::Pace>,
     /// How the rest of the month's expected spending splits; with `pace` only.
     rest: Option<RestOfMonth>,
+    /// `months` added up, with each category's total.
+    year: Option<jabuti_core::flows::YearSummary>,
+    /// Each person's months beside the household's: only when everyone is in view and the
+    /// money is split between two or more owners.
+    by_person: Vec<PersonMonths>,
     /// The main currency: the one most of the accounts use.
     currency: String,
     /// One headline worth reading first, if any.
@@ -310,6 +315,10 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     year.retain(|t| accounts.iter().any(|a| a.id == t.account_id));
     let months = jabuti_core::flows::months(&year, &categories, &currency, month, 12);
     let pace = jabuti_core::flows::pace(&year, &categories, &currency, today);
+    let by_person = match view {
+        None => months_by_person(&year, &owners, &categories, &currency, month),
+        Some(_) => Vec::new(),
+    };
     let fact = pick_fact(
         &recurring,
         &this_month,
@@ -381,9 +390,11 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         repeats: repeats(&store, &connections),
         flows,
         flows_month,
+        year: jabuti_core::flows::year_summary(&months),
         months,
         pace,
         rest,
+        by_person,
         currency,
         fact,
         owners: owners.into_iter().collect(),
@@ -1806,6 +1817,56 @@ fn list_backups(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(copies)
 }
 
+/// The months of one person's accounts, or of the shared ones (`owner: None`).
+#[derive(Serialize)]
+struct PersonMonths {
+    owner: Option<String>,
+    months: Vec<PersonMonth>,
+}
+
+#[derive(Serialize)]
+struct PersonMonth {
+    /// First day of the month.
+    month: NaiveDate,
+    income: Decimal,
+    spending: Decimal,
+}
+
+/// `year` split by who owns each account, people first and the shared accounts last; empty
+/// when it all belongs to one owner.
+fn months_by_person(
+    year: &[Transaction],
+    owners: &HashMap<Uuid, String>,
+    categories: &[Category],
+    currency: &str,
+    month: NaiveDate,
+) -> Vec<PersonMonths> {
+    let mut groups: BTreeMap<Option<&str>, Vec<Transaction>> = BTreeMap::new();
+    for t in year {
+        let owner = owners.get(&t.account_id).map(String::as_str);
+        groups.entry(owner).or_default().push(t.clone());
+    }
+    if groups.len() < 2 {
+        return Vec::new();
+    }
+    let mut out: Vec<PersonMonths> = groups
+        .into_iter()
+        .map(|(owner, txs)| PersonMonths {
+            owner: owner.map(str::to_owned),
+            months: jabuti_core::flows::months(&txs, categories, currency, month, 12)
+                .into_iter()
+                .map(|m| PersonMonth {
+                    month: m.month,
+                    income: m.income,
+                    spending: m.spending,
+                })
+                .collect(),
+        })
+        .collect();
+    out.sort_by_key(|p| p.owner.is_none());
+    out
+}
+
 /// What is still expected to go out this month, split in two (main currency).
 #[derive(Serialize)]
 struct RestOfMonth {
@@ -2681,6 +2742,59 @@ mod tests {
                 .tag_spending
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn the_months_split_by_who_owns_each_account() {
+        let (ana, bia, joint) = (
+            jabuti_core::new_id(),
+            jabuti_core::new_id(),
+            jabuti_core::new_id(),
+        );
+        let tx = |account_id, date: &str, amount: &str| Transaction {
+            id: jabuti_core::new_id(),
+            account_id,
+            date: date.parse().unwrap(),
+            description: "x".into(),
+            amount: amount.parse().unwrap(),
+            currency: "BRL".into(),
+            pending: false,
+            category_id: None,
+            provider_category: None,
+            counterpart: None,
+            installment: None,
+        };
+        let year = vec![
+            tx(joint, "2027-01-02", "-10.00"),
+            tx(ana, "2027-01-03", "-30.00"),
+            tx(ana, "2027-01-04", "100.00"),
+            tx(bia, "2027-01-05", "-7.00"),
+        ];
+        let owners: HashMap<Uuid, String> =
+            [(ana, "Ana".to_owned()), (bia, "Bia".to_owned())].into();
+        let month = "2027-01-01".parse().unwrap();
+        let split = months_by_person(&year, &owners, &[], "BRL", month);
+        let seen: Vec<(Option<&str>, String, String)> = split
+            .iter()
+            .map(|p| {
+                let m = p.months.last().unwrap();
+                (
+                    p.owner.as_deref(),
+                    m.income.to_string(),
+                    m.spending.to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                (Some("Ana"), "100.00".into(), "30.00".into()),
+                (Some("Bia"), "0".into(), "7.00".into()),
+                (None, "0".into(), "10.00".into()),
+            ]
+        );
+        // All of one owner: nothing to put side by side.
+        assert!(months_by_person(&year[1..3], &owners, &[], "BRL", month).is_empty());
     }
 
     #[test]
