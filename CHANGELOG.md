@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+**Cards**
+- You can say which day a card's bill closes on (Accounts, under the card). The bank does not
+  send it, and a card used rarely only lets the app estimate it; with your day, "closes in N
+  days" and the open bill's total are exact. Kept on this device for now.
+
 ## [0.11.0]
 
 **Month**

@@ -233,12 +233,14 @@ const USUAL_CLOSING_GAP: i64 = 7;
 /// Reads a card's dates from what the bank does send, as Open Finance has no closing date: the
 /// past bills' due dates (`dues`) give the day of the month, and the line the bank draws
 /// between purchases on a closed bill and pending ones gives how long before it a bill closes.
-/// A card used every day pins that to the day; one used rarely only bounds it.
+/// A card used every day pins that to the day; one used rarely only bounds it, so the user can
+/// say the day instead (`closing_day`, 1 to 31).
 pub fn bill_dates(
     txs: &[Transaction],
     categories: &[Category],
     card: Uuid,
     dues: &[NaiveDate],
+    closing_day: Option<u32>,
     today: NaiveDate,
 ) -> Option<BillDates> {
     let last = *dues.iter().max()?;
@@ -258,6 +260,28 @@ pub fn bill_dates(
     let due = (1..=12)
         .filter_map(|k| closed_due.checked_add_months(Months::new(k)))
         .find(|d| *d >= today)?;
+    if let Some(day) = closing_day {
+        // That day of the month (its last day, in a shorter one), the last before the due date.
+        let on = |month: NaiveDate| {
+            let last = (month.with_day(1)? + Months::new(1)).pred_opt()?;
+            month.with_day(day.clamp(1, last.day()))
+        };
+        let before = |due: NaiveDate| {
+            on(due)
+                .filter(|c| *c < due)
+                .or_else(|| on(due.checked_sub_months(Months::new(1))?))
+        };
+        // Already behind us: the bank has closed that bill, and the open one is the next.
+        let due = match before(due) {
+            Some(c) if c < today => due.checked_add_months(Months::new(1))?,
+            _ => due,
+        };
+        return Some(BillDates {
+            due,
+            closes: before(due),
+            exact: true,
+        });
+    }
 
     let mine = || {
         txs.iter()
@@ -372,7 +396,7 @@ mod tests {
             tx("2027-01-03", true), // an installment that lands before the bill closes
             tx("2027-01-07", true), // and one for the bill after
         ];
-        let dates = bill_dates(&txs, &[], card, &dues, today).unwrap();
+        let dates = bill_dates(&txs, &[], card, &dues, None, today).unwrap();
         assert_eq!(
             (dates.due, dates.closes, dates.exact),
             (day("2027-01-12"), Some(day("2027-01-05")), true)
@@ -385,18 +409,35 @@ mod tests {
         // A card used rarely: the usual week, within what its purchases allow, and not exact.
         let dues = ["2026-11-11", "2026-12-11"].map(day);
         let rare = vec![tx("2026-11-27", false), tx("2026-12-18", true)];
-        let dates = bill_dates(&rare, &[], card, &dues, today).unwrap();
+        let dates = bill_dates(&rare, &[], card, &dues, None, today).unwrap();
         assert_eq!(
             (dates.due, dates.closes, dates.exact),
             (day("2027-01-11"), Some(day("2027-01-04")), false)
         );
         // A purchase today says the bill has not closed: a closing day behind us is dropped.
         let late = vec![tx("2026-11-27", false), tx("2026-12-18", true)];
-        let dates = bill_dates(&late, &[], card, &dues, day("2027-01-06")).unwrap();
+        let dates = bill_dates(&late, &[], card, &dues, None, day("2027-01-06")).unwrap();
         assert_eq!((dates.due, dates.closes), (day("2027-01-11"), None));
+        // The user's own day wins: the last one before the due date, or the next once it passed.
+        let set = |day, today| bill_dates(&rare, &[], card, &dues, Some(day), today).unwrap();
+        let dates = set(1, today);
+        assert_eq!(
+            (dates.due, dates.closes, dates.exact),
+            (day("2027-01-11"), Some(day("2027-01-01")), true)
+        );
+        let dates = set(1, day("2027-01-02"));
+        assert_eq!(
+            (dates.due, dates.closes),
+            (day("2027-02-11"), Some(day("2027-02-01")))
+        );
+        let dates = set(31, day("2027-02-12")); // after the due day: the month before, clamped
+        assert_eq!(
+            (dates.due, dates.closes),
+            (day("2027-03-11"), Some(day("2027-02-28")))
+        );
         // No bills, no dates; nothing pending, no closing day.
-        assert_eq!(bill_dates(&txs, &[], card, &[], today), None);
-        let dates = bill_dates(&txs[..2], &[], card, &dues, today).unwrap();
+        assert_eq!(bill_dates(&txs, &[], card, &[], None, today), None);
+        let dates = bill_dates(&txs[..2], &[], card, &dues, None, today).unwrap();
         assert_eq!(dates.closes, None);
     }
 

@@ -862,7 +862,8 @@ fn search_transactions(
             .map(|b| b.due_date)
             .collect();
         // The same days the card on Home adds up.
-        let until = jabuti_core::bill_dates(&txs, &categories, card, &dues, today)
+        let day = closing_day(&store, card)?;
+        let until = jabuti_core::bill_dates(&txs, &categories, card, &dues, day, today)
             .map_or(today, |d| d.last_day(today));
         let open: std::collections::BTreeSet<Uuid> =
             jabuti_core::open_cycle_rows(&txs, &categories, card, until)
@@ -1817,8 +1818,32 @@ struct CardOutlook {
     next_due: Option<NaiveDate>,
     /// The first day whose purchases go to the bill after the open one, when it can be told.
     closes: Option<NaiveDate>,
-    /// Whether the card's own purchases pin `closes` to within a day.
+    /// Whether `closes` is pinned to within a day: by the card's own purchases, or by the user.
     closes_exact: bool,
+    /// The day of the month the user said the bill closes on.
+    closing_day: Option<u32>,
+}
+
+/// The day of the month the user said a card's bill closes on.
+// shortcut: kept in this device's settings, which do not sync; move it to `account_prefs` with
+// the next change to the database.
+fn closing_day(store: &Store, card: Uuid) -> Result<Option<u32>, String> {
+    let day = store.setting(&format!("closing_day:{card}")).map_err(err)?;
+    Ok(day.and_then(|d| d.parse().ok()))
+}
+
+/// Says which day of the month a card's bill closes on; `None` goes back to reading it from
+/// the card's purchases.
+#[tauri::command]
+fn set_card_closing_day(db: State<'_, Db>, id: Uuid, day: Option<u32>) -> Result<(), String> {
+    if day.is_some_and(|d| !(1..=31).contains(&d)) {
+        return Err("the closing day is a day of the month, 1 to 31".into());
+    }
+    let value = day.map(|d| d.to_string()).unwrap_or_default();
+    db.0.lock()
+        .map_err(err)?
+        .set_setting(&format!("closing_day:{id}"), &value)
+        .map_err(err)
 }
 
 /// The days around today that say where a card's bills begin and end: two months back cover a
@@ -1867,7 +1892,8 @@ fn card_outlooks(
             .map(|(month, total)| MonthTotal { month, total })
             .collect();
         let dues: Vec<NaiveDate> = bills.iter().map(|b| b.due_date).collect();
-        let dates = jabuti_core::bill_dates(&recent, categories, a.id, &dues, today);
+        let closing_day = closing_day(store, a.id)?;
+        let dates = jabuti_core::bill_dates(&recent, categories, a.id, &dues, closing_day, today);
         let until = dates.map_or(today, |d| d.last_day(today));
         let open_cycle = jabuti_core::open_cycle(&recent, categories, a.id, until);
         if bills.is_empty() && upcoming.is_empty() && open_cycle.is_none() {
@@ -1883,6 +1909,7 @@ fn card_outlooks(
             next_due: dates.map(|d| d.due),
             closes: dates.and_then(|d| d.closes),
             closes_exact: dates.is_some_and(|d| d.exact),
+            closing_day,
         });
     }
     Ok(out)
@@ -2178,6 +2205,7 @@ pub fn run() {
             load_demo_data,
             add_connection,
             set_account_prefs,
+            set_card_closing_day,
             preview_rule,
             set_account_owner,
             search_transactions,

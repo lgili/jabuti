@@ -483,8 +483,10 @@ export interface CardOutlook {
   next_due: string | null;
   /** The first day whose purchases go to the bill after the open one, when it can be told. */
   closes: string | null;
-  /** Whether the card's own purchases pin `closes` to within a day. */
+  /** Whether `closes` is pinned to within a day: by the card's own purchases, or by the user. */
   closes_exact: boolean;
+  /** The day of the month the user said the bill closes on. */
+  closing_day: number | null;
 }
 
 export interface Recurring {
@@ -796,6 +798,7 @@ export const api = {
   addConnection: (owner: string, itemId: string) => invoke<void>("add_connection", { owner, itemId }),
   /** True when Pluggy confirmed the link is gone too. */
   removeConnection: (id: string) => invoke<boolean>("remove_connection", { id }),
+  setCardClosingDay: (id: string, day: number | null) => invoke<void>("set_card_closing_day", { id, day }),
   setAccountPrefs: (id: string, name: string | null, hidden: boolean) =>
     invoke<void>("set_account_prefs", { id, name, hidden }),
   hasPluggyCredentials: (owner: string) => invoke<boolean>("has_pluggy_credentials", { owner }),

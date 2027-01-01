@@ -1,9 +1,26 @@
-import type { CardOutlook as Outlook } from "@/lib/api";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { api, type CardOutlook as Outlook } from "@/lib/api";
 import { formatDate, formatMonth, formatMoney } from "@/lib/format";
 import { t } from "@/lib/i18n";
 
-/** A card's recent bills (bars) and the installments already booked for coming months. */
-export function CardOutlook({ outlook, currency }: { outlook: Outlook; currency: string }) {
+// Radix Select can't use "" as a value.
+const AUTO = "auto";
+
+/**
+ * A card's recent bills (bars), the installments already booked for coming months, and the day
+ * its bill closes: the bank does not say it, so the user can.
+ */
+export function CardOutlook({
+  outlook,
+  currency,
+  onChanged,
+  onError,
+}: {
+  outlook: Outlook;
+  currency: string;
+  onChanged: () => void;
+  onError: (e: string) => void;
+}) {
   // Bar heights are proportions only; every amount shown comes from Rust as a string.
   const max = Math.max(...outlook.bills.map((b) => Number(b.total)), 1);
   return (
@@ -51,6 +68,34 @@ export function CardOutlook({ outlook, currency }: { outlook: Outlook; currency:
           </ul>
         </div>
       )}
+      <label className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm sm:col-span-2">
+        <span className="text-muted-foreground">{t("The bill closes on day")}</span>
+        <Select
+          value={outlook.closing_day ? String(outlook.closing_day) : AUTO}
+          onValueChange={(v) =>
+            api
+              .setCardClosingDay(outlook.account_id, v === AUTO ? null : Number(v))
+              .then(onChanged)
+              .catch((e) => onError(String(e)))
+          }
+        >
+          <SelectTrigger size="sm" className="w-64 max-w-full max-md:h-11">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={AUTO}>
+              {outlook.closes && !outlook.closing_day
+                ? t("Automatic (around {date})", { date: formatDate(outlook.closes) })
+                : t("Automatic")}
+            </SelectItem>
+            {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => (
+              <SelectItem key={d} value={d}>
+                {d}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </label>
     </div>
   );
 }

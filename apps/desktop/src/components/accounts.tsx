@@ -152,7 +152,7 @@ function Row({
       </div>
       <Balance a={a} bill={bill} />
     </div>
-    {outlook && <CardOutlook outlook={outlook} currency={a.currency} />}
+    {outlook && <CardOutlook outlook={outlook} currency={a.currency} onChanged={onChanged} onError={setError} />}
     </div>
   );
 }
