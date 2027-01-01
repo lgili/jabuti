@@ -21,7 +21,7 @@ function transactions(filter: Record<string, string | boolean | undefined> = {})
   const owner = String(filter.owner ?? "");
   const query = String(filter.query ?? "").trim().toLowerCase();
   // A tag alone: its page was saved with the totals Rust added up.
-  const tagged = !filter.account_id && !filter.category && !filter.review && d.search_transactions[`${owner}|${query}`];
+  const tagged = !filter.account_id && !filter.category && !filter.review && !filter.month && d.search_transactions[`${owner}|${query}`];
   if (tagged) return tagged;
   const page: TransactionPage = d.search_transactions[owner] ?? d.search_transactions[""];
   const words = fold(String(filter.query ?? ""))
@@ -32,7 +32,8 @@ function transactions(filter: Record<string, string | boolean | undefined> = {})
       words.every((w) => fold(`${r.description} ${r.note ?? ""}`).includes(w)) &&
       (!filter.account_id || r.account_id === filter.account_id) &&
       (!filter.category || (filter.category === "none" ? r.category_id === null : r.category_id === filter.category)) &&
-      (!filter.review || r.needs_review),
+      (!filter.review || r.needs_review) &&
+      (!filter.month || r.date.startsWith(String(filter.month))),
   );
   // No totals for other filters: money is only ever added up in Rust.
   return { ...page, rows, total: rows.length, sums: [] };

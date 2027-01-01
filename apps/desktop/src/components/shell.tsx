@@ -1,6 +1,7 @@
 import {
   ArrowLeftRight,
   CalendarDays,
+  ChartColumn,
   ChartPie,
   Eye,
   EyeOff,
@@ -75,10 +76,11 @@ function JabutiMark({ className }: { className?: string }) {
   );
 }
 
-export type Page = "overview" | "transactions" | "budget" | "goals" | "calendar" | "subscriptions" | "investments" | "accounts" | "screener" | "assistant" | "settings";
+export type Page = "overview" | "month" | "transactions" | "budget" | "goals" | "calendar" | "subscriptions" | "investments" | "accounts" | "screener" | "assistant" | "settings";
 
 export const NAV: [Page, string, LucideIcon][] = [
   ["overview", t("Home"), LayoutDashboard],
+  ["month", t("Month"), ChartColumn],
   ["transactions", t("Transactions"), ArrowLeftRight],
   ["budget", t("Budget"), ChartPie],
   ["goals", t("Goals"), Target],
@@ -236,19 +238,17 @@ export function Sidebar({
   );
 }
 
-const TABS: Page[] = ["overview", "transactions", "investments", "accounts", "settings"];
+const TABS: Page[] = ["overview", "month", "transactions", "investments", "accounts"];
 
-/** The phone's navigation: five tabs at the bottom (budget, goals, calendar and subscriptions open from Home). */
+/** The phone's navigation: five tabs at the bottom (budget, goals, calendar, subscriptions and settings open from Home). */
 export function TabBar({ page, onNavigate, toReview }: { page: Page; onNavigate: (p: Page) => void; toReview: number }) {
-  const items: [Page, string, LucideIcon][] = [...NAV, ["settings", t("Settings"), Settings]];
   return (
     <nav
       aria-label={t("Main")}
       // Out of the way while typing: above the keyboard it would cover the field being filled.
       className="bg-sidebar/95 border-sidebar-border fixed inset-x-0 bottom-0 z-20 flex border-t pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden [body:has(input:focus)_&]:hidden [body:has(textarea:focus)_&]:hidden"
     >
-      {items
-        .filter(([id]) => TABS.includes(id))
+      {NAV.filter(([id]) => TABS.includes(id))
         .map(([id, label, Icon]) => (
           <button
             key={id}

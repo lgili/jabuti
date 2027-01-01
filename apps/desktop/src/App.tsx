@@ -7,7 +7,7 @@ import { type Page, Sidebar, TabBar } from "@/components/shell";
 import { Card, CardContent } from "@/components/ui/card";
 import { alertsOn, notifyNew } from "@/lib/alerts";
 import { notifyScreener } from "@/components/screener";
-import { api, type Dashboard } from "@/lib/api";
+import { api, type Dashboard, type TransactionFilter } from "@/lib/api";
 import { privacy } from "@/lib/format";
 import { UpdateBanner } from "@/components/update";
 import { t } from "@/lib/i18n";
@@ -19,13 +19,14 @@ import {
   GoalsPage,
   CalendarPage,
   InvestmentsPage,
+  MonthPage,
   SettingsPage,
   SubscriptionsPage,
   TransactionsPage,
 } from "@/pages/pages";
 
 const PAGE_KEY = "jabuti.page";
-const PAGES: Page[] = ["overview", "transactions", "budget", "goals", "calendar", "subscriptions", "investments", "accounts", "screener", "assistant", "settings"];
+const PAGES: Page[] = ["overview", "month", "transactions", "budget", "goals", "calendar", "subscriptions", "investments", "accounts", "screener", "assistant", "settings"];
 
 export default function App() {
   const [data, setData] = useState<Dashboard | null>(null);
@@ -36,6 +37,8 @@ export default function App() {
     const saved = localStorage.getItem(PAGE_KEY) as Page | null;
     return saved && PAGES.includes(saved) ? saved : "overview";
   });
+  // What Transactions opens filtered by, when reached from a category on the Month page.
+  const [opened, setOpened] = useState<TransactionFilter>({});
   // Re-renders everything when toggled; formatMoney reads the flag.
   const [hidden, setHidden] = useState(privacy.get());
   const [syncing, setSyncing] = useState(false);
@@ -100,6 +103,7 @@ export default function App() {
   }, []);
 
   const navigate = (p: Page) => {
+    setOpened({});
     setPage(p);
     localStorage.setItem(PAGE_KEY, p);
     main.current?.scrollTo({ top: 0 });
@@ -171,7 +175,16 @@ export default function App() {
           )}
           <UpdateBanner />
           {props && page === "overview" && <Overview {...props} onDemo={loadDemo} />}
-          {props && page === "transactions" && <TransactionsPage {...props} />}
+          {props && page === "month" && (
+            <MonthPage
+              {...props}
+              onOpen={(filter) => {
+                navigate("transactions");
+                setOpened(filter);
+              }}
+            />
+          )}
+          {props && page === "transactions" && <TransactionsPage {...props} initial={opened} />}
           {props && page === "budget" && <BudgetPage {...props} />}
           {props && page === "goals" && <GoalsPage {...props} />}
           {props && page === "calendar" && <CalendarPage {...props} />}

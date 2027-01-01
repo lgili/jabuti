@@ -24,6 +24,8 @@ data, nothing to install.
 - **Where the money went.** Categories that learn from your corrections, a review queue,
   budgets, a money-flow diagram, and subscriptions found in your history, with price
   rises flagged.
+- **Month by month.** What came in, what went out and what was left in any of the last
+  12 months, each category against its usual, and a tap from a category to its transactions.
 - **Goals and what's coming.** Savings goals and an emergency fund (N months of your own
   spending), each with the pace you're saving at and when you'll get there; a calendar of
   the next 30 days of bills, repeating charges, loan installments, your salary and

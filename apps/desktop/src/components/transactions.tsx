@@ -1,4 +1,4 @@
-import { Check, NotebookPen, Search } from "lucide-react";
+import { Check, NotebookPen, Search, X } from "lucide-react";
 import { type FormEvent, Fragment, useEffect, useState } from "react";
 
 import { Amount } from "@/components/amount";
@@ -64,14 +64,17 @@ export function Transactions({
   owner,
   onChanged,
   onError,
+  initial,
 }: {
   accounts: Account[];
   categories: Category[];
   owner: string | null;
   onChanged: () => void;
   onError: (e: string) => void;
+  /** The filter to open with (a category of one month, from the Month page). */
+  initial?: TransactionFilter;
 }) {
-  const [filter, setFilter] = useState<TransactionFilter>({});
+  const [filter, setFilter] = useState<TransactionFilter>(initial ?? {});
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<TransactionPage | null>(null);
   const [offer, setOffer] = useState<{ id: string; categoryId: string } | null>(null);
@@ -114,7 +117,7 @@ export function Transactions({
       })
       .catch((e) => onError(String(e)));
 
-  const filtering = Boolean(query || filter.account_id || filter.category || filter.review);
+  const filtering = Boolean(query || filter.account_id || filter.category || filter.review || filter.month);
 
   return (
     <section className="space-y-3">
@@ -171,6 +174,14 @@ export function Transactions({
           {t("To review")}
           {page.to_review > 0 && ` (${page.to_review})`}
         </Button>
+        {filter.month && (
+          <Button size="sm" aria-label={t("Show every month")} onClick={() => setFilter((f) => ({ ...f, month: undefined }))}>
+            <span className="first-letter:uppercase">
+              {new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${filter.month}-01`))}
+            </span>
+            <X className="size-3.5" aria-hidden />
+          </Button>
+        )}
       </div>
       {page.tags.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("Tags")}>

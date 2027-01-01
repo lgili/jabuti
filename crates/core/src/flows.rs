@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use chrono::{Datelike, Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use uuid::Uuid;
@@ -74,6 +75,111 @@ pub fn month_flows(txs: &[Transaction], categories: &[Category], currency: &str)
     }
 }
 
+/// One spending category in a month, against what it usually takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CategoryLine {
+    /// `None`: uncategorized.
+    pub category_id: Option<Uuid>,
+    pub amount: Decimal,
+    /// Its average over the three months before (those with any data); `None` with no history.
+    pub usual: Option<Decimal>,
+    /// `amount - usual`: positive when this month took more.
+    pub over: Option<Decimal>,
+}
+
+/// A month at a glance: what came in, what went out, what was left.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MonthSummary {
+    /// First day of the month.
+    pub month: NaiveDate,
+    pub income: Decimal,
+    pub spending: Decimal,
+    /// `income - spending`: negative when more went out than came in.
+    pub left: Decimal,
+    /// Against the month before; `None` when that month has no data.
+    pub income_change: Option<Decimal>,
+    pub spending_change: Option<Decimal>,
+    /// Income per category, largest first.
+    pub sources: Vec<Flow>,
+    /// Spending per category, largest first.
+    pub categories: Vec<CategoryLine>,
+}
+
+/// The `count` months ending at `last` (the first day of a month), oldest first, without the
+/// empty months before the first one with data. `txs` should reach three months further back,
+/// for the first month's comparisons.
+pub fn months(
+    txs: &[Transaction],
+    categories: &[Category],
+    currency: &str,
+    last: NaiveDate,
+    count: u32,
+) -> Vec<MonthSummary> {
+    let mut by_month: BTreeMap<(i32, u32), Vec<Transaction>> = BTreeMap::new();
+    for t in txs {
+        by_month
+            .entry((t.date.year(), t.date.month()))
+            .or_default()
+            .push(t.clone());
+    }
+    // Oldest first, with the three months of history ahead of the first one shown.
+    let flows: Vec<(NaiveDate, MonthFlows)> = (0..count + 3)
+        .rev()
+        .filter_map(|back| last.checked_sub_months(Months::new(back)))
+        .map(|m| {
+            let txs = by_month.remove(&(m.year(), m.month())).unwrap_or_default();
+            (m, month_flows(&txs, categories, currency))
+        })
+        .collect();
+    let total = |f: &[Flow]| -> Decimal { f.iter().map(|f| f.amount).sum() };
+    let empty = |f: &MonthFlows| f.income.is_empty() && f.spending.is_empty();
+    flows
+        .iter()
+        .enumerate()
+        .skip(3)
+        .skip_while(|(_, (_, f))| empty(f))
+        .map(|(i, (month, f))| {
+            let before: Vec<&MonthFlows> = flows[i - 3..i]
+                .iter()
+                .map(|(_, f)| f)
+                .filter(|f| !empty(f))
+                .collect();
+            let previous = Some(&flows[i - 1].1).filter(|p| !empty(p));
+            let (income, spending) = (total(&f.income), total(&f.spending));
+            MonthSummary {
+                month: *month,
+                income,
+                spending,
+                left: income - spending,
+                income_change: previous.map(|p| income - total(&p.income)),
+                spending_change: previous.map(|p| spending - total(&p.spending)),
+                sources: f.income.clone(),
+                categories: f
+                    .spending
+                    .iter()
+                    .map(|c| {
+                        let usual = (!before.is_empty()).then(|| {
+                            let sum: Decimal = before
+                                .iter()
+                                .flat_map(|b| &b.spending)
+                                .filter(|b| b.category_id == c.category_id)
+                                .map(|b| b.amount)
+                                .sum();
+                            (sum / Decimal::from(before.len())).round_dp(2)
+                        });
+                        CategoryLine {
+                            category_id: c.category_id,
+                            amount: c.amount,
+                            usual,
+                            over: usual.map(|u| c.amount - u),
+                        }
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +223,65 @@ mod tests {
         assert_eq!(
             (f.saved.to_string(), f.from_savings),
             ("3200".into(), Decimal::ZERO)
+        );
+    }
+
+    #[test]
+    fn months_compare_with_the_month_before_and_with_the_usual() {
+        let cats = defaults().0;
+        let id = |slug: &str| Some(crate::stable_id(&format!("default:category:{slug}")));
+        let tx = |date: &str, slug: &str, amount: &str| Transaction {
+            id: crate::new_id(),
+            account_id: Uuid::nil(),
+            date: date.parse().unwrap(),
+            description: "x".into(),
+            amount: amount.parse().unwrap(),
+            currency: "BRL".into(),
+            pending: false,
+            category_id: id(slug),
+            provider_category: None,
+            counterpart: None,
+            installment: None,
+        };
+        let txs = [
+            tx("2026-10-05", "salary", "5000"),
+            tx("2026-10-09", "groceries", "-1000"),
+            tx("2026-11-05", "salary", "5000"),
+            tx("2026-11-09", "groceries", "-1400"),
+            tx("2026-12-05", "salary", "6000"),
+            tx("2026-12-09", "groceries", "-1500"),
+            tx("2026-12-20", "restaurants", "-300"),
+        ];
+        let got = months(&txs, &cats, "BRL", "2026-12-01".parse().unwrap(), 12);
+        let dec = |s: &str| -> Decimal { s.parse().unwrap() };
+
+        // The empty months before the first statement are left out.
+        let shown: Vec<String> = got.iter().map(|m| m.month.to_string()).collect();
+        assert_eq!(shown, ["2026-10-01", "2026-11-01", "2026-12-01"]);
+        // Nothing to compare the first month with.
+        assert_eq!(
+            (got[0].income_change, got[0].categories[0].usual),
+            (None, None)
+        );
+
+        let last = &got[2];
+        assert_eq!(
+            (last.income, last.spending, last.left),
+            (dec("6000"), dec("1800"), dec("4200"))
+        );
+        assert_eq!(
+            (last.income_change, last.spending_change),
+            (Some(dec("1000")), Some(dec("400")))
+        );
+        // Groceries averaged 1200 over the two months with data; restaurants are new.
+        let lines: Vec<(Option<Decimal>, Option<Decimal>)> =
+            last.categories.iter().map(|c| (c.usual, c.over)).collect();
+        assert_eq!(
+            lines,
+            [
+                (Some(dec("1200")), Some(dec("300"))),
+                (Some(dec("0")), Some(dec("300")))
+            ]
         );
     }
 }

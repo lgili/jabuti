@@ -1,4 +1,4 @@
-import { ArrowRight, CreditCard, Landmark, Laptop, Receipt, Repeat, Sparkles, TrendingDown, TrendingUp, Upload, Wallet } from "lucide-react";
+import { ArrowRight, CreditCard, Landmark, Laptop, Receipt, Repeat, Settings, Sparkles, TrendingDown, TrendingUp, Upload, Wallet } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { type ReactNode, useEffect, useState } from "react";
 
@@ -210,9 +210,15 @@ export function Overview({
 
   return (
     <div className="space-y-6">
-      <header className="space-y-1">
-        <p className="text-muted-foreground text-sm first-letter:uppercase">{greeting}</p>
-        <h1 className="text-2xl font-semibold tracking-tight">{t("Home")}</h1>
+      <header className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-muted-foreground text-sm first-letter:uppercase">{greeting}</p>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("Home")}</h1>
+        </div>
+        {/* The phone's tab bar has no room for it. */}
+        <Button variant="ghost" size="icon" className="-mr-2 size-11 md:hidden" aria-label={t("Settings")} onClick={() => onNavigate("settings")}>
+          <Settings className="size-5" />
+        </Button>
       </header>
 
       {data.fact && <Fact fact={data.fact} />}

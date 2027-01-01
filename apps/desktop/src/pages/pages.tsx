@@ -1,4 +1,4 @@
-import { Monitor, Moon, Repeat, Sun, TrendingUp } from "lucide-react";
+import { ChartColumn, Monitor, Moon, Repeat, Sun, TrendingUp } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { Accounts } from "@/components/accounts";
@@ -25,7 +25,8 @@ import { Calendar } from "@/components/calendar";
 import { mainCurrency } from "@/pages/overview";
 import { About } from "@/components/update";
 import { YourData } from "@/components/your-data";
-import { api, type Dashboard } from "@/lib/api";
+import { Month } from "@/components/month";
+import { api, type Dashboard, type TransactionFilter } from "@/lib/api";
 import { lang, setLang, t } from "@/lib/i18n";
 import { alertsOn, notifyNew, setAlertsOn } from "@/lib/alerts";
 import { isPhone } from "@/lib/platform";
@@ -51,11 +52,26 @@ interface Props {
   onNavigate: (p: Page) => void;
 }
 
-export function TransactionsPage({ data, owner, onChanged, onError }: Props) {
+export function MonthPage({ data, onOpen }: Props & { onOpen: (filter: TransactionFilter) => void }) {
+  return (
+    <div className="space-y-6">
+      <PageHeader title={t("Month")} description={t("What came in, what went out and what was left, month by month.")} />
+      {data.months.length === 0 ? (
+        <Empty icon={ChartColumn} title={t("No transactions yet.")}>
+          {t("Connect a bank or import a statement and each month shows here.")}
+        </Empty>
+      ) : (
+        <Month months={data.months} currency={data.currency} categories={data.categories} onOpen={onOpen} />
+      )}
+    </div>
+  );
+}
+
+export function TransactionsPage({ data, owner, onChanged, onError, initial }: Props & { initial?: TransactionFilter }) {
   return (
     <div className="space-y-6">
       <PageHeader title={t("Transactions")} description={t("Everything that came in and went out, newest first.")} />
-      <Transactions accounts={data.accounts} categories={data.categories} owner={owner} onChanged={onChanged} onError={onError} />
+      <Transactions accounts={data.accounts} categories={data.categories} owner={owner} onChanged={onChanged} onError={onError} initial={initial} />
     </div>
   );
 }

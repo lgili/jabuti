@@ -275,6 +275,8 @@ export interface TransactionFilter {
   /** A category id, or "none" for uncategorized. */
   category?: string;
   review?: boolean;
+  /** "YYYY-MM": only that month. */
+  month?: string;
 }
 
 export interface TransactionPage {
@@ -402,6 +404,29 @@ export interface MonthFlows {
   from_savings: string;
 }
 
+/** One spending category in a month, against its average over the three months before. */
+export interface CategoryLine {
+  category_id: string | null;
+  amount: string;
+  usual: string | null;
+  /** `amount - usual`: positive when this month took more. */
+  over: string | null;
+}
+
+export interface MonthSummary {
+  /** First day of the month. */
+  month: string;
+  income: string;
+  spending: string;
+  /** Negative when more went out than came in. */
+  left: string;
+  /** Against the month before; null when that month has no data. */
+  income_change: string | null;
+  spending_change: string | null;
+  sources: Flow[];
+  categories: CategoryLine[];
+}
+
 export type Fact =
   | { kind: "price_rise"; name: string; from: string; to: string; currency: string }
   | { kind: "pace"; spent: string; last: string; currency: string };
@@ -447,6 +472,10 @@ export interface Dashboard {
   repeats: { keep: string; extra: string }[];
   flows: MonthFlows | null;
   flows_month: string;
+  /** The last 12 months in `currency`, oldest first. */
+  months: MonthSummary[];
+  /** The main currency: the one most of the accounts use. */
+  currency: string;
   fact: Fact | null;
   /** Account id -> owner; shared accounts are absent. */
   owners: Record<string, string>;

@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::{Datelike, Local, Months, NaiveDate};
 use jabuti_core::budgets::{budget_lines, parse_amount, parse_quantity, tag_lines};
 use jabuti_core::categories::spending_by_category;
-use jabuti_core::flows::{MonthFlows, month_flows};
+use jabuti_core::flows::{MonthFlows, MonthSummary, month_flows};
 use jabuti_core::goals::{Goal, GoalLine, goal_lines};
 use jabuti_core::history::{changes, net_worth_history};
 use jabuti_core::investments::allocation;
@@ -73,6 +73,10 @@ struct Dashboard {
     flows: Option<MonthFlows>,
     /// The first day of the month `flows` covers.
     flows_month: NaiveDate,
+    /// The last 12 months in `currency`, oldest first: in, out, left, and where it went.
+    months: Vec<MonthSummary>,
+    /// The main currency: the one most of the accounts use.
+    currency: String,
     /// One headline worth reading first, if any.
     fact: Option<Fact>,
     /// Account id -> who it belongs to (shared accounts are absent).
@@ -301,6 +305,15 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         .to_owned();
     let flows = Some(month_flows(&last_month, &categories, &currency))
         .filter(|f| !f.income.is_empty() || !f.spending.is_empty());
+    // 12 months to show, plus the 3 before them that the first one is compared with.
+    let mut year = store
+        .transactions_between(
+            month.checked_sub_months(Months::new(14)).unwrap_or(month),
+            next,
+        )
+        .map_err(err)?;
+    year.retain(|t| accounts.iter().any(|a| a.id == t.account_id));
+    let months = jabuti_core::flows::months(&year, &categories, &currency, month, 12);
     let fact = pick_fact(
         &recurring,
         &this_month,
@@ -364,6 +377,8 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         repeats: repeats(&store, &connections),
         flows,
         flows_month,
+        months,
+        currency,
         fact,
         owners: owners.into_iter().collect(),
         people,
@@ -679,6 +694,8 @@ struct TransactionFilter {
     /// A category id, or "none" for uncategorized.
     category: Option<String>,
     review: Option<bool>,
+    /// "YYYY-MM": only that month.
+    month: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -757,6 +774,9 @@ fn filter_transactions(all: Vec<TransactionRow>, f: &TransactionFilter) -> Trans
                     id => t.category_id.is_some_and(|tc| tc.to_string() == id),
                 })
                 && (!f.review.unwrap_or(false) || r.needs_review)
+                && f.month
+                    .as_deref()
+                    .is_none_or(|m| t.date.format("%Y-%m").to_string() == m)
         })
         .collect();
     let total = matching.len();

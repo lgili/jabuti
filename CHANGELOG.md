@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+**Month**
+- A new page: what came in, what went out and what was left, for any of the last 12 months.
+  A chart of the year picks the month; each total shows the change from the month before.
+- Where the money went, per category, with how far each is above or below its usual (the
+  average of the three months before), and where it came from. Tapping a category opens its
+  transactions of that month.
+- On the phone it is a tab of its own; Settings moved to a gear at the top of Home.
+
 **Fixed**
 - Shares counted twice: with a B3 statement imported and the same broker connected by Open
   Finance, each ticker showed in both and the investments total nearly doubled. A ticker the
