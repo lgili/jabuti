@@ -35,6 +35,14 @@ pub enum Alert {
         due_date: NaiveDate,
         total: Decimal,
     },
+    /// A card's open bill closes today or tomorrow: the last chance to see what is on it.
+    BillCloses {
+        key: String,
+        account_id: Uuid,
+        closes: NaiveDate,
+        /// What the open bill adds up to so far.
+        total: Decimal,
+    },
     /// `level` is 80 (80% of the limit spent) or 100 (limit reached).
     Budget {
         key: String,
@@ -151,6 +159,25 @@ pub fn alerts(
 }
 
 /// One alert per currency whose balance is above zero today and falls below it.
+/// A card's open bill (`total`) about to close. `closes` is the day known for sure (the user's,
+/// or pinned by the card's purchases): an estimate is no reason to notify.
+pub fn bill_closes(
+    account_id: Uuid,
+    closes: Option<NaiveDate>,
+    total: Option<Decimal>,
+    today: NaiveDate,
+) -> Option<Alert> {
+    let (closes, total) = (closes?, total.filter(|t| *t > Decimal::ZERO)?);
+    (0..=1)
+        .contains(&(closes - today).num_days())
+        .then(|| Alert::BillCloses {
+            key: format!("bill-closes:{account_id}:{closes}"),
+            account_id,
+            closes,
+            total,
+        })
+}
+
 pub fn shortfalls(projections: &BTreeMap<String, Projection>) -> Vec<Alert> {
     projections
         .iter()
@@ -218,6 +245,32 @@ mod tests {
 
     fn day(s: &str) -> NaiveDate {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn an_open_bill_about_to_close_is_told_once_per_closing() {
+        let card = Uuid::nil();
+        let on = |today: &str, total: &str| {
+            bill_closes(card, Some(day("2027-01-05")), Some(dec(total)), day(today))
+        };
+        assert!(matches!(
+            on("2027-01-04", "120.50"),
+            Some(Alert::BillCloses { total, .. }) if total == dec("120.50")
+        ));
+        // The same key the day it closes, so it is not told twice.
+        let key = |a: Option<Alert>| match a {
+            Some(Alert::BillCloses { key, .. }) => key,
+            _ => String::new(),
+        };
+        assert_eq!(key(on("2027-01-04", "1")), key(on("2027-01-05", "1")));
+        // Too early, already closed, nothing on it, or no day known for sure.
+        assert_eq!(on("2027-01-03", "1"), None);
+        assert_eq!(on("2027-01-06", "1"), None);
+        assert_eq!(on("2027-01-04", "0"), None);
+        assert_eq!(
+            bill_closes(card, None, Some(dec("1")), day("2027-01-04")),
+            None
+        );
     }
 
     fn tx(date: &str, amount: Decimal, category: Uuid) -> Transaction {

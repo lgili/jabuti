@@ -373,6 +373,11 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     calendar.sort_by_key(|e| e.date);
     let calendar_balance = jabuti_core::calendar::projection(&accounts, &calendar, today);
     alerts.extend(jabuti_core::alerts::shortfalls(&calendar_balance));
+    let cards = card_outlooks(&store, &accounts, &categories, today)?;
+    alerts.extend(cards.iter().filter_map(|c| {
+        let closes = c.closes.filter(|_| c.closes_exact);
+        jabuti_core::alerts::bill_closes(c.account_id, closes, c.open_cycle, today)
+    }));
     let rest = pace.as_ref().map(|p| {
         let end = next.pred_opt().unwrap_or(next);
         let fixed = jabuti_core::calendar::fixed_ahead(&calendar, &currency, end);
@@ -401,7 +406,7 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         fact,
         owners: owners.into_iter().collect(),
         people,
-        cards: card_outlooks(&store, &accounts, &categories, today)?,
+        cards,
         recurring,
         recurring_total,
         net_worth: {

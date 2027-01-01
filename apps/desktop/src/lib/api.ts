@@ -518,6 +518,7 @@ export interface Recurring {
 /** Something to tell the person about today; `key` stays the same while the situation does. */
 export type Alert =
   | { kind: "bill"; key: string; account_id: string; due_date: string; total: string }
+  | { kind: "bill_closes"; key: string; account_id: string; closes: string; total: string }
   | { kind: "budget"; key: string; category_id: string | null; tag: string | null; whole: boolean; currency: string; spent: string; limit: string; level: number }
   | { kind: "price_rise"; key: string; name: string; currency: string; from: string; to: string }
   | { kind: "darf"; key: string; account_id: string; year: number; month: number; due_date: string; amount: string }

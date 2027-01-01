@@ -23,6 +23,8 @@
   days" and the open bill's total are exact. Kept on this device for now.
 - With the closing day said, a card whose bank marks no purchase as pending also gets its
   open bill: everything bought from the day the bill opened to the day before it closes.
+- A notification the day before a card's open bill closes (and on the day), with what is on
+  it so far. Only when the day is known for sure: yours, or pinned by the card's purchases.
 
 ## [0.11.0]
 

@@ -27,6 +27,13 @@ function text(a: Alert, data: Dashboard): { title: string; body: string } {
         body: `${card?.name ?? t("Card")}: ${formatMoney(a.total, card?.currency ?? "BRL")}`,
       };
     }
+    case "bill_closes": {
+      const card = data.accounts.find((x) => x.id === a.account_id);
+      return {
+        title: t("Card bill closes {date}", { date: formatDate(a.closes) }),
+        body: `${card?.institution ?? t("Card")}: ${t("{amount} so far", { amount: formatMoney(a.total, card?.currency ?? "BRL") })}`,
+      };
+    }
     case "budget": {
       const name = data.categories.find((c) => c.id === a.category_id)?.name;
       const category = a.tag ? `#${a.tag}` : name ? t(name) : t("Uncategorized");
