@@ -56,8 +56,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.10.0
-        CFBundleVersion: "0.10.0"
+        CFBundleShortVersionString: 0.11.0
+        CFBundleVersion: "0.11.0"
     entitlements:
       path: jabuti-desktop_iOS/jabuti-desktop_iOS.entitlements
     scheme:

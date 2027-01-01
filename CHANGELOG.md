@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.11.0]
 
 **Month**
 - A new page: what came in, what went out and what was left, for any of the last 12 months.
