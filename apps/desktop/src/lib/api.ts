@@ -289,6 +289,19 @@ export interface TransactionPage {
   tags: { tag: string; count: number }[];
 }
 
+/** Uncategorized transactions that one rule would file together. */
+export interface Unfiled {
+  /** The rule that files them all; null for a lone transaction with no name to learn from. */
+  pattern: string | null;
+  description: string;
+  ids: string[];
+  currency: string;
+  spent: string;
+  received: string;
+  first: string;
+  last: string;
+}
+
 export interface RuleOffer {
   pattern: string;
   /** Past transactions the rule would file or re-file. */
@@ -762,6 +775,7 @@ export const api = {
   addRule: (pattern: string, categoryId: string, applyToPast = false) =>
     invoke<number>("add_rule", { pattern, categoryId, applyToPast }),
   searchTransactions: (filter: TransactionFilter) => invoke<TransactionPage>("search_transactions", { filter }),
+  unfiled: (owner: string | null) => invoke<Unfiled[]>("unfiled", { owner }),
   confirmCategory: (transactionId: string) => invoke<void>("confirm_category", { transactionId }),
   setNote: (transactionId: string, note: string | null) => invoke<void>("set_note", { transactionId, note }),
   previewRule: (description: string, pattern: string | null, categoryId: string) =>

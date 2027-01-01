@@ -819,6 +819,19 @@ fn search_transactions(
     Ok(filter_transactions(all, &filter))
 }
 
+/// What is left to file, grouped by who it was paid to or came from.
+#[tauri::command]
+fn unfiled(
+    db: State<'_, Db>,
+    owner: Option<String>,
+) -> Result<Vec<jabuti_core::categories::Unfiled>, String> {
+    let store = db.0.lock().map_err(err)?;
+    let owners = store.account_owners().map_err(err)?;
+    let mut all = store.unfiled_transactions().map_err(err)?;
+    all.retain(|t| belongs(&owners, t.account_id, owner.as_deref()));
+    Ok(jabuti_core::categories::unfiled(&all))
+}
+
 #[tauri::command]
 fn confirm_category(db: State<'_, Db>, transaction_id: Uuid) -> Result<(), String> {
     db.0.lock()
@@ -2029,6 +2042,7 @@ pub fn run() {
             preview_rule,
             set_account_owner,
             search_transactions,
+            unfiled,
             confirm_category,
             set_note,
             backup_info,
@@ -2198,6 +2212,7 @@ mod tests {
         let key = |o: &Option<String>| o.clone().unwrap_or_default();
         let (mut dash, mut txs, mut reports, mut plans, mut sheets) =
             (Map::new(), Map::new(), Map::new(), Map::new(), Map::new());
+        let mut left = Map::new();
         for o in &owners {
             dash.insert(key(o), v(dashboard(app.state(), o.clone())));
             let filter = TransactionFilter {
@@ -2217,6 +2232,7 @@ mod tests {
                 txs.insert(format!("{}|{query}", key(o)), tagged);
             }
             txs.insert(key(o), page);
+            left.insert(key(o), v(unfiled(app.state(), o.clone())));
             let report = v(b3::investment_report(app.state(), o.clone(), None));
             let years: Vec<i32> = serde_json::from_value(report["years"].clone()).unwrap();
             for y in years {
@@ -2259,6 +2275,7 @@ mod tests {
         let data = json!({
             "dashboard": dash,
             "search_transactions": txs,
+            "unfiled": left,
             "investment_report": reports,
             "contribution_plan": plans,
             "tax_sheet": sheets,
@@ -2269,6 +2286,34 @@ mod tests {
         });
         let text: Value = data;
         std::fs::write(&out, serde_json::to_string(&text).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn filing_a_payee_files_all_of_theirs_and_can_be_undone() {
+        let app = tauri::test::mock_app();
+        app.manage(Db(Mutex::new(Store::open_in_memory().unwrap())));
+        load_demo_data(app.state()).unwrap();
+        let left = unfiled(app.state(), None).unwrap();
+        let gym = left[0].clone();
+        let pattern = gym.pattern.clone().unwrap();
+        assert!(gym.ids.len() > 1, "the demo's gym is charged every month");
+        let health = jabuti_core::stable_id("default:category:health");
+        let filed = add_rule(app.state(), pattern.clone(), health, None).unwrap();
+        assert_eq!(filed, gym.ids.len());
+        let after = unfiled(app.state(), None).unwrap();
+        assert_eq!(after.len(), left.len() - 1);
+        assert!(after.iter().all(|g| g.pattern != gym.pattern));
+        // A lone one left uncategorized by hand is not asked about again.
+        let lone = after[0].ids[0];
+        set_category(app.state(), lone, None).unwrap();
+        assert!(
+            unfiled(app.state(), None)
+                .unwrap()
+                .iter()
+                .all(|g| !g.ids.contains(&lone))
+        );
+        undo_rule(app.state(), pattern, health).unwrap();
+        assert_eq!(unfiled(app.state(), None).unwrap()[0].ids, gym.ids);
     }
 
     #[test]

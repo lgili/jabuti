@@ -49,6 +49,8 @@ export async function invoke<T>(cmd: string, args?: Args): Promise<T> {
         return d.dashboard[owner] ?? d.dashboard[""];
       case "search_transactions":
         return transactions(args?.filter as Record<string, string>);
+      case "unfiled":
+        return d.unfiled?.[owner] ?? d.unfiled?.[""] ?? [];
       case "investment_report":
         return d.investment_report[args?.year ? `${owner}|${args.year}` : owner] ?? d.investment_report[""];
       case "tax_sheet":

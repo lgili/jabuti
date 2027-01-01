@@ -10,7 +10,23 @@
   transactions of that month.
 - On the phone it is a tab of its own; Settings moved to a gear at the top of Home.
 
+**Filing**
+- Transactions with no category are filed one payee at a time: Transactions shows how many
+  are left, and each step names who was paid, how many times and how much. A tap on a
+  category files everything of theirs and teaches the rule for the next ones; Undo takes it
+  back. "Uncategorized" on the Month page opens it.
+- A learned name keeps its "da" or "de" ("maria da silva", not every Maria) and may be a
+  short name with a digit ("c6").
+
 **Fixed**
+- Salary moved by portability (a TED from your own document, "TedSalary") was filed as a
+  transfer between your accounts, so it never showed as income. It is Salary now, also for
+  the months already imported.
+- Interest on equity ("JUROS S/ CAPITAL") was filed as a fee, or as fuel or a utility bill
+  when the company's name matched one. It is investment income. New default rules now also
+  re-file what older ones got wrong, except choices made by hand.
+- Return of capital and buying or selling crypto at the broker count as investing, and
+  payments to the Ministério da Fazenda as taxes.
 - Shares counted twice: with a B3 statement imported and the same broker connected by Open
   Finance, each ticker showed in both and the investments total nearly doubled. A ticker the
   connected broker reports now counts there only, for that person; the B3 portfolio keeps

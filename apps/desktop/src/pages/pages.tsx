@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 import { Accounts } from "@/components/accounts";
 import { B3Import } from "@/components/b3-import";
 import { Contribution } from "@/components/contribution";
+import { Filing } from "@/components/filing";
 import { Connections } from "@/components/connections";
 import { ImportStatement } from "@/components/import-statement";
 import { Investments } from "@/components/investments";
@@ -68,10 +69,15 @@ export function MonthPage({ data, onOpen }: Props & { onOpen: (filter: Transacti
 }
 
 export function TransactionsPage({ data, owner, onChanged, onError, initial }: Props & { initial?: TransactionFilter }) {
+  // "Uncategorized" on the Month page opens straight into filing.
+  const [filing, setFiling] = useState(initial?.category === "none");
   return (
     <div className="space-y-6">
       <PageHeader title={t("Transactions")} description={t("Everything that came in and went out, newest first.")} />
-      <Transactions accounts={data.accounts} categories={data.categories} owner={owner} onChanged={onChanged} onError={onError} initial={initial} />
+      <Filing owner={owner} categories={data.categories} open={filing} onOpen={setFiling} onChanged={onChanged} onError={onError} />
+      {!filing && (
+        <Transactions accounts={data.accounts} categories={data.categories} owner={owner} onChanged={onChanged} onError={onError} initial={initial} />
+      )}
     </div>
   );
 }

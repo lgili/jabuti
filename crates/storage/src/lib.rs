@@ -425,6 +425,19 @@ impl Store {
         .collect()
     }
 
+    /// Transactions nobody filed, newest first: no category, and not left so by hand.
+    pub fn unfiled_transactions(&self) -> Result<Vec<Transaction>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, account_id, date, description, amount, currency, pending, category_id,
+                    provider_category, counterpart, installment
+             FROM transactions WHERE deleted_at IS NULL AND date <= date('now', 'localtime')
+               AND category_id IS NULL AND category_source IS NOT 'manual'
+               AND account_id NOT IN (SELECT account_id FROM account_prefs WHERE hidden = 1 AND deleted_at IS NULL)
+             ORDER BY date DESC, description",
+        )?;
+        stmt.query_map([], transaction_from_row)?.collect()
+    }
+
     /// "Yes, this category is right": the choice becomes the person's own.
     pub fn confirm_category(&self, transaction_id: Uuid) -> Result<()> {
         self.conn.execute(
@@ -577,10 +590,15 @@ impl Store {
             )?;
         }
         for r in &rules {
-            tx.execute(
+            let added = tx.execute(
                 "INSERT OR IGNORE INTO rules (id, pattern, category_id, updated_at) VALUES (?1, ?2, ?3, ?4)",
                 params![r.id.to_string(), r.pattern, r.category_id.to_string(), now_ms()],
             )?;
+            // A default that arrives with an app update also fixes what older rules got wrong
+            // ("juros s capital" is income, not the fee "juros" made of it).
+            if added == 1 {
+                refile_for(&tx, r, true)?;
+            }
         }
         categorize_uncategorized(&tx)?;
         tx.pragma_update(None, "user_version", MIGRATIONS.len() as i64)?;
@@ -1837,11 +1855,37 @@ fn link_transfers(c: &Connection) -> Result<()> {
         return Ok(());
     }
     let now = now_ms();
+    // Salary moved by portability arrives from the person's own document, but it is income:
+    // the account it left is the employer's, not one of theirs.
+    let salary = jabuti_core::stable_id("default:category:salary");
+    let salary_rules: Vec<Rule> = list_rules(c)?
+        .into_iter()
+        .filter(|r| r.category_id == salary)
+        .collect();
+    let unfiled: Vec<(String, String)> = c
+        .prepare(
+            "SELECT id, description FROM transactions
+             WHERE deleted_at IS NULL AND category_source IS NOT 'manual'
+               AND (category_id IS NULL OR category_source = 'transfer')
+               AND EXISTS(SELECT 1 FROM categories WHERE id = ?1 AND deleted_at IS NULL)",
+        )?
+        .query_map([salary.to_string()], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_>>()?;
+    for (id, description) in unfiled {
+        if categorize(&description, &salary_rules).is_some() {
+            c.execute(
+                "UPDATE transactions SET category_id = ?2, category_source = 'rule', updated_at = ?3
+                 WHERE id = ?1",
+                params![id, salary.to_string(), now],
+            )?;
+        }
+    }
     c.execute(
         "UPDATE transactions SET category_id = ?1, category_source = 'transfer', updated_at = ?2
          WHERE deleted_at IS NULL AND category_source IS NOT 'manual' AND category_id IS NOT ?1
+           AND category_id IS NOT ?3
            AND counterpart IN (SELECT document FROM own_documents WHERE deleted_at IS NULL)",
-        params![transfers, now],
+        params![transfers, now, salary.to_string()],
     )?;
 
     let rows: Vec<(String, String, NaiveDate, Decimal)> = c
@@ -2590,6 +2634,67 @@ mod tests {
             .add_own_documents("Ana", &["11122233344".into()])
             .unwrap();
         assert_eq!(cat_of(&store, to_wife.id), transfers);
+    }
+
+    #[test]
+    fn salary_from_the_persons_own_document_is_income_not_a_transfer() {
+        let mut store = Store::open_in_memory().unwrap();
+        let (c, a) = (connection(), demo::accounts().remove(0));
+        store
+            .add_own_documents("Ana", &["11122233344".into()])
+            .unwrap();
+        let mut pay = tx(&a, "TedSalary", "2026-12-05", "5000", false);
+        pay.counterpart = Some("11122233344".into());
+        pay.provider_category = Some("04000000".into()); // the bank calls it a same-person transfer
+        let mut own = tx(&a, "Tef", "2026-12-06", "-300", false);
+        own.counterpart = Some("11122233344".into());
+        let mut jcp = tx(
+            &a,
+            "JUROS S/ CAPITAL - À VISTA s/ ITAUUNIBANCO",
+            "2026-12-07",
+            "40",
+            false,
+        );
+        jcp.provider_category = Some("02020000".into());
+        let all = [pay.clone(), own.clone(), jcp.clone()];
+        store
+            .apply_sync(&c, std::slice::from_ref(&a), &all, None)
+            .unwrap();
+        let cats = store.list_categories().unwrap();
+        let named = |n: &str| cats.iter().find(|c| c.name == n).map(|c| c.id);
+        let cat_of = |store: &Store, id| {
+            store
+                .recent_transactions(10)
+                .unwrap()
+                .into_iter()
+                .find(|t| t.id == id)
+                .unwrap()
+                .category_id
+        };
+        assert_eq!(cat_of(&store, pay.id), named("Salary"));
+        assert_eq!(cat_of(&store, own.id), named("Transfers"));
+        assert_eq!(cat_of(&store, jcp.id), named("Investment income")); // not the fee "juros"
+
+        // What an older version filed wrong is put right by the next pass.
+        let transfers = named("Transfers").unwrap().to_string();
+        store
+            .conn
+            .execute(
+                "UPDATE transactions SET category_id = ?1, category_source = 'transfer' WHERE id = ?2",
+                params![transfers, pay.id.to_string()],
+            )
+            .unwrap();
+        store
+            .apply_sync(&c, std::slice::from_ref(&a), &[], None)
+            .unwrap();
+        assert_eq!(cat_of(&store, pay.id), named("Salary"));
+
+        // A choice made by hand stays.
+        store.set_category(pay.id, named("Other income")).unwrap();
+        store
+            .apply_sync(&c, std::slice::from_ref(&a), &[], None)
+            .unwrap();
+        assert_eq!(cat_of(&store, pay.id), named("Other income"));
     }
 
     #[test]

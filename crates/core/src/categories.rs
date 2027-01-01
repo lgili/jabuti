@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
+use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -169,14 +170,14 @@ pub fn defaults() -> (Vec<Category>, Vec<Rule>) {
         ("leisure", "Leisure", Expense, &["cinema", "ingresso", "steam", "playstation", "sesc", "parque"]),
         ("subscriptions", "Subscriptions", Expense, &["netflix", "spotify", "disney", "youtube", "amazon prime", "icloud", "apple com bill", "applecombill", "google one", "github", "openai", "chatgpt", "anthropic", "claude", "digitalocean"]),
         ("travel", "Travel", Expense, &["airbnb", "booking", "latam", "azul", "gol", "hotel"]),
-        ("fees", "Taxes & fees", Expense, &["iof", "tarifa", "juros", "anuidade", "iptu", "ipva", "darf"]),
+        ("fees", "Taxes & fees", Expense, &["iof", "tarifa", "juros", "anuidade", "iptu", "ipva", "darf", "ministerio da fazenda"]),
         ("other_expense", "Other", Expense, &[]),
-        ("salary", "Salary", Income, &["salario"]),
-        ("investment_income", "Investment income", Income, &["rendimento", "rendimentos", "dividendos", "proventos", "jcp", "juros sobre capital"]),
+        ("salary", "Salary", Income, &["salario", "tedsalary"]),
+        ("investment_income", "Investment income", Income, &["rendimento", "rendimentos", "dividendos", "proventos", "jcp", "juros sobre capital", "juros s capital"]),
         ("other_income", "Other income", Income, &[]),
         ("transfers", "Transfers", Transfer, &[]),
         ("card_payment", "Card payment", Transfer, &["fatura", "pagamento recebido"]),
-        ("investments", "Investments", Transfer, &["aplicacao", "resgate", "cdb", "tesouro direto", "recebido de investimentos", "consorcio"]),
+        ("investments", "Investments", Transfer, &["aplicacao", "resgate", "cdb", "tesouro direto", "recebido de investimentos", "consorcio", "restituicao de capital", "compra de criptoativo", "venda de criptoativo"]),
     ];
     let mut categories = Vec::new();
     let mut rules = Vec::new();
@@ -203,24 +204,96 @@ const NOISE: &[&str] = &[
     "pelo", "pela", "compra", "compras", "cartao", "debito", "credito", "pagamento", "pagto", "pag",
     "pg", "ifd", "mp", "ec", "ebn", "dl", "sq", "pp", "htm", "de", "da", "do", "das", "dos", "para",
     "com", "br", "www", "ltda", "sa", "me", "eireli", "epp", "parcela", "no", "na", "em", "e",
+    "banco", "bankslip", "efetuado",
 ];
 
 /// A rule pattern learned from one description: its first meaningful word, plus the next one
-/// when it is meaningful too ("IFD*IFOOD CLUB" -> "ifood club"). Matches as a word sequence.
+/// when it is meaningful too ("IFD*IFOOD CLUB" -> "ifood club"), reaching over a "de" or "da"
+/// ("maria da silva", not every Maria). Matches as a word sequence.
 pub fn suggest_pattern(description: &str) -> Option<String> {
     let text = normalize(description);
     let words: Vec<&str> = text.split(' ').collect();
-    let useful =
-        |w: &str| w.len() >= 2 && !w.chars().any(|c| c.is_ascii_digit()) && !NOISE.contains(&w);
+    // Digits are codes and store numbers, except in a short name ("c6", "b3").
+    let useful = |w: &str| {
+        let name = !w.chars().any(|c| c.is_ascii_digit())
+            || (w.len() <= 3 && w.chars().any(char::is_alphabetic));
+        w.len() >= 2 && name && !NOISE.contains(&w)
+    };
     let start = words.iter().position(|w| useful(w))?;
     let mut pattern = words[start].to_owned();
-    if let Some(next) = words
+    let joined = words
         .get(start + 1)
-        .filter(|w| useful(w) && **w != words[start])
-    {
+        .filter(|w| ["de", "da", "do", "das", "dos", "e"].contains(*w));
+    let (link, next) = match joined {
+        Some(link) => (Some(link), words.get(start + 2)),
+        None => (None, words.get(start + 1)),
+    };
+    if let Some(next) = next.filter(|w| useful(w) && **w != words[start]) {
+        if let Some(link) = link {
+            pattern = format!("{pattern} {link}");
+        }
         pattern = format!("{pattern} {next}");
     }
     Some(pattern)
+}
+
+/// Transactions nobody filed that one rule would file together: one thing to decide.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Unfiled {
+    /// The rule that files them all. `None`: a lone transaction with no name to learn from.
+    pub pattern: Option<String>,
+    /// The newest one's description, as the bank wrote it.
+    pub description: String,
+    pub ids: Vec<Uuid>,
+    pub currency: String,
+    /// Money out and money in, both positive.
+    pub spent: Decimal,
+    pub received: Decimal,
+    pub first: NaiveDate,
+    pub last: NaiveDate,
+}
+
+/// Groups uncategorized transactions by the rule that would file them: the group with the most
+/// transactions first, then the most money.
+pub fn unfiled(txs: &[Transaction]) -> Vec<Unfiled> {
+    let mut groups: Vec<Unfiled> = Vec::new();
+    for t in txs {
+        let pattern = suggest_pattern(&t.description);
+        let at = pattern.as_ref().and_then(|p| {
+            groups
+                .iter()
+                .position(|g| g.pattern.as_ref() == Some(p) && g.currency == t.currency)
+        });
+        let at = at.unwrap_or_else(|| {
+            groups.push(Unfiled {
+                pattern,
+                description: t.description.clone(),
+                ids: Vec::new(),
+                currency: t.currency.clone(),
+                spent: Decimal::ZERO,
+                received: Decimal::ZERO,
+                first: t.date,
+                last: t.date,
+            });
+            groups.len() - 1
+        });
+        let g = &mut groups[at];
+        g.ids.push(t.id);
+        if t.amount.is_sign_negative() {
+            g.spent -= t.amount;
+        } else {
+            g.received += t.amount;
+        }
+        if t.date > g.last {
+            g.last = t.date;
+            g.description = t.description.clone();
+        }
+        g.first = g.first.min(t.date);
+    }
+    groups.sort_by(|a, b| {
+        (b.ids.len(), b.spent + b.received).cmp(&(a.ids.len(), a.spent + a.received))
+    });
+    groups
 }
 
 /// Former default rules that filed every PIX/TED as a transfer, hiding real payments (a PIX
@@ -274,7 +347,11 @@ mod tests {
             ("Uber Uber *Trip Help.U", "uber"),
             (
                 "Transferencia enviada pelo Pix · para Maria da Silva",
-                "maria",
+                "maria da silva",
+            ),
+            (
+                "InternalTransfer · para BANCO BTG PACTUAL S.A.",
+                "internaltransfer",
             ),
             ("Supermercados Imperatriz 0123", "supermercados imperatriz"),
             ("PG *Loja 2 Irmaos", "loja"),
@@ -289,6 +366,59 @@ mod tests {
             assert_eq!(categorize(desc, &[rule]), Some(Uuid::max()), "{desc}");
         }
         assert_eq!(suggest_pattern("PIX 123 · 45"), None);
+        // How the money moved is not a name, and a short name may have a digit.
+        assert_eq!(
+            suggest_pattern("Bankslip · para BANCO C6 S.A.").as_deref(),
+            Some("c6")
+        );
+        assert_eq!(suggest_pattern("Loja 0123").as_deref(), Some("loja"));
+    }
+
+    #[test]
+    fn unfiled_transactions_group_by_the_rule_that_would_file_them() {
+        let tx = |description: &str, date: &str, amount: &str| Transaction {
+            id: stable_id(&format!("{description}{date}")),
+            account_id: Uuid::nil(),
+            date: date.parse().unwrap(),
+            description: description.into(),
+            amount: amount.parse().unwrap(),
+            currency: "BRL".into(),
+            pending: false,
+            category_id: None,
+            provider_category: None,
+            counterpart: None,
+            installment: None,
+        };
+        let txs = [
+            tx("Pix", "2026-12-01", "-10"),
+            tx("Transferência enviada|Ana Lima", "2026-11-05", "-700"),
+            tx(
+                "Transferência enviada pelo Pix|ANA LIMA",
+                "2026-12-05",
+                "-800",
+            ),
+            tx("Transferência Recebida|Ana Lima", "2026-10-05", "50"),
+            tx("Pix", "2026-12-02", "-900"),
+        ];
+        let groups = unfiled(&txs);
+        let ana = &groups[0];
+        assert_eq!(ana.pattern.as_deref(), Some("ana lima"));
+        assert_eq!(ana.ids.len(), 3);
+        assert_eq!(
+            (ana.spent, ana.received),
+            ("1500".parse().unwrap(), "50".parse().unwrap())
+        );
+        assert_eq!(ana.description, "Transferência enviada pelo Pix|ANA LIMA");
+        assert_eq!(
+            (ana.first, ana.last),
+            ("2026-10-05".parse().unwrap(), "2026-12-05".parse().unwrap())
+        );
+        // A bare "Pix" names nobody: each one is decided alone, the larger first.
+        assert_eq!(groups.len(), 3);
+        assert_eq!(
+            (groups[1].pattern.as_ref(), groups[1].spent),
+            (None, "900".parse().unwrap())
+        );
     }
 
     #[test]
@@ -327,6 +457,22 @@ mod tests {
             ("Transação de NuTag", Some("Transport")),
             ("Pagamento recebido", Some("Card payment")), // card side of a bill payment
             ("Supermercados Imperatr", Some("Groceries")),
+            // Interest on equity from a company whose name is also a petrol station or a utility.
+            (
+                "JUROS S/ CAPITAL - À VISTA s/ PETROBRAS PN",
+                Some("Investment income"),
+            ),
+            (
+                "JUROS S/ CAPITAL - À VISTA s/ CEMIG PN",
+                Some("Investment income"),
+            ),
+            ("TedSalary", Some("Salary")),
+            (
+                "RESTITUICAO DE CAPITAL - À VISTA s/ FII",
+                Some("Investments"),
+            ),
+            ("COMPRA DE CRIPTOATIVO - BITCOIN", Some("Investments")),
+            ("Pix · para MINISTERIO DA FAZENDA", Some("Taxes & fees")),
         ];
         for (description, want) in cases {
             assert_eq!(
