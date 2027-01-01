@@ -178,14 +178,16 @@ fn is_payment(t: &Transaction, categories: &[Category]) -> bool {
 /// pending, so not yet on a closed bill, from the last purchase it closed up to `until` (today,
 /// or the day before the bill closes, so the installments still to land on it count). Payments
 /// of earlier bills are left out and refunds net out; a purchase stays whatever its category.
-/// `None` when the bank marks none as pending: not every bank does.
+/// `None` when the bank marks none as pending (not every bank does), unless the day the bill
+/// opened is known (`since`): then the cycle is every purchase from that day on.
 pub fn open_cycle(
     txs: &[Transaction],
     categories: &[Category],
     card: Uuid,
+    since: Option<NaiveDate>,
     until: NaiveDate,
 ) -> Option<Decimal> {
-    let open = open_cycle_rows(txs, categories, card, until);
+    let open = open_cycle_rows(txs, categories, card, since, until);
     (!open.is_empty()).then(|| -open.iter().map(|t| t.amount).sum::<Decimal>())
 }
 
@@ -194,6 +196,7 @@ pub fn open_cycle_rows<'a>(
     txs: &'a [Transaction],
     categories: &[Category],
     card: Uuid,
+    since: Option<NaiveDate>,
     until: NaiveDate,
 ) -> Vec<&'a Transaction> {
     let bought = || {
@@ -202,9 +205,17 @@ pub fn open_cycle_rows<'a>(
     };
     // A pending row older than the last closed purchase is a leftover, not this cycle.
     let closed = bought().filter(|t| !t.pending).map(|t| t.date).max();
-    bought()
-        .filter(|t| t.pending && closed.is_none_or(|c| t.date >= c))
-        .collect()
+    match since {
+        // shortcut: a bank that does mark them, right after closing a bill, also has none
+        // pending; a purchase it dated on the closing day and put on the closed bill would
+        // count here. Upgrade if a bank is seen doing that.
+        Some(since) if !bought().any(|t| t.pending) => {
+            bought().filter(|t| t.date >= since).collect()
+        }
+        _ => bought()
+            .filter(|t| t.pending && closed.is_none_or(|c| t.date >= c))
+            .collect(),
+    }
 }
 
 /// When a card's open bill is due and when it closes.
@@ -213,6 +224,8 @@ pub struct BillDates {
     pub due: NaiveDate,
     /// The first day whose purchases go to the following bill; `None` when it can't be told.
     pub closes: Option<NaiveDate>,
+    /// The first day of the open bill, when the user said which day the card closes on.
+    pub opens: Option<NaiveDate>,
     /// Whether the card's own purchases pin `closes` to within a day.
     pub exact: bool,
 }
@@ -276,9 +289,11 @@ pub fn bill_dates(
             Some(c) if c < today => due.checked_add_months(Months::new(1))?,
             _ => due,
         };
+        let closes = before(due);
         return Some(BillDates {
             due,
-            closes: before(due),
+            closes,
+            opens: closes.and_then(before),
             exact: true,
         });
     }
@@ -319,6 +334,7 @@ pub fn bill_dates(
     Some(BillDates {
         due,
         closes,
+        opens: None,
         exact: closes.is_some() && most.is_some_and(|most| most - least <= 1),
     })
 }
@@ -361,11 +377,11 @@ mod tests {
         ];
         let today = day("2027-01-01");
         assert_eq!(
-            open_cycle(&txs, &categories, card, today),
+            open_cycle(&txs, &categories, card, None, today),
             Some("75.00".parse().unwrap())
         );
         // A bank that marks nothing as pending gives no open cycle, not a zero.
-        assert_eq!(open_cycle(&txs[1..2], &categories, card, today), None);
+        assert_eq!(open_cycle(&txs[1..2], &categories, card, None, today), None);
     }
 
     #[test]
@@ -402,7 +418,7 @@ mod tests {
             (day("2027-01-12"), Some(day("2027-01-05")), true)
         );
         assert_eq!(
-            open_cycle(&txs, &[], card, dates.last_day(today)),
+            open_cycle(&txs, &[], card, None, dates.last_day(today)),
             Some("30.00".parse().unwrap())
         );
 
@@ -439,6 +455,30 @@ mod tests {
         assert_eq!(bill_dates(&txs, &[], card, &[], None, today), None);
         let dates = bill_dates(&txs[..2], &[], card, &dues, None, today).unwrap();
         assert_eq!(dates.closes, None);
+
+        // A bank that marks nothing as pending: with the user's closing day, the open bill is
+        // the purchases from the day it opened to the day before it closes.
+        let plain = ["2026-12-03", "2026-12-04", "2026-12-20", "2027-01-04"].map(|d| tx(d, false));
+        let dates = set(4, today);
+        assert_eq!(
+            (dates.opens, dates.closes),
+            (Some(day("2026-12-04")), Some(day("2027-01-04")))
+        );
+        let until = dates.last_day(today);
+        assert_eq!(
+            open_cycle(&plain, &[], card, dates.opens, until),
+            Some("20.00".parse().unwrap())
+        );
+        // Where the bank does mark them, its own line between the bills is the one used.
+        let marked = [
+            tx("2026-12-03", false),
+            tx("2026-12-20", false),
+            tx("2026-12-30", true),
+        ];
+        assert_eq!(
+            open_cycle(&marked, &[], card, dates.opens, until),
+            Some("10.00".parse().unwrap())
+        );
     }
 
     fn acct(currency: &str, balance: &str) -> Account {

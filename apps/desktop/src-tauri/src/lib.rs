@@ -887,10 +887,13 @@ fn search_transactions(
             .collect();
         // The same days the card on Home adds up.
         let day = closing_day(&store, card)?;
-        let until = jabuti_core::bill_dates(&txs, &categories, card, &dues, day, today)
-            .map_or(today, |d| d.last_day(today));
+        let dates = jabuti_core::bill_dates(&txs, &categories, card, &dues, day, today);
+        let (since, until) = (
+            dates.and_then(|d| d.opens),
+            dates.map_or(today, |d| d.last_day(today)),
+        );
         let open: std::collections::BTreeSet<Uuid> =
-            jabuti_core::open_cycle_rows(&txs, &categories, card, until)
+            jabuti_core::open_cycle_rows(&txs, &categories, card, since, until)
                 .iter()
                 .map(|t| t.id)
                 .collect();
@@ -1980,7 +1983,8 @@ fn card_outlooks(
         let closing_day = closing_day(store, a.id)?;
         let dates = jabuti_core::bill_dates(&recent, categories, a.id, &dues, closing_day, today);
         let until = dates.map_or(today, |d| d.last_day(today));
-        let open_cycle = jabuti_core::open_cycle(&recent, categories, a.id, until);
+        let since = dates.and_then(|d| d.opens);
+        let open_cycle = jabuti_core::open_cycle(&recent, categories, a.id, since, until);
         if bills.is_empty() && upcoming.is_empty() && open_cycle.is_none() {
             continue;
         }
