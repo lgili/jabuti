@@ -540,6 +540,7 @@ fn import_statement(
                 },
                 currency: "BRL".into(),
                 balance: Decimal::ZERO,
+                credit_limit: None,
             };
             store.upsert_account(&a).map_err(err)?;
             a
@@ -1058,6 +1059,7 @@ fn crypto_account(owner: Option<&str>) -> Account {
         kind: AccountKind::Investment,
         currency: "BRL".into(),
         balance: Decimal::ZERO,
+        credit_limit: None,
     }
 }
 

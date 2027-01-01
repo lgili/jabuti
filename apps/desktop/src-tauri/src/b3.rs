@@ -30,6 +30,7 @@ fn account_for(owner: Option<&str>) -> Account {
         kind: AccountKind::Investment,
         currency: "BRL".into(),
         balance: Decimal::ZERO,
+        credit_limit: None,
     }
 }
 

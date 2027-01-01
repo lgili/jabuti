@@ -97,6 +97,9 @@ pub struct Account {
     pub currency: String,
     /// Signed: what you owe (credit card) is negative.
     pub balance: Decimal,
+    /// A credit card's total limit, when the bank says it.
+    #[serde(default)]
+    pub credit_limit: Option<Decimal>,
 }
 
 /// A credit card's latest bill (fatura). The card's balance is the whole used limit, which
@@ -172,6 +175,7 @@ mod tests {
             kind: AccountKind::Checking,
             currency: currency.into(),
             balance: balance.parse().unwrap(),
+            credit_limit: None,
         }
     }
 

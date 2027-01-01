@@ -94,6 +94,7 @@ fn statement(stmt: &Doc, kind: Option<AccountKind>, org: &str) -> Result<Stateme
             .and_then(|b| b.leaf("BALAMT"))
             .and_then(|b| signed_amount(&b))
             .unwrap_or(Decimal::ZERO),
+        credit_limit: None,
     };
 
     let mut seen: HashMap<String, usize> = HashMap::new();

@@ -347,6 +347,8 @@ CREATE TABLE tag_budgets (
     "ALTER TABLE tag_budgets ADD COLUMN whole INTEGER NOT NULL DEFAULT 0;",
     // Behind on a loan: the installments from this number on haven't been paid.
     "ALTER TABLE loans ADD COLUMN unpaid_from INTEGER;",
+    // A credit card's total limit, as the bank reports it.
+    "ALTER TABLE accounts ADD COLUMN credit_limit TEXT;",
 ];
 
 /// Devices sync only when both run the same schema.
@@ -621,7 +623,8 @@ impl Store {
 
     fn accounts_where(&self, hidden: bool) -> Result<Vec<Account>> {
         let mut stmt = self.conn.prepare(
-            "SELECT a.id, COALESCE(p.name, a.name), a.institution, a.kind, a.currency, a.balance
+            "SELECT a.id, COALESCE(p.name, a.name), a.institution, a.kind, a.currency, a.balance,
+                    a.credit_limit
              FROM accounts a LEFT JOIN account_prefs p ON p.account_id = a.id AND p.deleted_at IS NULL
              WHERE a.deleted_at IS NULL AND COALESCE(p.hidden, 0) = ?1
              ORDER BY a.institution, 2",
@@ -1967,12 +1970,14 @@ fn categorize_uncategorized(c: &Connection) -> Result<usize> {
 
 fn upsert_account(c: &Connection, a: &Account) -> Result<()> {
     c.execute(
-        "INSERT INTO accounts (id, name, institution, kind, currency, balance, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        // A write that doesn't know the limit (an import, an older bank answer) keeps it.
+        "INSERT INTO accounts (id, name, institution, kind, currency, balance, updated_at, credit_limit)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(id) DO UPDATE SET
             name = excluded.name, institution = excluded.institution, kind = excluded.kind,
             currency = excluded.currency, balance = excluded.balance,
-            updated_at = excluded.updated_at, deleted_at = NULL",
+            updated_at = excluded.updated_at, deleted_at = NULL,
+            credit_limit = COALESCE(excluded.credit_limit, credit_limit)",
         params![
             a.id.to_string(),
             a.name,
@@ -1981,6 +1986,7 @@ fn upsert_account(c: &Connection, a: &Account) -> Result<()> {
             a.currency,
             a.balance.to_string(),
             now_ms(),
+            a.credit_limit.map(|l| l.to_string()),
         ],
     )?;
     Ok(())
@@ -2066,6 +2072,17 @@ fn account_from_row(row: &Row) -> Result<Account> {
         kind: parse(row, 3, AccountKind::from_str)?,
         currency: row.get(4)?,
         balance: parse(row, 5, Decimal::from_str)?,
+        credit_limit: row
+            .get::<_, Option<String>>(6)?
+            .map(|l| Decimal::from_str(&l))
+            .transpose()
+            .map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    6,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
     })
 }
 
@@ -2454,6 +2471,14 @@ mod tests {
         let got = store.list_accounts().unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].balance, a.balance);
+
+        // A card's limit is stored, and a later write that doesn't know it keeps it.
+        a.credit_limit = Some("8000.00".parse().unwrap());
+        store.upsert_account(&a).unwrap();
+        a.credit_limit = None;
+        store.upsert_account(&a).unwrap();
+        let limit = store.list_accounts().unwrap()[0].credit_limit;
+        assert_eq!(limit, Some("8000.00".parse().unwrap()));
     }
 
     #[test]
@@ -2474,7 +2499,7 @@ mod tests {
         store
             .conn
             .execute(
-                "INSERT INTO accounts VALUES (?1, 'x', 'x', 'cash', 'BRL', 'not-a-number', 0, NULL)",
+                "INSERT INTO accounts VALUES (?1, 'x', 'x', 'cash', 'BRL', 'not-a-number', 0, NULL, NULL)",
                 [jabuti_core::new_id().to_string()],
             )
             .unwrap();

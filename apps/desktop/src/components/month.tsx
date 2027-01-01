@@ -99,9 +99,29 @@ function PaceNote({ pace, money }: { pace: Pace; money: (v: string) => string })
   );
 }
 
+/** A total of the running month against what the whole month is expected to reach. */
+function Progress({ label, dot, bar, value, share, note }: { label: string; dot: string; bar: string; value: string; /** 0 to 1 of what is expected. */ share?: number; note?: ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
+        <span className={cn("size-2 shrink-0 rounded-full", dot)} aria-hidden />
+        {label}
+      </p>
+      <p className="truncate text-lg font-semibold tabular-nums sm:text-xl">{value}</p>
+      {share !== undefined && (
+        <div className="bg-muted h-1.5 overflow-hidden rounded-full" aria-hidden>
+          <div className={cn("h-full rounded-full", bar)} style={{ width: `${Math.min(share, 1) * 100}%` }} />
+        </div>
+      )}
+      {note && <p className="text-muted-foreground text-xs tabular-nums">{note}</p>}
+    </div>
+  );
+}
+
 /**
- * The running month on the Home page: what came in, went out and is left so far, the pace, and
- * the categories that weighed most. The Month page has the rest.
+ * The running month on the Home page, in numbers: what went out and came in so far against
+ * what the month is expected to reach, where it ends, and the categories that weighed most.
+ * The Month page has the rest.
  */
 export function MonthNow({
   months,
@@ -114,7 +134,7 @@ export function MonthNow({
 }: {
   months: MonthSummary[];
   pace: Pace | null;
-  /** The month's total budget, when one is set. */
+  /** The month's total budget: shown when there is no history to expect from. */
   budget?: string;
   currency: string;
   categories: Category[];
@@ -122,41 +142,61 @@ export function MonthNow({
   onMonth: () => void;
 }) {
   const m = months[months.length - 1];
-  const previous = months.length > 1 ? months[months.length - 2] : undefined;
   const category = new Map(categories.map((c) => [c.id, c]));
   const money = (v: string) => formatMoney(v, currency);
   const top = m.categories.slice(0, 4);
   const most = Math.max(...top.map((c) => Number(c.amount)), 1); // proportions only
-  // In the first days the month says little: how the one before ended is the news.
-  const early = new Date().getDate() <= 7;
+  // Number() only for the bars' proportions.
+  const share = (v: string, of: string) => (Number(of) > 0 ? Number(v) / Number(of) : 0);
 
   return (
     <Card className="gap-0 py-0">
       <div className="flex items-center justify-between gap-3 px-5 py-3">
-        <h2 className="min-w-0 truncate font-semibold first-letter:uppercase">{t("{month} so far", { month: fmt(m.month, { month: "long" }) })}</h2>
+        <h2 className="min-w-0 truncate font-semibold first-letter:uppercase">{fmt(m.month, { month: "long" })}</h2>
         <Button variant="ghost" size="sm" className="text-muted-foreground -mr-2 shrink-0 max-md:h-11" onClick={onMonth}>
           {t("Month")} <ArrowRight />
         </Button>
       </div>
       <div className="xl:grid xl:grid-cols-[3fr_2fr]">
         <div className="space-y-4 px-5 pb-5">
-          <Totals
-            m={m}
-            money={money}
-            outNote={
-              budget && (
-                <span className={Number(m.spending) > Number(budget) ? "text-red-600 dark:text-red-400" : undefined}>
-                  {t("of {amount} budgeted", { amount: money(budget) })}
+          <div className="grid grid-cols-2 gap-4">
+            <Progress
+              label={t("Went out")}
+              dot="bg-chart-2"
+              bar="bg-chart-2"
+              value={money(m.spending)}
+              share={pace ? share(m.spending, pace.forecast_spending) : budget ? share(m.spending, budget) : undefined}
+              note={
+                pace
+                  ? t("of {amount} expected", { amount: money(pace.forecast_spending) })
+                  : budget && t("of {amount} budgeted", { amount: money(budget) })
+              }
+            />
+            <Progress
+              label={t("Came in")}
+              dot="bg-chart-1"
+              bar="bg-chart-1"
+              value={money(m.income)}
+              share={pace ? share(m.income, pace.forecast_income) : undefined}
+              note={pace && t("of {amount} expected", { amount: money(pace.forecast_income) })}
+            />
+          </div>
+          {pace ? (
+            <div className="border-border space-y-1 border-t pt-3">
+              <p className="flex items-baseline justify-between gap-3 text-sm">
+                <span>{isNegative(pace.forecast_left) ? t("Expected to end short by") : t("Expected to be left over")}</span>
+                <span className={cn("shrink-0 font-semibold tabular-nums", isNegative(pace.forecast_left) ? "text-red-600 dark:text-red-400" : "text-positive")}>
+                  {money(unsigned(pace.forecast_left))}
                 </span>
-              )
-            }
-          />
-          {pace && <PaceNote pace={pace} money={money} />}
-          {early && previous && (
-            <p className="text-muted-foreground text-sm tabular-nums first-letter:uppercase">
-              {isNegative(previous.left)
-                ? t("{month} ended {amount} short.", { month: fmt(previous.month, { month: "long" }), amount: money(unsigned(previous.left)) })
-                : t("{month} ended with {amount} left over.", { month: fmt(previous.month, { month: "long" }), amount: money(previous.left) })}
+              </p>
+              <p className="text-muted-foreground text-xs">{t("Expected from the three months before.")}</p>
+            </div>
+          ) : (
+            <p className="border-border flex items-baseline justify-between gap-3 border-t pt-3 text-sm">
+              <span>{isNegative(m.left) ? t("Short") : t("Left over")}</span>
+              <span className={cn("shrink-0 font-semibold tabular-nums", isNegative(m.left) ? "text-red-600 dark:text-red-400" : "text-positive")}>
+                {money(unsigned(m.left))}
+              </span>
             </p>
           )}
         </div>

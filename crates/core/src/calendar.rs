@@ -373,6 +373,7 @@ mod tests {
             kind,
             currency: "BRL".into(),
             balance: Decimal::ZERO,
+            credit_limit: None,
         }
     }
     fn income(ticker: &str, date: &str, value: &str) -> Trade {

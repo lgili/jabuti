@@ -85,9 +85,11 @@ pub struct BankData {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreditData {
     pub brand: Option<String>,
     pub level: Option<String>,
+    pub credit_limit: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -515,6 +517,7 @@ pub fn investments_to_domain(
                 kind: AccountKind::Investment,
                 currency: currency.clone(),
                 balance: value,
+                credit_limit: None,
             }),
         }
         holdings.push(Holding {
@@ -668,6 +671,13 @@ fn map_account(pa: &PAccount, institution: &str) -> Account {
         } else {
             balance
         },
+        // Zero is what some banks send for "not informed".
+        credit_limit: pa
+            .credit_data
+            .as_ref()
+            .and_then(|c| c.credit_limit)
+            .filter(|l| kind == AccountKind::CreditCard && *l > 0.0)
+            .map(decimal),
     }
 }
 
@@ -1048,9 +1058,15 @@ mod tests {
         .unwrap();
         let card: PAccount = serde_json::from_str(
             r#"{"id":"b","type":"CREDIT","subtype":"CREDIT_CARD","balance":1,"name":"ultraviolet-black",
-                "creditData":{"brand":"MASTERCARD","level":"BLACK"}}"#,
+                "creditData":{"brand":"MASTERCARD","level":"BLACK","creditLimit":12000.5}}"#,
         )
         .unwrap();
+        // The card's limit comes along; a bank account has none.
+        assert_eq!(
+            map_account(&card, "Nubank").credit_limit,
+            Some("12000.5".parse().unwrap())
+        );
+        assert_eq!(map_account(&checking, "Nubank").credit_limit, None);
         assert_eq!(account_institution(&checking, "MeuPluggy"), "Nubank");
         assert_eq!(account_institution(&card, "MeuPluggy"), "Nubank");
         assert_eq!(account_institution(&card, "Itaú"), "Itaú"); // direct connectors keep theirs

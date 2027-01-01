@@ -1,0 +1,168 @@
+import { ArrowRight, CreditCard } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import type { Account, CardBill } from "@/lib/api";
+import { formatDate, formatMoney, isNegative } from "@/lib/format";
+import { t, tName } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+// A bank's colour by a word of its name: the colour only, never its logo.
+const BRANDS: [string, string][] = [
+  ["nubank", "#820ad1"],
+  ["nu pagamentos", "#820ad1"],
+  ["itaú", "#ec7000"],
+  ["itau", "#ec7000"],
+  ["bradesco", "#cc092f"],
+  ["santander", "#d40000"],
+  ["banco do brasil", "#fcec00"],
+  ["caixa", "#005ca9"],
+  ["inter", "#ff7a00"],
+  ["c6", "#242424"],
+  ["btg", "#0b2859"],
+  ["xp", "#1f1f1f"],
+  ["picpay", "#11c76f"],
+  ["mercado pago", "#00a5e0"],
+  ["wise", "#9fe870"],
+  ["pagbank", "#1bb99a"],
+  ["pagseguro", "#1bb99a"],
+  ["sicredi", "#2f7d0c"],
+  ["sicoob", "#003641"],
+  ["safra", "#1a2451"],
+  ["neon", "#0090d4"],
+];
+const NEUTRAL = "#3f3f46";
+
+/** The brand colour and the text colour that reads on it (white or near-black, by contrast). */
+export function brand(institution: string): { bg: string; fg: string } {
+  // Whole words only: "xp" is not in "express".
+  const name = ` ${institution.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+  const bg = BRANDS.find(([word]) => name.includes(` ${word} `))?.[1] ?? NEUTRAL;
+  // WCAG relative luminance; above 0.18 near-black has the better contrast.
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(bg.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return { bg, fg: 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? "#111111" : "#ffffff" };
+}
+
+const unsigned = (amount: string) => amount.replace("-", "");
+
+/** A credit card drawn as a card: how much of the limit is in use, and the bill to pay. */
+function CardArt({ a, bill, owner, onOpen }: { a: Account; bill?: CardBill; owner?: string; onOpen: () => void }) {
+  const { bg, fg } = brand(a.institution);
+  const money = (v: string) => formatMoney(v, a.currency);
+  const used = unsigned(a.balance);
+  // Number() only for the bar's proportion.
+  const share = a.credit_limit ? Math.min(Number(used) / Number(a.credit_limit), 1) : null;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="focus-visible:ring-ring/50 relative flex min-h-40 flex-col justify-between gap-4 overflow-hidden rounded-2xl p-4 text-left shadow-sm outline-none focus-visible:ring-2"
+      style={{ background: `linear-gradient(135deg, ${bg}, color-mix(in oklab, ${bg}, black 35%))`, color: fg }}
+    >
+      {/* Two soft circles, like the print on a card. */}
+      <span className="pointer-events-none absolute -top-10 -right-8 size-36 rounded-full bg-current opacity-[0.07]" aria-hidden />
+      <span className="pointer-events-none absolute -right-16 -bottom-16 size-44 rounded-full bg-current opacity-[0.05]" aria-hidden />
+      <span className="flex items-start justify-between gap-3">
+        <span className="min-w-0">
+          <span className="block truncate font-semibold">{a.institution}</span>
+          <span className="block truncate text-xs opacity-80">{[tName(a.name), owner].filter(Boolean).join(" · ")}</span>
+        </span>
+        <CreditCard className="size-5 shrink-0 opacity-80" aria-hidden />
+      </span>
+      <span className="space-y-1.5">
+        <span className="flex flex-wrap items-baseline gap-x-1.5">
+          <span className="text-xl font-semibold tabular-nums">{money(used)}</span>
+          <span className="text-xs tabular-nums opacity-80">
+            {a.credit_limit ? t("of {limit} limit", { limit: money(a.credit_limit) }) : t("of the limit in use")}
+          </span>
+        </span>
+        {share !== null && (
+          <span className="block h-1.5 overflow-hidden rounded-full bg-current/20" aria-hidden>
+            <span className="block h-full rounded-full bg-current" style={{ width: `${Math.max(share * 100, 2)}%` }} />
+          </span>
+        )}
+        <span className="block text-xs tabular-nums opacity-90">
+          {bill ? `${t("Bill")} ${money(bill.total)} · ${t("due {date}", { date: formatDate(bill.due_date) })}` : t("No open bill")}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/**
+ * What the Home page opens with: each bank account's balance as a small tile, and each credit
+ * card as a card. Investments have their own page, so they are left out.
+ */
+export function Wallet({
+  accounts,
+  bills,
+  owners,
+  onOpen,
+}: {
+  accounts: Account[];
+  bills: CardBill[];
+  /** Account id -> owner; shown when the household has more than one person. */
+  owners?: Record<string, string>;
+  onOpen: () => void;
+}) {
+  const banks = accounts.filter((a) => a.kind === "checking" || a.kind === "savings" || a.kind === "cash");
+  const cards = accounts.filter((a) => a.kind === "credit_card");
+  if (banks.length + cards.length === 0) return null;
+  const today = new Date().toLocaleDateString("en-CA");
+  const heading = "text-muted-foreground text-sm font-medium";
+
+  return (
+    <section className="space-y-3">
+      {banks.length > 0 && (
+        <>
+          <div className="flex items-center justify-between">
+            <h2 className={heading}>{t("Accounts")}</h2>
+            <Button variant="ghost" size="sm" className="text-muted-foreground -mr-2 max-md:h-11" onClick={onOpen}>
+              {t("See all")} <ArrowRight />
+            </Button>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {banks.map((a) => {
+              const { bg, fg } = brand(a.institution);
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={onOpen}
+                  className="bg-card hover:border-primary/40 focus-visible:ring-ring/50 min-w-0 space-y-2 rounded-xl border p-3 text-left shadow-xs transition-colors outline-none focus-visible:ring-2"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold" style={{ background: bg, color: fg }} aria-hidden>
+                      {a.institution.trim().charAt(0).toUpperCase()}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium">{a.institution}</span>
+                      <span className="text-muted-foreground block truncate text-xs">
+                        {[tName(a.name), owners?.[a.id]].filter(Boolean).join(" · ")}
+                      </span>
+                    </span>
+                  </span>
+                  <span className={cn("block truncate font-semibold tabular-nums", isNegative(a.balance) && "text-red-600 dark:text-red-400")}>
+                    {formatMoney(a.balance, a.currency)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+      {cards.length > 0 && (
+        <>
+          <h2 className={cn(heading, banks.length > 0 && "pt-2")}>{t("Cards")}</h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {cards.map((a) => (
+              <CardArt key={a.id} a={a} bill={bills.find((b) => b.account_id === a.id && b.due_date >= today)} owner={owners?.[a.id]} onOpen={onOpen} />
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

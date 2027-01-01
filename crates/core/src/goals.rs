@@ -161,6 +161,7 @@ mod tests {
             kind: AccountKind::Savings,
             currency: currency.into(),
             balance: d(balance),
+            credit_limit: None,
         }
     }
 

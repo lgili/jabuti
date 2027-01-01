@@ -1,4 +1,4 @@
-import { ArrowRight, CreditCard, Landmark, Laptop, Receipt, Repeat, Settings, Sparkles, TrendingDown, TrendingUp, Upload, Wallet } from "lucide-react";
+import { ArrowRight, Landmark, Laptop, Receipt, Repeat, Settings, Sparkles, TrendingDown, TrendingUp, Upload, Wallet as WalletIcon } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { type ReactNode, useEffect, useState } from "react";
 
@@ -13,6 +13,7 @@ import { Filing } from "@/components/filing";
 import { MoneyFlow } from "@/components/money-flow";
 import { MonthNow } from "@/components/month";
 import { NetWorth } from "@/components/net-worth";
+import { Wallet } from "@/components/wallet";
 import { needsAttention } from "@/components/connections";
 import type { Page } from "@/components/shell";
 import { Button } from "@/components/ui/button";
@@ -37,7 +38,7 @@ function Stat({
   className,
 }: {
   className?: string;
-  icon: typeof Wallet;
+  icon: typeof WalletIcon;
   label: string;
   value: string;
   /** Smaller text after the value, e.g. "/month". */
@@ -205,10 +206,6 @@ export function Overview({
 
   const cur = mainCurrency(data.net_worth);
   const change = data.changes.find((c) => c.currency === cur && c.days === 30 && Number(c.delta) !== 0);
-  const today = new Date().toLocaleDateString("en-CA");
-  const bill = data.bills
-    .filter((b) => b.due_date >= today)
-    .sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
   const category = new Map(data.categories.map((c) => [c.id, c]));
   const account = new Map(data.accounts.map((a) => [a.id, tName(a.name)]));
   const greeting = new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(new Date());
@@ -226,7 +223,8 @@ export function Overview({
         </Button>
       </header>
 
-      {/* The month comes first: it is what the page is opened for. */}
+      {/* What there is, then how the month is going: numbers first, few words. */}
+      <Wallet accounts={data.accounts} bills={data.bills} owners={data.people.length > 1 ? data.owners : undefined} onOpen={() => onNavigate("accounts")} />
       {data.months.length > 0 && (
         <MonthNow
           months={data.months}
@@ -243,8 +241,8 @@ export function Overview({
       {/* The month card already says how spending compares; a price rise is still news. */}
       {data.fact && (data.fact.kind === "price_rise" || !data.pace) && <Fact fact={data.fact} />}
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
-        <Stat className="max-lg:col-span-2" icon={Wallet} label={t("Net worth")} value={formatMoney(data.net_worth[cur] ?? "0", cur)} onClick={() => onNavigate("accounts")}>
+      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+        <Stat icon={WalletIcon} label={t("Net worth")} value={formatMoney(data.net_worth[cur] ?? "0", cur)} onClick={() => onNavigate("accounts")}>
           {change ? (
             <span className={cn("inline-flex items-center gap-1", isNegative(change.delta) ? "text-red-600 dark:text-red-400" : "text-positive")}>
               {isNegative(change.delta) ? <TrendingDown className="size-3.5" /> : <TrendingUp className="size-3.5" />}
@@ -254,14 +252,6 @@ export function Overview({
           ) : (
             t("{n} accounts", { n: data.accounts.length })
           )}
-        </Stat>
-        <Stat
-          icon={CreditCard}
-          label={t("Next card bill")}
-          value={bill ? formatMoney(bill.total, cur) : "—"}
-          onClick={() => onNavigate("accounts")}
-        >
-          {bill ? t("due {date}", { date: formatDate(bill.due_date) }) : t("No open bill")}
         </Stat>
         <Stat
           icon={Repeat}

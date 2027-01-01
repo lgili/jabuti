@@ -680,6 +680,7 @@ mod tests {
             kind: jabuti_core::AccountKind::Checking,
             currency: "BRL".into(),
             balance: "100.00".parse().unwrap(),
+            credit_limit: None,
         }
     }
 }

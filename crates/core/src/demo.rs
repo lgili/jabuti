@@ -114,6 +114,7 @@ pub fn accounts() -> Vec<Account> {
         kind,
         currency: currency.into(),
         balance: balance.parse().expect("valid demo decimal"),
+        credit_limit: (kind == AccountKind::CreditCard).then(|| Decimal::from(8000)),
     };
     vec![
         a(
@@ -307,6 +308,7 @@ pub fn b3_account() -> Account {
         kind: AccountKind::Investment,
         currency: "BRL".into(),
         balance: Decimal::ZERO,
+        credit_limit: None,
     }
 }
 

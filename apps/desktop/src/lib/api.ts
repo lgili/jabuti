@@ -10,6 +10,8 @@ export interface Account {
   kind: AccountKind;
   currency: string;
   balance: string;
+  /** A credit card's total limit, when the bank says it. */
+  credit_limit: string | null;
 }
 
 export interface Transaction {
