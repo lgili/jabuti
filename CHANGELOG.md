@@ -20,7 +20,7 @@
 **Cards**
 - You can say which day a card's bill closes on (Accounts, under the card). The bank does not
   send it, and a card used rarely only lets the app estimate it; with your day, "closes in N
-  days" and the open bill's total are exact. Kept on this device for now.
+  days" and the open bill's total are exact. It syncs to your other devices.
 - With the closing day said, a card whose bank marks no purchase as pending also gets its
   open bill: everything bought from the day the bill opened to the day before it closes.
 - A notification the day before a card's open bill closes (and on the day), with what is on

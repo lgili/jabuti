@@ -1918,11 +1918,8 @@ struct CardOutlook {
 }
 
 /// The day of the month the user said a card's bill closes on.
-// shortcut: kept in this device's settings, which do not sync; move it to `account_prefs` with
-// the next change to the database.
 fn closing_day(store: &Store, card: Uuid) -> Result<Option<u32>, String> {
-    let day = store.setting(&format!("closing_day:{card}")).map_err(err)?;
-    Ok(day.and_then(|d| d.parse().ok()))
+    store.closing_day(card).map_err(err)
 }
 
 /// Says which day of the month a card's bill closes on; `None` goes back to reading it from
@@ -1932,10 +1929,9 @@ fn set_card_closing_day(db: State<'_, Db>, id: Uuid, day: Option<u32>) -> Result
     if day.is_some_and(|d| !(1..=31).contains(&d)) {
         return Err("the closing day is a day of the month, 1 to 31".into());
     }
-    let value = day.map(|d| d.to_string()).unwrap_or_default();
     db.0.lock()
         .map_err(err)?
-        .set_setting(&format!("closing_day:{id}"), &value)
+        .set_closing_day(id, day)
         .map_err(err)
 }
 

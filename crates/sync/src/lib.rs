@@ -614,8 +614,17 @@ mod tests {
             .unwrap()
             .set_account_prefs(account.id, Some("Conta da casa"), false)
             .unwrap();
+        phone
+            .lock()
+            .unwrap()
+            .set_closing_day(account.id, Some(5))
+            .unwrap();
         let report = sync_with(&invite, &phone, "iPhone", &()).unwrap();
         assert_eq!((report.received, report.sent), (0, 1));
+        assert_eq!(
+            mac.lock().unwrap().closing_day(account.id).unwrap(),
+            Some(5)
+        );
         let names: Vec<String> = mac
             .lock()
             .unwrap()

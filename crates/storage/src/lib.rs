@@ -349,6 +349,19 @@ CREATE TABLE tag_budgets (
     "ALTER TABLE loans ADD COLUMN unpaid_from INTEGER;",
     // A credit card's total limit, as the bank reports it.
     "ALTER TABLE accounts ADD COLUMN credit_limit TEXT;",
+    // The day of the month a card's bill closes on, as the user said it. It began as a setting
+    // of one device (`closing_day:<account>`): moved here, it syncs with the account.
+    r#"
+ALTER TABLE account_prefs ADD COLUMN closing_day INTEGER;
+INSERT INTO account_prefs (account_id, closing_day, updated_at)
+    SELECT substr(key, 13), CAST(value AS INTEGER), CAST(strftime('%s', 'now') AS INTEGER) * 1000
+    FROM settings
+    WHERE key LIKE 'closing_day:%' AND CAST(value AS INTEGER) BETWEEN 1 AND 31
+      AND substr(key, 13) IN (SELECT id FROM accounts)
+    ON CONFLICT(account_id) DO UPDATE SET closing_day = excluded.closing_day,
+        updated_at = excluded.updated_at, deleted_at = NULL;
+DELETE FROM settings WHERE key LIKE 'closing_day:%';
+"#,
 ];
 
 /// Devices sync only when both run the same schema.
@@ -674,6 +687,27 @@ impl Store {
             Ok((parse(row, 0, Uuid::parse_str)?, row.get(1)?))
         })?
         .collect()
+    }
+
+    /// The day of the month the user said a card's bill closes on; `None` leaves it to be read
+    /// from the card's purchases. A person's choice: it syncs.
+    pub fn set_closing_day(&self, id: Uuid, day: Option<u32>) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO account_prefs (account_id, closing_day, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(account_id) DO UPDATE SET closing_day = excluded.closing_day,
+                updated_at = excluded.updated_at, deleted_at = NULL",
+            params![id.to_string(), day, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn closing_day(&self, id: Uuid) -> Result<Option<u32>> {
+        let day = self.conn.query_row(
+            "SELECT closing_day FROM account_prefs WHERE account_id = ?1 AND deleted_at IS NULL",
+            [id.to_string()],
+            |r| r.get::<_, Option<u32>>(0),
+        );
+        Ok(day.optional()?.flatten())
     }
 
     /// `name: None` goes back to the bank's name.
@@ -2459,6 +2493,48 @@ mod tests {
         got.sort_by_key(|a| a.id);
         want.sort_by_key(|a| a.id);
         assert_eq!(got, want); // "12500.00" stays "12500.00", not 12500 or 12499.999…
+    }
+
+    #[test]
+    fn a_cards_closing_day_is_kept_with_the_account_and_comes_over_from_the_old_setting() {
+        let store = Store::open_in_memory().unwrap();
+        let a = demo::accounts().remove(0);
+        store.upsert_account(&a).unwrap();
+        assert_eq!(store.closing_day(a.id).unwrap(), None);
+        store.set_closing_day(a.id, Some(5)).unwrap();
+        store.set_account_prefs(a.id, Some("Mine"), false).unwrap(); // other choices leave it
+        assert_eq!(store.closing_day(a.id).unwrap(), Some(5));
+        store.set_closing_day(a.id, None).unwrap();
+        assert_eq!(store.closing_day(a.id).unwrap(), None);
+
+        // A database from before: the day was a setting of the device, under the account's id.
+        let conn = Connection::open_in_memory().unwrap();
+        let (before, last) = MIGRATIONS.split_at(MIGRATIONS.len() - 1);
+        for sql in before {
+            conn.execute_batch(sql).unwrap();
+        }
+        let other = new_id();
+        conn.execute_batch(&format!(
+            "INSERT INTO accounts (id, name, institution, kind, currency, balance, updated_at)
+                 VALUES ('{0}', 'Card', 'Bank', 'credit_card', 'BRL', '0', 1);
+             INSERT INTO settings (key, value, updated_at) VALUES
+                 ('closing_day:{0}', '28', 1), ('closing_day:{other}', '7', 1), ('other', 'x', 1);",
+            a.id
+        ))
+        .unwrap();
+        conn.execute_batch(last[0]).unwrap();
+        let moved: Vec<(String, u32)> = conn
+            .prepare("SELECT account_id, closing_day FROM account_prefs")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(moved, vec![(a.id.to_string(), 28)]); // not the one of an account that is gone
+        let left: i64 = conn
+            .query_row("SELECT count(*) FROM settings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 1);
     }
 
     #[test]
