@@ -57,16 +57,28 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 /** A credit card drawn as a card: the bill adding up, the one to pay, and the limit in use. */
-function CardArt({ a, bill, outlook, owner, onOpen }: { a: Account; bill?: CardBill; outlook?: CardOutlook; owner?: string; onOpen: () => void }) {
+function CardArt({ a, bill, outlook, owner, today, onOpen }: { a: Account; bill?: CardBill; outlook?: CardOutlook; owner?: string; today: string; onOpen: () => void }) {
   const { bg, fg } = brand(a.institution);
   const money = (v: string) => formatMoney(v, a.currency);
   const used = unsigned(a.balance);
   // Number() only for the bar's proportion.
   const share = a.credit_limit ? Math.min(Number(used) / Number(a.credit_limit), 1) : null;
   const open = outlook?.open_cycle;
+  // Whole days from today to the day the bill closes; the count only when the card pins the day.
+  const days = outlook?.closes ? Math.round((Date.parse(outlook.closes) - Date.parse(today)) / 86_400_000) : null;
+  const closing =
+    days === null || !outlook?.closes
+      ? null
+      : !outlook.closes_exact
+        ? t("Open bill · closes around {date}", { date: formatDate(outlook.closes) })
+        : days <= 0
+          ? t("Open bill · closes today")
+          : days === 1
+            ? t("Open bill · closes tomorrow")
+            : t("Open bill · closes in {n} days", { n: days });
   const head =
     open != null
-      ? { label: outlook?.next_due ? t("Open bill · around {date}", { date: formatDate(outlook.next_due) }) : t("Open bill"), value: money(open) }
+      ? { label: closing ?? (outlook?.next_due ? t("Open bill · around {date}", { date: formatDate(outlook.next_due) }) : t("Open bill")), value: money(open) }
       : bill
         ? { label: t("Closed bill · due {date}", { date: formatDate(bill.due_date) }), value: money(bill.total) }
         : { label: t("No open bill"), value: null };
@@ -93,6 +105,7 @@ function CardArt({ a, bill, outlook, owner, onOpen }: { a: Account; bill?: CardB
           <span className="block text-xs opacity-80">{head.label}</span>
           {head.value && <span className="block text-xl font-semibold tabular-nums">{head.value}</span>}
         </span>
+        {open != null && closing && outlook?.next_due && <Row label={t("Due around")} value={formatDate(outlook.next_due)} />}
         {open != null && bill && <Row label={t("Closed bill · due {date}", { date: formatDate(bill.due_date) })} value={money(bill.total)} />}
         {share !== null && (
           <span className="block h-1.5 overflow-hidden rounded-full bg-current/20" aria-hidden>
@@ -186,6 +199,7 @@ export function Wallet({
                   bill={bills.find((b) => b.account_id === a.id && b.due_date >= today)}
                   outlook={outlook}
                   owner={owners?.[a.id]}
+                  today={today}
                   onOpen={() => onCard(a, outlook?.open_cycle != null)}
                 />
               );

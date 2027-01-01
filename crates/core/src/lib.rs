@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 pub use chrono::NaiveDate;
+use chrono::{Datelike, Days, Months};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -163,18 +164,28 @@ pub fn net_worth(accounts: &[Account]) -> BTreeMap<String, Decimal> {
     totals
 }
 
-/// What a card's open cycle adds up to so far (positive: owed): the purchases the bank still
-/// marks as pending, so not yet on a closed bill, from the last purchase it closed up to
-/// `today`. Payments of earlier bills (money in, filed as a transfer) are left out and refunds
-/// net out; a purchase stays whatever its category. `None` when the bank marks none as
-/// pending: not every bank does.
+/// Money coming in to a card and filed as a transfer: the payment of an earlier bill.
+fn is_payment(t: &Transaction, categories: &[Category]) -> bool {
+    t.amount > Decimal::ZERO
+        && t.category_id.is_some_and(|id| {
+            categories
+                .iter()
+                .any(|c| c.id == id && c.kind == CategoryKind::Transfer)
+        })
+}
+
+/// What a card's open bill adds up to (positive: owed): the purchases the bank still marks as
+/// pending, so not yet on a closed bill, from the last purchase it closed up to `until` (today,
+/// or the day before the bill closes, so the installments still to land on it count). Payments
+/// of earlier bills are left out and refunds net out; a purchase stays whatever its category.
+/// `None` when the bank marks none as pending: not every bank does.
 pub fn open_cycle(
     txs: &[Transaction],
     categories: &[Category],
     card: Uuid,
-    today: NaiveDate,
+    until: NaiveDate,
 ) -> Option<Decimal> {
-    let open = open_cycle_rows(txs, categories, card, today);
+    let open = open_cycle_rows(txs, categories, card, until);
     (!open.is_empty()).then(|| -open.iter().map(|t| t.amount).sum::<Decimal>())
 }
 
@@ -183,25 +194,109 @@ pub fn open_cycle_rows<'a>(
     txs: &'a [Transaction],
     categories: &[Category],
     card: Uuid,
-    today: NaiveDate,
+    until: NaiveDate,
 ) -> Vec<&'a Transaction> {
-    let payment = |t: &Transaction| {
-        t.amount > Decimal::ZERO
-            && t.category_id.is_some_and(|id| {
-                categories
-                    .iter()
-                    .any(|c| c.id == id && c.kind == CategoryKind::Transfer)
-            })
-    };
     let bought = || {
         txs.iter()
-            .filter(|t| t.account_id == card && t.date <= today && !payment(t))
+            .filter(|t| t.account_id == card && t.date <= until && !is_payment(t, categories))
     };
     // A pending row older than the last closed purchase is a leftover, not this cycle.
     let closed = bought().filter(|t| !t.pending).map(|t| t.date).max();
     bought()
         .filter(|t| t.pending && closed.is_none_or(|c| t.date >= c))
         .collect()
+}
+
+/// When a card's open bill is due and when it closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BillDates {
+    pub due: NaiveDate,
+    /// The first day whose purchases go to the following bill; `None` when it can't be told.
+    pub closes: Option<NaiveDate>,
+    /// Whether the card's own purchases pin `closes` to within a day.
+    pub exact: bool,
+}
+
+impl BillDates {
+    /// The last day whose purchases land on the open bill, for [`open_cycle`].
+    pub fn last_day(&self, today: NaiveDate) -> NaiveDate {
+        self.closes
+            .and_then(|c| c.pred_opt())
+            .map_or(today, |d| d.max(today))
+    }
+}
+
+/// Days from closing to due date when the card's purchases don't say: most Brazilian issuers
+/// close about a week before.
+const USUAL_CLOSING_GAP: i64 = 7;
+
+/// Reads a card's dates from what the bank does send, as Open Finance has no closing date: the
+/// past bills' due dates (`dues`) give the day of the month, and the line the bank draws
+/// between purchases on a closed bill and pending ones gives how long before it a bill closes.
+/// A card used every day pins that to the day; one used rarely only bounds it.
+pub fn bill_dates(
+    txs: &[Transaction],
+    categories: &[Category],
+    card: Uuid,
+    dues: &[NaiveDate],
+    today: NaiveDate,
+) -> Option<BillDates> {
+    let last = *dues.iter().max()?;
+    // The usual day is the earliest: a due date on a weekend or holiday is pushed later (past
+    // the end of the month, for a card due on its last days).
+    let wraps = dues.iter().any(|d| d.day() >= 26) && dues.iter().any(|d| d.day() <= 5);
+    let day = dues
+        .iter()
+        .map(|d| d.day())
+        .filter(|d| !wraps || *d >= 26)
+        .min()?;
+    let closed_due = (0..6)
+        .filter_map(|k| last.checked_sub_days(Days::new(k)))
+        .find(|d| d.day() == day)
+        .unwrap_or(last);
+    // A bill still to be paid is the closed one: the open bill's comes a month or more after.
+    let due = (1..=12)
+        .filter_map(|k| closed_due.checked_add_months(Months::new(k)))
+        .find(|d| *d >= today)?;
+
+    let mine = || {
+        txs.iter()
+            .filter(|t| t.account_id == card && t.date <= today && !is_payment(t, categories))
+    };
+    let posted = mine().filter(|t| !t.pending).map(|t| t.date).max();
+    let pending = || mine().filter(|t| t.pending && posted.is_none_or(|p| t.date >= p));
+    let (first, latest) = (
+        pending().map(|t| t.date).min(),
+        pending().map(|t| t.date).max(),
+    );
+    // Days from closing to due. At most: the bill closed after its last purchase, and the open
+    // one has not closed before its latest. At least: it closed by the first pending purchase.
+    let most = [
+        posted
+            .filter(|p| *p < closed_due)
+            .map(|p| (closed_due - p).num_days() - 1),
+        latest.map(|p| (due - p).num_days()),
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    let least = first
+        .filter(|p| *p < closed_due)
+        .map_or(0, |p| (closed_due - p).num_days());
+    let closes = first
+        .and(most)
+        .filter(|most| *most >= 1)
+        .and_then(|most| {
+            let gap = USUAL_CLOSING_GAP.max(least).min(most);
+            due.checked_sub_days(Days::new(gap as u64))
+        })
+        // Earlier than today means the bank has closed it and this data is from before.
+        .filter(|c| *c >= today);
+    Some(BillDates {
+        due,
+        closes,
+        exact: closes.is_some() && most.is_some_and(|most| most - least <= 1),
+    })
 }
 
 #[cfg(test)]
@@ -247,6 +342,62 @@ mod tests {
         );
         // A bank that marks nothing as pending gives no open cycle, not a zero.
         assert_eq!(open_cycle(&txs[1..2], &categories, card, today), None);
+    }
+
+    #[test]
+    fn a_card_used_every_day_tells_when_its_bill_closes() {
+        let card = new_id();
+        let day = |d: &str| d.parse::<NaiveDate>().unwrap();
+        let tx = |date: &str, pending| Transaction {
+            id: new_id(),
+            account_id: card,
+            date: day(date),
+            description: "x".into(),
+            amount: "-10.00".parse().unwrap(),
+            currency: "BRL".into(),
+            pending,
+            category_id: None,
+            provider_category: None,
+            counterpart: None,
+            installment: None,
+        };
+        // Due on the 12th, pushed to Monday when it falls on a weekend.
+        let dues = ["2026-09-14", "2026-10-13", "2026-11-12", "2026-12-14"].map(day);
+        let today = day("2027-01-01");
+        let txs = vec![
+            tx("2026-12-03", false),
+            tx("2026-12-04", false), // the last purchase on the closed bill
+            tx("2026-12-04", true),
+            tx("2026-12-30", true),
+            tx("2027-01-03", true), // an installment that lands before the bill closes
+            tx("2027-01-07", true), // and one for the bill after
+        ];
+        let dates = bill_dates(&txs, &[], card, &dues, today).unwrap();
+        assert_eq!(
+            (dates.due, dates.closes, dates.exact),
+            (day("2027-01-12"), Some(day("2027-01-05")), true)
+        );
+        assert_eq!(
+            open_cycle(&txs, &[], card, dates.last_day(today)),
+            Some("30.00".parse().unwrap())
+        );
+
+        // A card used rarely: the usual week, within what its purchases allow, and not exact.
+        let dues = ["2026-11-11", "2026-12-11"].map(day);
+        let rare = vec![tx("2026-11-27", false), tx("2026-12-18", true)];
+        let dates = bill_dates(&rare, &[], card, &dues, today).unwrap();
+        assert_eq!(
+            (dates.due, dates.closes, dates.exact),
+            (day("2027-01-11"), Some(day("2027-01-04")), false)
+        );
+        // A purchase today says the bill has not closed: a closing day behind us is dropped.
+        let late = vec![tx("2026-11-27", false), tx("2026-12-18", true)];
+        let dates = bill_dates(&late, &[], card, &dues, day("2027-01-06")).unwrap();
+        assert_eq!((dates.due, dates.closes), (day("2027-01-11"), None));
+        // No bills, no dates; nothing pending, no closing day.
+        assert_eq!(bill_dates(&txs, &[], card, &[], today), None);
+        let dates = bill_dates(&txs[..2], &[], card, &dues, today).unwrap();
+        assert_eq!(dates.closes, None);
     }
 
     fn acct(currency: &str, balance: &str) -> Account {

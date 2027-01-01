@@ -854,8 +854,18 @@ fn search_transactions(
         let categories = store.list_categories().map_err(err)?;
         let txs: Vec<Transaction> = all.iter().map(|r| r.transaction.clone()).collect();
         let today = Local::now().date_naive();
+        let dues: Vec<NaiveDate> = store
+            .bill_history()
+            .map_err(err)?
+            .iter()
+            .filter(|b| b.account_id == card)
+            .map(|b| b.due_date)
+            .collect();
+        // The same days the card on Home adds up.
+        let until = jabuti_core::bill_dates(&txs, &categories, card, &dues, today)
+            .map_or(today, |d| d.last_day(today));
         let open: std::collections::BTreeSet<Uuid> =
-            jabuti_core::open_cycle_rows(&txs, &categories, card, today)
+            jabuti_core::open_cycle_rows(&txs, &categories, card, until)
                 .iter()
                 .map(|t| t.id)
                 .collect();
@@ -1800,10 +1810,23 @@ struct CardOutlook {
     /// Purchases dated after today (installments the bank already booked), per month.
     upcoming: Vec<MonthTotal>,
     upcoming_total: Decimal,
-    /// What the open cycle adds up to so far; `None` when the bank doesn't mark it.
+    /// What the open bill adds up to, with the installments still to land on it before it
+    /// closes; `None` when the bank doesn't mark what is open.
     open_cycle: Option<Decimal>,
-    /// When the open cycle's bill is due: the latest bill's day, a month or more later.
+    /// When the open bill is due: the card's usual day, a month or more after the latest bill.
     next_due: Option<NaiveDate>,
+    /// The first day whose purchases go to the bill after the open one, when it can be told.
+    closes: Option<NaiveDate>,
+    /// Whether the card's own purchases pin `closes` to within a day.
+    closes_exact: bool,
+}
+
+/// The days around today that say where a card's bills begin and end: two months back cover a
+/// cycle and the bill before it, and the weeks ahead the installments the open bill still gets.
+fn cycle_window(store: &Store, today: NaiveDate) -> Result<Vec<Transaction>, String> {
+    store
+        .transactions_between(today - chrono::Days::new(62), today + chrono::Days::new(45))
+        .map_err(err)
 }
 
 fn card_outlooks(
@@ -1814,10 +1837,7 @@ fn card_outlooks(
 ) -> Result<Vec<CardOutlook>, String> {
     let history = store.bill_history().map_err(err)?;
     let tomorrow = today + chrono::Days::new(1);
-    // Two months back covers a cycle and the bill before it.
-    let recent = store
-        .transactions_between(today - chrono::Days::new(62), tomorrow)
-        .map_err(err)?;
+    let recent = cycle_window(store, today)?;
     let future = store
         .transactions_between(
             tomorrow,
@@ -1846,24 +1866,23 @@ fn card_outlooks(
             .filter(|(_, total)| *total > Decimal::ZERO)
             .map(|(month, total)| MonthTotal { month, total })
             .collect();
-        let open_cycle = jabuti_core::open_cycle(&recent, categories, a.id, today);
+        let dues: Vec<NaiveDate> = bills.iter().map(|b| b.due_date).collect();
+        let dates = jabuti_core::bill_dates(&recent, categories, a.id, &dues, today);
+        let until = dates.map_or(today, |d| d.last_day(today));
+        let open_cycle = jabuti_core::open_cycle(&recent, categories, a.id, until);
         if bills.is_empty() && upcoming.is_empty() && open_cycle.is_none() {
             continue;
         }
         let upcoming_total = upcoming.iter().map(|m| m.total).sum();
-        // A bill still to be paid is the closed one: the open cycle's comes a month after.
-        let next_due = bills.last().and_then(|b| {
-            (1..=12)
-                .filter_map(|k| b.due_date.checked_add_months(Months::new(k)))
-                .find(|d| *d >= today)
-        });
         out.push(CardOutlook {
             account_id: a.id,
             bills,
             upcoming,
             upcoming_total,
             open_cycle,
-            next_due,
+            next_due: dates.map(|d| d.due),
+            closes: dates.and_then(|d| d.closes),
+            closes_exact: dates.is_some_and(|d| d.exact),
         });
     }
     Ok(out)

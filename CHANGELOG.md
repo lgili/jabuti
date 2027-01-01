@@ -20,10 +20,15 @@
 - Home opens with what you have: each bank account as a tile with its balance (red when
   negative) and each credit card drawn as a card in its bank's colour, with how much of the
   limit is in use and the bill to pay. The limit comes from the bank on the next sync.
-- The card's headline is the open bill, the number the bank's app shows: what it adds up to
-  so far (the purchases the bank still marks as pending, whatever their category) and when
-  it should be due, going by the day of the bills before it. The closed bill, with its due
-  date, and the limit in use come under it.
+- The card's headline is the open bill, the number the bank's app shows: the purchases the
+  bank still marks as pending, whatever their category, with the installments that still
+  land on it before it closes. The closed bill, with its due date, and the limit in use
+  come under it.
+- The card says when its open bill closes ("closes in 4 days") and when it should be due.
+  Open Finance sends no closing date, so it is read from the card: the day of its past due
+  dates, and the line the bank draws between purchases on a closed bill and pending ones. A
+  card used every day pins the day; one used rarely gets "closes around", assuming the usual
+  week before the due date.
 - A tap on the card opens its open bill: the total, each category's share (a tap narrows the
   list to it) and the purchases, to check against the bank's app.
 - Then the running month in numbers: what went out and came in so far against what the whole

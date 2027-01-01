@@ -481,6 +481,10 @@ export interface CardOutlook {
   open_cycle: string | null;
   /** When the open cycle's bill is due, going by the day of the bills before it. */
   next_due: string | null;
+  /** The first day whose purchases go to the bill after the open one, when it can be told. */
+  closes: string | null;
+  /** Whether the card's own purchases pin `closes` to within a day. */
+  closes_exact: boolean;
 }
 
 export interface Recurring {
