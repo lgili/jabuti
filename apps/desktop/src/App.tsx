@@ -108,6 +108,10 @@ export default function App() {
     localStorage.setItem(PAGE_KEY, p);
     main.current?.scrollTo({ top: 0 });
   };
+  const open = (filter: TransactionFilter) => {
+    navigate("transactions");
+    setOpened(filter);
+  };
   const sync = () => {
     setSyncing(true);
     api
@@ -174,15 +178,9 @@ export default function App() {
             </Card>
           )}
           <UpdateBanner />
-          {props && page === "overview" && <Overview {...props} onDemo={loadDemo} />}
+          {props && page === "overview" && <Overview {...props} onDemo={loadDemo} onOpen={open} />}
           {props && page === "month" && (
-            <MonthPage
-              {...props}
-              onOpen={(filter) => {
-                navigate("transactions");
-                setOpened(filter);
-              }}
-            />
+            <MonthPage {...props} onOpen={open} />
           )}
           {props && page === "transactions" && <TransactionsPage {...props} initial={opened} />}
           {props && page === "budget" && <BudgetPage {...props} />}

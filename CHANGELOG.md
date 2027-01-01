@@ -15,6 +15,11 @@
 - A category opens with its summary before its transactions: the year month by month (a tap
   on a bar changes the month) and who the money went to in that month, how many times and
   how much. A tap on a payee searches for them in the list below.
+- Home opens with the running month: what came in, went out and is left so far, how that
+  compares with the usual and where the month ends, and the categories that weighed most
+  (a tap opens each). In the first week it also says how the month before ended. What has
+  no category shows right under it, with the button to file it. The month's budget moved
+  into this card; the spending-by-category card it replaces is gone.
 
 **Filing**
 - Transactions with no category are filed one payee at a time: Transactions shows how many

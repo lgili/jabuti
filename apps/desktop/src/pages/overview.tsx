@@ -9,13 +9,15 @@ import { B3Import } from "@/components/b3-import";
 import { Agenda } from "@/components/calendar";
 import { GoalBar, goalStatus } from "@/components/goals";
 import { ImportStatement } from "@/components/import-statement";
+import { Filing } from "@/components/filing";
 import { MoneyFlow } from "@/components/money-flow";
+import { MonthNow } from "@/components/month";
 import { NetWorth } from "@/components/net-worth";
 import { needsAttention } from "@/components/connections";
 import type { Page } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { api, type Dashboard, type TransactionRow } from "@/lib/api";
+import { api, type Dashboard, type TransactionFilter, type TransactionRow } from "@/lib/api";
 import { formatDate, formatMoney, isNegative } from "@/lib/format";
 import { locale, t, tName } from "@/lib/i18n";
 import { isPhone } from "@/lib/platform";
@@ -32,7 +34,9 @@ function Stat({
   suffix,
   children,
   onClick,
+  className,
 }: {
+  className?: string;
   icon: typeof Wallet;
   label: string;
   value: string;
@@ -46,6 +50,7 @@ function Stat({
       className={cn(
         "gap-2 p-4 sm:gap-3 sm:p-5",
         onClick && "hover:border-primary/40 focus-visible:ring-ring cursor-pointer transition-colors outline-none focus-visible:ring-2",
+        className,
       )}
       onClick={onClick}
       onKeyDown={(e) => onClick && (e.key === "Enter" || e.key === " ") && onClick()}
@@ -171,9 +176,14 @@ export function Overview({
   onNavigate,
   onDemo,
   onChanged,
+  onError,
+  onOpen,
 }: {
   data: Dashboard;
   owner: string | null;
+  onError: (e: string) => void;
+  /** Opens Transactions on a category of a month, or on what has no category. */
+  onOpen: (filter: TransactionFilter) => void;
   onNavigate: (p: Page) => void;
   onDemo: () => void;
   onChanged: () => void;
@@ -194,16 +204,11 @@ export function Overview({
     return <Welcome data={data} onNavigate={onNavigate} onDemo={onDemo} onImported={onChanged} />;
 
   const cur = mainCurrency(data.net_worth);
-  const month = new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(new Date(data.month));
   const change = data.changes.find((c) => c.currency === cur && c.days === 30 && Number(c.delta) !== 0);
   const today = new Date().toLocaleDateString("en-CA");
   const bill = data.bills
     .filter((b) => b.due_date >= today)
     .sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
-  const spent = data.spending_total[cur] ?? "0";
-  const budget = data.budget_total[cur];
-  const top = data.spending.filter((s) => s.currency === cur).slice(0, 6);
-  const maxSpent = Math.max(...top.map((s) => Number(s.spent)), 1); // proportions only
   const category = new Map(data.categories.map((c) => [c.id, c]));
   const account = new Map(data.accounts.map((a) => [a.id, tName(a.name)]));
   const greeting = new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(new Date());
@@ -221,10 +226,25 @@ export function Overview({
         </Button>
       </header>
 
-      {data.fact && <Fact fact={data.fact} />}
+      {/* The month comes first: it is what the page is opened for. */}
+      {data.months.length > 0 && (
+        <MonthNow
+          months={data.months}
+          pace={data.pace}
+          budget={data.budget_total[data.currency]}
+          currency={data.currency}
+          categories={data.categories}
+          onOpen={onOpen}
+          onMonth={() => onNavigate("month")}
+        />
+      )}
+      <Filing owner={owner} categories={data.categories} open={false} onOpen={() => onOpen({ category: "none" })} onChanged={onChanged} onError={onError} />
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <Stat icon={Wallet} label={t("Net worth")} value={formatMoney(data.net_worth[cur] ?? "0", cur)} onClick={() => onNavigate("accounts")}>
+      {/* The month card already says how spending compares; a price rise is still news. */}
+      {data.fact && (data.fact.kind === "price_rise" || !data.pace) && <Fact fact={data.fact} />}
+
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+        <Stat className="max-lg:col-span-2" icon={Wallet} label={t("Net worth")} value={formatMoney(data.net_worth[cur] ?? "0", cur)} onClick={() => onNavigate("accounts")}>
           {change ? (
             <span className={cn("inline-flex items-center gap-1", isNegative(change.delta) ? "text-red-600 dark:text-red-400" : "text-positive")}>
               {isNegative(change.delta) ? <TrendingDown className="size-3.5" /> : <TrendingUp className="size-3.5" />}
@@ -233,21 +253,6 @@ export function Overview({
             </span>
           ) : (
             t("{n} accounts", { n: data.accounts.length })
-          )}
-        </Stat>
-        <Stat icon={TrendingDown} label={t("Spent in {month}", { month })} value={formatMoney(spent, cur)} onClick={() => onNavigate("budget")}>
-          {budget ? (
-            <div className="space-y-1.5">
-              <div className="bg-muted h-1.5 overflow-hidden rounded-full">
-                <div
-                  className={cn("h-full rounded-full", Number(spent) > Number(budget) ? "bg-red-500" : "bg-primary")}
-                  style={{ width: `${Math.min(Number(spent) / Number(budget), 1) * 100}%` }}
-                />
-              </div>
-              {t("of {amount} budgeted", { amount: formatMoney(budget, cur) })}
-            </div>
-          ) : (
-            t("No budget set")
           )}
         </Stat>
         <Stat
@@ -279,30 +284,7 @@ export function Overview({
         />
       )}
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <SectionCard title={t("Spending in {month}", { month })} action={t("Budget")} onAction={() => onNavigate("budget")}>
-          <div className="space-y-3 px-5 pb-5">
-            {top.length === 0 && <p className="text-muted-foreground text-sm">{t("No spending yet this month.")}</p>}
-            {top.map((s) => {
-              const c = s.category_id ? category.get(s.category_id) : undefined;
-              return (
-                <div key={s.category_id ?? "none"} className="flex items-center gap-3">
-                  <CategoryIcon category={c} className="size-8" />
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex justify-between gap-3 text-sm">
-                      <span className="truncate">{c ? t(c.name) : t("Uncategorized")}</span>
-                      <span className="font-medium tabular-nums">{formatMoney(s.spent, cur)}</span>
-                    </div>
-                    <div className="bg-muted h-1.5 overflow-hidden rounded-full">
-                      <div className="bg-chart-1 h-full rounded-full" style={{ width: `${(Number(s.spent) / maxSpent) * 100}%` }} />
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </SectionCard>
-
+      <div className="grid items-start gap-6 lg:grid-cols-2">
         <SectionCard title={t("Recent transactions")} action={t("See all")} onAction={() => onNavigate("transactions")}>
           <div className="divide-y border-t">
             {recent.length === 0 && <p className="text-muted-foreground px-5 py-4 text-sm">{t("No transactions yet.")}</p>}
@@ -320,34 +302,34 @@ export function Overview({
             ))}
           </div>
         </SectionCard>
-      </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <SectionCard title={t("Coming up")} action={t("Calendar")} onAction={() => onNavigate("calendar")}>
-          <div className="px-5 pb-4">
-            <Agenda events={data.calendar} accounts={data.accounts} limit={5} />
-          </div>
-        </SectionCard>
-
-        <SectionCard title={t("Goals")} action={data.goals.length ? t("See all") : t("New goal")} onAction={() => onNavigate("goals")}>
-          <div className="space-y-4 px-5 pb-5">
-            {data.goals.length === 0 && (
-              <p className="text-muted-foreground text-sm">
-                {t("Saving for something, or building an emergency fund? Set a goal and see how much a month gets you there.")}
-              </p>
-            )}
-            {data.goals.slice(0, 4).map((g) => (
-              <div key={g.goal.id} className="space-y-1.5">
-                <div className="flex justify-between gap-3 text-sm">
-                  <span className="truncate font-medium">{g.goal.name}</span>
-                  <span className="text-muted-foreground shrink-0 tabular-nums">{formatMoney(g.target, g.goal.currency)}</span>
+        <div className="space-y-6">
+          <SectionCard title={t("Coming up")} action={t("Calendar")} onAction={() => onNavigate("calendar")}>
+            <div className="px-5 pb-4">
+              <Agenda events={data.calendar} accounts={data.accounts} limit={5} />
+            </div>
+          </SectionCard>
+  
+          <SectionCard title={t("Goals")} action={data.goals.length ? t("See all") : t("New goal")} onAction={() => onNavigate("goals")}>
+            <div className="space-y-4 px-5 pb-5">
+              {data.goals.length === 0 && (
+                <p className="text-muted-foreground text-sm">
+                  {t("Saving for something, or building an emergency fund? Set a goal and see how much a month gets you there.")}
+                </p>
+              )}
+              {data.goals.slice(0, 4).map((g) => (
+                <div key={g.goal.id} className="space-y-1.5">
+                  <div className="flex justify-between gap-3 text-sm">
+                    <span className="truncate font-medium">{g.goal.name}</span>
+                    <span className="text-muted-foreground shrink-0 tabular-nums">{formatMoney(g.target, g.goal.currency)}</span>
+                  </div>
+                  <GoalBar line={g} className="h-1.5" />
+                  <p className="text-muted-foreground truncate text-xs">{goalStatus(g)}</p>
                 </div>
-                <GoalBar line={g} className="h-1.5" />
-                <p className="text-muted-foreground truncate text-xs">{goalStatus(g)}</p>
-              </div>
-            ))}
-          </div>
-        </SectionCard>
+              ))}
+            </div>
+          </SectionCard>
+        </div>
       </div>
 
       {data.flows && <MoneyFlow flows={data.flows} month={data.flows_month} categories={data.categories} />}
