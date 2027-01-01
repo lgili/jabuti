@@ -440,6 +440,19 @@ export interface MonthSummary {
   categories: CategoryLine[];
 }
 
+/** The running month by today's day, against the same days of the three months before. */
+export interface Pace {
+  day: number;
+  spent: string;
+  usual: string;
+  /** `spent - usual`: negative when this month is behind. */
+  over: string;
+  forecast_income: string;
+  forecast_spending: string;
+  /** Negative when more would go out than come in. */
+  forecast_left: string;
+}
+
 export type Fact =
   | { kind: "price_rise"; name: string; from: string; to: string; currency: string }
   | { kind: "pace"; spent: string; last: string; currency: string };
@@ -487,6 +500,7 @@ export interface Dashboard {
   flows_month: string;
   /** The last 12 months in `currency`, oldest first. */
   months: MonthSummary[];
+  pace: Pace | null;
   /** The main currency: the one most of the accounts use. */
   currency: string;
   fact: Fact | null;

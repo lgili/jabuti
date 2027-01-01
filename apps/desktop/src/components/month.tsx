@@ -4,7 +4,7 @@ import { type ReactNode, useState } from "react";
 import { CategoryIcon } from "@/components/category-icon";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import type { Category, MonthSummary, TransactionFilter } from "@/lib/api";
+import type { Category, MonthSummary, Pace, TransactionFilter } from "@/lib/api";
 import { formatMoney, isNegative } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -51,7 +51,7 @@ function Line({ category, name, amount, share, bar, note, warn, onOpen }: { cate
 }
 
 /** What came in, what went out and what was left in a month, with the last 12 to pick from. */
-export function Month({ months, currency, categories, onOpen }: { months: MonthSummary[]; currency: string; categories: Category[]; onOpen: (filter: TransactionFilter) => void }) {
+export function Month({ months, pace, currency, categories, onOpen }: { months: MonthSummary[]; pace: Pace | null; currency: string; categories: Category[]; onOpen: (filter: TransactionFilter) => void }) {
   const [at, setAt] = useState(months.length - 1);
   const i = Math.min(at, months.length - 1);
   const m = months[i];
@@ -105,6 +105,36 @@ export function Month({ months, currency, categories, onOpen }: { months: MonthS
               value={<span className={isNegative(m.left) ? "text-red-600 dark:text-red-400" : "text-positive"}>{money(unsigned(m.left))}</span>}
             />
           </div>
+
+          {running && pace && (
+            <div className="border-border space-y-1 border-t pt-4 text-sm">
+              <p className="tabular-nums">
+                {(() => {
+                  // Number() only to pick the wording; within a tenth of the usual is "about the same".
+                  const by = { day: pace.day, usual: money(pace.usual) };
+                  if (Math.abs(Number(pace.over)) <= Number(pace.usual) * 0.1)
+                    return t("By day {day} you have usually spent {usual}. This month is about the same.", by);
+                  const amount = money(unsigned(pace.over));
+                  return !isNegative(pace.over)
+                    ? t("By day {day} you have usually spent {usual}. This month: {amount} more.", { ...by, amount })
+                    : t("By day {day} you have usually spent {usual}. This month: {amount} less.", { ...by, amount });
+                })()}
+              </p>
+              <p className="text-muted-foreground tabular-nums">
+                {isNegative(pace.forecast_left)
+                  ? t("If the rest of the month goes as usual, it ends {amount} short ({income} in, {spending} out).", {
+                      amount: money(unsigned(pace.forecast_left)),
+                      income: money(pace.forecast_income),
+                      spending: money(pace.forecast_spending),
+                    })
+                  : t("If the rest of the month goes as usual, it ends with {amount} left over ({income} in, {spending} out).", {
+                      amount: money(pace.forecast_left),
+                      income: money(pace.forecast_income),
+                      spending: money(pace.forecast_spending),
+                    })}
+              </p>
+            </div>
+          )}
 
           <div className="flex h-36 items-end gap-1" role="group" aria-label={t("Income and spending per month")}>
             {months.map((x, j) => {

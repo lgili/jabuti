@@ -9,6 +9,9 @@
   average of the three months before), and where it came from. Tapping a category opens its
   transactions of that month.
 - On the phone it is a tab of its own; Settings moved to a gear at the top of Home.
+- The running month says how it compares so far: what had usually gone out by today's day
+  (the average of the three months before) and how much more or less went out this time, and
+  where the month ends if the rest of it goes as usual.
 
 **Filing**
 - Transactions with no category are filed one payee at a time: Transactions shows how many

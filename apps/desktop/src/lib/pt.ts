@@ -97,6 +97,11 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "By day {day} you have usually spent {usual}. This month is about the same.": "Até o dia {day} você costuma ter gasto {usual}. Este mês está parecido.",
+  "By day {day} you have usually spent {usual}. This month: {amount} more.": "Até o dia {day} você costuma ter gasto {usual}. Neste mês: {amount} a mais.",
+  "By day {day} you have usually spent {usual}. This month: {amount} less.": "Até o dia {day} você costuma ter gasto {usual}. Neste mês: {amount} a menos.",
+  "If the rest of the month goes as usual, it ends {amount} short ({income} in, {spending} out).": "Se o resto do mês for como de costume, ele fecha faltando {amount} ({income} de entrada, {spending} de saída).",
+  "If the rest of the month goes as usual, it ends with {amount} left over ({income} in, {spending} out).": "Se o resto do mês for como de costume, ele fecha com {amount} de sobra ({income} de entrada, {spending} de saída).",
   "Without a category: {n}": "Sem categoria: {n}",
   "File them by who was paid: one tap files everything of theirs.": "Arquive por quem recebeu: um toque arquiva tudo daquela pessoa ou lugar.",
   "File": "Arquivar",

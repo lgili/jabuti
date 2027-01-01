@@ -105,6 +105,73 @@ pub struct MonthSummary {
     pub categories: Vec<CategoryLine>,
 }
 
+/// The running month by today's day, against the same days of the months before it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Pace {
+    /// Today's day of the month.
+    pub day: u32,
+    /// What went out so far this month.
+    pub spent: Decimal,
+    /// What had usually gone out by this day: the average of the three months before (those
+    /// with any data).
+    pub usual: Decimal,
+    /// `spent - usual`: positive when this month is ahead.
+    pub over: Decimal,
+    /// Where the month ends if the rest of it goes as the rest of those months did.
+    pub forecast_income: Decimal,
+    pub forecast_spending: Decimal,
+    /// Negative when more would go out than come in.
+    pub forecast_left: Decimal,
+}
+
+/// `None` without a month of history to compare with.
+pub fn pace(
+    txs: &[Transaction],
+    categories: &[Category],
+    currency: &str,
+    today: NaiveDate,
+) -> Option<Pace> {
+    // (income, spending) of a month's transactions that pass `keep`.
+    type InOut = (Decimal, Decimal);
+    let totals = |back: u32, keep: &dyn Fn(u32) -> bool| -> Option<InOut> {
+        let m = today.with_day(1)?.checked_sub_months(Months::new(back))?;
+        let of: Vec<Transaction> = txs
+            .iter()
+            .filter(|t| {
+                (t.date.year(), t.date.month()) == (m.year(), m.month()) && keep(t.date.day())
+            })
+            .cloned()
+            .collect();
+        let f = month_flows(&of, categories, currency);
+        let sum = |f: &[Flow]| -> Decimal { f.iter().map(|f| f.amount).sum() };
+        Some((sum(&f.income), sum(&f.spending)))
+    };
+    let day = today.day();
+    let before: Vec<(InOut, InOut)> = (1..=3)
+        .filter_map(|back| Some((totals(back, &|_| true)?, totals(back, &|d| d <= day)?)))
+        .filter(|(whole, _)| *whole != (Decimal::ZERO, Decimal::ZERO))
+        .collect();
+    if before.is_empty() {
+        return None;
+    }
+    let mean = |pick: &dyn Fn(&(InOut, InOut)) -> Decimal| {
+        (before.iter().map(pick).sum::<Decimal>() / Decimal::from(before.len())).round_dp(2)
+    };
+    let (income, spent) = totals(0, &|d| d <= day)?;
+    let forecast_income = income + mean(&|(whole, by_day)| whole.0 - by_day.0);
+    let forecast_spending = spent + mean(&|(whole, by_day)| whole.1 - by_day.1);
+    let usual = mean(&|(_, by_day)| by_day.1);
+    Some(Pace {
+        day,
+        spent,
+        usual,
+        over: spent - usual,
+        forecast_income,
+        forecast_spending,
+        forecast_left: forecast_income - forecast_spending,
+    })
+}
+
 /// The `count` months ending at `last` (the first day of a month), oldest first, without the
 /// empty months before the first one with data. `txs` should reach three months further back,
 /// for the first month's comparisons.
@@ -254,6 +321,28 @@ mod tests {
         ];
         let got = months(&txs, &cats, "BRL", "2026-12-01".parse().unwrap(), 12);
         let dec = |s: &str| -> Decimal { s.parse().unwrap() };
+
+        // On the 10th of December: 1500 out so far, against 1000 and 1400 by the 10th before.
+        let p = pace(&txs, &cats, "BRL", "2026-12-10".parse().unwrap()).unwrap();
+        assert_eq!((p.day, p.spent, p.usual), (10, dec("1500"), dec("1200")));
+        assert_eq!(p.over, dec("300"));
+        // Nothing more came in or went out after the 10th in those months.
+        assert_eq!(
+            (p.forecast_income, p.forecast_spending, p.forecast_left),
+            (dec("6000"), dec("1500"), dec("4500"))
+        );
+        // On the 4th nothing has moved yet: the salary and the groceries are still to come.
+        let p = pace(&txs, &cats, "BRL", "2026-12-04".parse().unwrap()).unwrap();
+        assert_eq!((p.spent, p.usual), (dec("0"), dec("0")));
+        assert_eq!(
+            (p.forecast_income, p.forecast_spending),
+            (dec("5000"), dec("1200"))
+        );
+        // The first month has nothing to compare with.
+        assert_eq!(
+            pace(&txs, &cats, "BRL", "2026-10-10".parse().unwrap()),
+            None
+        );
 
         // The empty months before the first statement are left out.
         let shown: Vec<String> = got.iter().map(|m| m.month.to_string()).collect();

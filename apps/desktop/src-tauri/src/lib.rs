@@ -75,6 +75,8 @@ struct Dashboard {
     flows_month: NaiveDate,
     /// The last 12 months in `currency`, oldest first: in, out, left, and where it went.
     months: Vec<MonthSummary>,
+    /// The running month by today's day against the months before; `None` with no history.
+    pace: Option<jabuti_core::flows::Pace>,
     /// The main currency: the one most of the accounts use.
     currency: String,
     /// One headline worth reading first, if any.
@@ -314,6 +316,7 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         .map_err(err)?;
     year.retain(|t| accounts.iter().any(|a| a.id == t.account_id));
     let months = jabuti_core::flows::months(&year, &categories, &currency, month, 12);
+    let pace = jabuti_core::flows::pace(&year, &categories, &currency, today);
     let fact = pick_fact(
         &recurring,
         &this_month,
@@ -378,6 +381,7 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         flows,
         flows_month,
         months,
+        pace,
         currency,
         fact,
         owners: owners.into_iter().collect(),
