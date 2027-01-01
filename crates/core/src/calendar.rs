@@ -264,7 +264,7 @@ pub fn upcoming(
 /// What is already spoken for up to `end` (positive), in `currency`: the charges that repeat
 /// and the loan installments still to come. A card's bill is not new spending, so it is out.
 pub fn fixed_ahead(events: &[Event], currency: &str, end: NaiveDate) -> Decimal {
-    -events
+    events
         .iter()
         .filter(|e| {
             matches!(e.kind, EventKind::Recurring | EventKind::Installment)
@@ -274,6 +274,7 @@ pub fn fixed_ahead(events: &[Event], currency: &str, end: NaiveDate) -> Decimal 
         })
         .map(|e| e.amount)
         .sum::<Decimal>()
+        .abs() // not a negation: with nothing ahead that would be "-0"
 }
 
 /// Money out and in per currency. Charges on a card are left out: the bill already has them.
@@ -398,6 +399,8 @@ mod tests {
             event("2027-02-02", EventKind::Recurring, "BRL", "-30.00"),
         ];
         assert_eq!(fixed_ahead(&events, "BRL", day("2027-01-31")), d("150.00"));
+        // Nothing ahead is a plain zero, not "-0".
+        assert_eq!(fixed_ahead(&[], "BRL", day("2027-01-31")).to_string(), "0");
     }
 
     fn day(s: &str) -> NaiveDate {
