@@ -23,7 +23,10 @@ function transactions(filter: Record<string, string | boolean | undefined> = {})
   // A tag alone: its page was saved with the totals Rust added up.
   const tagged = !filter.account_id && !filter.category && !filter.review && !filter.month && d.search_transactions[`${owner}|${query}`];
   if (tagged) return tagged;
-  const page: TransactionPage = d.search_transactions[owner] ?? d.search_transactions[""];
+  // A card's open bill was saved whole, with the totals Rust added up.
+  const bill = filter.open_bill && d.search_transactions[`${owner}|bill|${filter.account_id}`];
+  if (bill && !filter.category && !query && !filter.review) return bill;
+  const page: TransactionPage = bill || (d.search_transactions[owner] ?? d.search_transactions[""]);
   const words = fold(String(filter.query ?? ""))
     .split(/\s+/)
     .filter(Boolean);

@@ -4,6 +4,7 @@ import { type FormEvent, Fragment, useEffect, useState } from "react";
 import { Amount } from "@/components/amount";
 import { CategorySelect } from "@/components/category-select";
 import { CategorySummary } from "@/components/category-summary";
+import { Line } from "@/components/month";
 import { RuleOffer } from "@/components/rule-offer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -81,6 +82,7 @@ export function Transactions({
   const [filter, setFilter] = useState<TransactionFilter>(initial ?? {});
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<TransactionPage | null>(null);
+  const [allLines, setAllLines] = useState(false);
   const [offer, setOffer] = useState<{ id: string; categoryId: string } | null>(null);
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -122,6 +124,9 @@ export function Transactions({
       .catch((e) => onError(String(e)));
 
   const filtering = Boolean(query || filter.account_id || filter.category || filter.review || filter.month);
+  const billed = filter.open_bill ? accounts.find((a) => a.id === filter.account_id) : undefined;
+  const lines = page.bill ? (allLines ? page.bill.categories : page.bill.categories.slice(0, 6)) : [];
+  const most = Math.max(...lines.map((c) => Number(c.amount)), 1); // proportions only
   // A category of one month (from the Month page) opens with its summary.
   const summarized = filter.month && filter.category ? categoryById.get(filter.category) : undefined;
 
@@ -137,6 +142,44 @@ export function Transactions({
           onMonth={(month) => setFilter((f) => ({ ...f, month }))}
           onPayee={setQuery}
         />
+      )}
+      {/* A card's open bill (from Home): what it adds up to and where it went, then its purchases. */}
+      {billed && page.bill && (
+        <Card className="gap-0 py-0">
+          <div className="flex items-baseline justify-between gap-3 px-5 py-4">
+            <div className="min-w-0">
+              <h2 className="truncate font-semibold">{t("Open bill")}</h2>
+              <p className="text-muted-foreground truncate text-xs">
+                {billed.institution} · {tName(billed.name)}
+              </p>
+            </div>
+            <span className="shrink-0 text-lg font-semibold tabular-nums">{formatMoney(page.bill.total, billed.currency)}</span>
+          </div>
+          <div className="divide-y border-t">
+            {lines.map((c) => {
+              const id = c.category_id ?? "none";
+              const category = c.category_id ? categoryById.get(c.category_id) : undefined;
+              return (
+                <Line
+                  key={id}
+                  category={category}
+                  name={category ? t(category.name) : t("Uncategorized")}
+                  amount={formatMoney(c.amount, billed.currency)}
+                  share={Number(c.amount) / most}
+                  bar={filter.category === id ? "bg-primary" : "bg-chart-2"}
+                  onOpen={() => setFilter((f) => ({ ...f, category: f.category === id ? undefined : id }))}
+                />
+              );
+            })}
+            {page.bill.categories.length > 6 && !allLines && (
+              <div className="px-5 py-2">
+                <Button variant="ghost" size="sm" className="max-md:h-11" onClick={() => setAllLines(true)}>
+                  {t("Show all ({n})", { n: page.bill.categories.length })}
+                </Button>
+              </div>
+            )}
+          </div>
+        </Card>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative max-sm:w-full sm:mr-auto">
@@ -191,6 +234,12 @@ export function Transactions({
           {t("To review")}
           {page.to_review > 0 && ` (${page.to_review})`}
         </Button>
+        {filter.open_bill && (
+          <Button size="sm" aria-label={t("Show all the card's transactions")} onClick={() => setFilter((f) => ({ ...f, open_bill: undefined }))}>
+            {t("Open bill")}
+            <X className="size-3.5" aria-hidden />
+          </Button>
+        )}
         {filter.month && (
           <Button size="sm" aria-label={t("Show every month")} onClick={() => setFilter((f) => ({ ...f, month: undefined }))}>
             <span className="first-letter:uppercase">
@@ -263,7 +312,8 @@ export function Transactions({
                     {t.note && <span className="text-foreground"> · {t.note}</span>}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 max-sm:order-2 max-sm:basis-full max-sm:pl-12 sm:contents">
+                {/* On the phone the badges and the category share a line; the category takes what is left. */}
+                <div className="flex items-center gap-2 max-sm:order-2 max-sm:basis-full max-sm:flex-wrap max-sm:pl-12 sm:contents">
                 {t.installment && <Badge variant="outline">{t.installment}</Badge>}
                 {t.pending && <Badge variant="outline">{tr("Pending")}</Badge>}
                 <Button

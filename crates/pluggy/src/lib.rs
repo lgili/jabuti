@@ -450,9 +450,13 @@ pub fn to_domain(
         ..connection.clone()
     };
 
+    let bank = item_bank(fetched);
     let (mut accounts, mut txs, mut skipped) = (Vec::new(), Vec::new(), 0);
     for (pa, ptxs) in &fetched.accounts {
-        let account = map_account(pa, &account_institution(pa, &institution));
+        // A card says nothing of its bank: it takes the one its login's accounts agree on.
+        let own = account_institution(pa, &institution);
+        let own = bank.clone().filter(|_| is_meu_pluggy(&own)).unwrap_or(own);
+        let account = map_account(pa, &own);
         for pt in ptxs {
             match map_transaction(pt, pa, &account) {
                 Some(t) => txs.push(t),
@@ -573,6 +577,24 @@ const BANKS: &[(&str, &str)] = &[
     ("323", "Mercado Pago"), ("336", "C6 Bank"), ("341", "Itaú"), ("380", "PicPay"),
     ("403", "Cora"), ("422", "Safra"), ("655", "Neon"), ("748", "Sicredi"), ("756", "Sicoob"),
 ];
+
+/// The bank behind a Meu Pluggy login, when the accounts that name one all name the same. A
+/// card or an investments account carries no bank code of its own.
+pub fn item_bank(fetched: &Fetched) -> Option<String> {
+    let connector = fetched.item.connector.as_ref().map(|c| c.name.as_str())?;
+    if !is_meu_pluggy(connector) {
+        return None;
+    }
+    let mut banks: Vec<String> = fetched
+        .accounts
+        .iter()
+        .map(|(pa, _)| account_institution(pa, connector))
+        .filter(|b| !is_meu_pluggy(b))
+        .collect();
+    banks.sort();
+    banks.dedup();
+    (banks.len() == 1).then(|| banks.remove(0))
+}
 
 /// Card product names that give away the issuer when the aggregator does not.
 const CARD_PRODUCTS: &[(&str, &str)] = &[("ultraviolet", "Nubank"), ("nubank", "Nubank")];
@@ -1078,6 +1100,33 @@ mod tests {
             account_name(&card, AccountKind::CreditCard),
             "Ultraviolet Black Mastercard"
         );
+    }
+
+    #[test]
+    fn a_card_takes_the_bank_of_its_meu_pluggy_login() {
+        let mut fetched = fixture();
+        fetched.item.connector = Some(Connector {
+            name: "MeuPluggy".into(),
+        });
+        fetched.accounts[0].0.bank_data = Some(BankData {
+            transfer_number: Some("208/0001/12345-6".into()),
+        });
+        fetched.accounts[1].0.name = "BTG BLACK".into();
+        fetched.accounts[1].0.marketing_name = None;
+        assert_eq!(item_bank(&fetched).as_deref(), Some("BTG Pactual"));
+        let (connection, accounts, _, _) = to_domain(&conn(None), &fetched, 42);
+        assert!(accounts.iter().all(|a| a.institution == "BTG Pactual"));
+        assert_eq!(connection.institution.as_deref(), Some("MeuPluggy"));
+
+        // Two banks behind one login: nothing to go by, the card keeps the connector's name.
+        let mut other = fetched.accounts[0].clone();
+        other.0.bank_data = Some(BankData {
+            transfer_number: Some("260/0001/1-1".into()),
+        });
+        fetched.accounts.push(other);
+        assert_eq!(item_bank(&fetched), None);
+        // A direct connector already names its bank.
+        assert_eq!(item_bank(&fixture()), None);
     }
 
     #[test]

@@ -279,6 +279,8 @@ export interface TransactionFilter {
   review?: boolean;
   /** "YYYY-MM": only that month. */
   month?: string;
+  /** With `account_id` of a card: only what is on its open bill. */
+  open_bill?: boolean;
 }
 
 export interface TransactionPage {
@@ -289,6 +291,8 @@ export interface TransactionPage {
   sums: { currency: string; spent: string; received: string }[];
   /** Every #tag in this view's notes, most used first. */
   tags: { tag: string; count: number }[];
+  /** The whole open bill of a card, when the view is one: its total and each category's. */
+  bill: { total: string; categories: { category_id: string | null; amount: string }[] } | null;
 }
 
 /** Uncategorized transactions that one rule would file together. */

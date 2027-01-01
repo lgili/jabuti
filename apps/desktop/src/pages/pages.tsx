@@ -74,8 +74,8 @@ export function TransactionsPage({ data, owner, onChanged, onError, initial }: P
   return (
     <div className="space-y-6">
       <PageHeader title={t("Transactions")} description={t("Everything that came in and went out, newest first.")} />
-      {/* Opened on a category: its summary comes first, not what is left to file. */}
-      {(filing || !initial?.category) && <Filing owner={owner} categories={data.categories} open={filing} onOpen={setFiling} onChanged={onChanged} onError={onError} />}
+      {/* Opened on a category or a card's bill: its summary comes first, not what is left to file. */}
+      {(filing || (!initial?.category && !initial?.open_bill)) && <Filing owner={owner} categories={data.categories} open={filing} onOpen={setFiling} onChanged={onChanged} onError={onError} />}
       {!filing && (
         <Transactions accounts={data.accounts} categories={data.categories} owner={owner} currency={data.currency} onChanged={onChanged} onError={onError} initial={initial} />
       )}

@@ -692,6 +692,40 @@ struct TransactionFilter {
     review: Option<bool>,
     /// "YYYY-MM": only that month.
     month: Option<String>,
+    /// With `account_id` of a card: only what is on its open bill.
+    open_bill: Option<bool>,
+}
+
+/// A card's open bill: what it adds up to, and per category, largest first.
+#[derive(Serialize)]
+struct BillSummary {
+    total: Decimal,
+    categories: Vec<BillLine>,
+}
+
+#[derive(Serialize)]
+struct BillLine {
+    category_id: Option<Uuid>,
+    /// Purchases less refunds; a category that nets to a refund is left out of the lines.
+    amount: Decimal,
+}
+
+fn bill_summary(rows: &[TransactionRow]) -> BillSummary {
+    let mut by: BTreeMap<Option<Uuid>, Decimal> = BTreeMap::new();
+    for r in rows {
+        *by.entry(r.transaction.category_id).or_default() -= r.transaction.amount;
+    }
+    let total = by.values().sum();
+    let mut categories: Vec<BillLine> = by
+        .into_iter()
+        .filter(|(_, amount)| *amount > Decimal::ZERO)
+        .map(|(category_id, amount)| BillLine {
+            category_id,
+            amount,
+        })
+        .collect();
+    categories.sort_by_key(|l| std::cmp::Reverse(l.amount));
+    BillSummary { total, categories }
 }
 
 #[derive(Serialize)]
@@ -705,6 +739,8 @@ struct TransactionPage {
     sums: Vec<Flow>,
     /// Every `#tag` in this view's notes, most used first.
     tags: Vec<TagCount>,
+    /// The whole open bill, when the view is one (other filters don't narrow it).
+    bill: Option<BillSummary>,
 }
 
 #[derive(Serialize)]
@@ -799,6 +835,7 @@ fn filter_transactions(all: Vec<TransactionRow>, f: &TransactionFilter) -> Trans
             })
             .collect(),
         tags: tag_counts,
+        bill: None,
     }
 }
 
@@ -812,7 +849,22 @@ fn search_transactions(
     let owners = store.account_owners().map_err(err)?;
     let mut all = store.transaction_rows().map_err(err)?;
     all.retain(|r| belongs(&owners, r.transaction.account_id, filter.owner.as_deref()));
-    Ok(filter_transactions(all, &filter))
+    let mut bill = None;
+    if let (Some(true), Some(card)) = (filter.open_bill, filter.account_id) {
+        let categories = store.list_categories().map_err(err)?;
+        let txs: Vec<Transaction> = all.iter().map(|r| r.transaction.clone()).collect();
+        let today = Local::now().date_naive();
+        let open: std::collections::BTreeSet<Uuid> =
+            jabuti_core::open_cycle_rows(&txs, &categories, card, today)
+                .iter()
+                .map(|t| t.id)
+                .collect();
+        all.retain(|r| open.contains(&r.transaction.id));
+        bill = Some(bill_summary(&all));
+    }
+    let mut page = filter_transactions(all, &filter);
+    page.bill = bill;
+    Ok(page)
 }
 
 /// The main currency: the one most of the accounts use.
@@ -1578,7 +1630,9 @@ fn sync_one(db: &Db, c: &BankConnection) -> Result<SyncOutcome, String> {
     let fetched = client.fetch(&c.item_id, since).map_err(err)?;
     let (updated, accounts, txs, skipped) = jabuti_pluggy::to_domain(c, &fetched, now_ms());
     let bills = jabuti_pluggy::bills_to_domain(&fetched);
-    let institution = updated.institution.clone().unwrap_or_default();
+    let institution = jabuti_pluggy::item_bank(&fetched)
+        .or_else(|| updated.institution.clone())
+        .unwrap_or_default();
     let (inv_accounts, holdings) = jabuti_pluggy::investments_to_domain(c, &fetched, &institution);
     let own: Vec<String> = jabuti_pluggy::own_documents(&fetched).into_iter().collect();
     let mut store = db.0.lock().map_err(err)?;
@@ -2299,6 +2353,18 @@ mod tests {
                 txs.insert(format!("{}|{query}", key(o)), tagged);
             }
             txs.insert(key(o), page);
+            // Each card's open bill, with the totals Rust adds up.
+            for card in dash[&key(o)]["cards"].as_array().unwrap() {
+                let id = card["account_id"].as_str().unwrap();
+                let filter = TransactionFilter {
+                    owner: o.clone(),
+                    account_id: id.parse().ok(),
+                    open_bill: Some(true),
+                    ..Default::default()
+                };
+                let bill = v(search_transactions(app.state(), Some(filter)));
+                txs.insert(format!("{}|bill|{id}", key(o)), bill);
+            }
             left.insert(key(o), v(unfiled(app.state(), o.clone())));
             // Every category of every month the Month page can open.
             let board = dash[&key(o)].clone();
@@ -2547,6 +2613,45 @@ mod tests {
                 .unwrap()
                 .tag_spending
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_bill_adds_up_per_category_with_refunds_netted() {
+        let (food, fuel) = (jabuti_core::new_id(), jabuti_core::new_id());
+        let row = |amount: &str, category_id| TransactionRow {
+            transaction: Transaction {
+                id: jabuti_core::new_id(),
+                account_id: jabuti_core::new_id(),
+                date: "2026-12-01".parse().unwrap(),
+                description: "x".into(),
+                amount: amount.parse().unwrap(),
+                currency: "BRL".into(),
+                pending: true,
+                category_id,
+                provider_category: None,
+                counterpart: None,
+                installment: None,
+            },
+            note: None,
+            needs_review: false,
+        };
+        let bill = bill_summary(&[
+            row("-30.00", Some(food)),
+            row("-100.00", Some(fuel)),
+            row("10.00", Some(food)),
+            row("-5.00", None),
+            row("7.00", None), // nets to a refund: off the lines, still in the total
+        ]);
+        assert_eq!(bill.total, "118.00".parse().unwrap());
+        let lines: Vec<(Option<Uuid>, String)> = bill
+            .categories
+            .iter()
+            .map(|l| (l.category_id, l.amount.to_string()))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![(Some(fuel), "100.00".into()), (Some(food), "20.00".into())]
         );
     }
 

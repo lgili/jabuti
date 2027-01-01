@@ -27,7 +27,7 @@ function Tile({ label, dot, value, className, children }: { label: string; dot?:
 }
 
 /** One category of the month: tapping it opens its transactions. */
-function Line({ category, name, amount, share, bar, note, warn, onOpen }: { category?: Category; name: string; amount: string; share: number; bar: string; note?: string; warn?: boolean; onOpen: () => void }) {
+export function Line({ category, name, amount, share, bar, note, warn, onOpen }: { category?: Category; name: string; amount: string; share: number; bar: string; note?: string; warn?: boolean; onOpen: () => void }) {
   return (
     <button
       type="button"

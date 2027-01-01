@@ -24,6 +24,8 @@
   so far (the purchases the bank still marks as pending, whatever their category) and when
   it should be due, going by the day of the bills before it. The closed bill, with its due
   date, and the limit in use come under it.
+- A tap on the card opens its open bill: the total, each category's share (a tap narrows the
+  list to it) and the purchases, to check against the bank's app.
 - Then the running month in numbers: what went out and came in so far against what the whole
   month is expected to reach (from the three months before), how much is expected to be left
   over, and the four categories that weighed most (a tap opens each). What has no category
@@ -42,6 +44,11 @@
   short name with a digit ("c6").
 
 **Fixed**
+- A card or an investments account connected through Meu Pluggy showed "MeuPluggy" as its
+  bank when it had no bank code of its own. It takes the bank of the accounts in the same
+  connection now, on the next sync.
+- On the phone, a pending transaction's line was wider than the screen and its category
+  picker was cut off.
 - Salary moved by portability (a TED from your own document, "TedSalary") was filed as a
   transfer between your accounts, so it never showed as income. It is Salary now, also for
   the months already imported.

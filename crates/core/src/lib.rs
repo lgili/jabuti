@@ -174,6 +174,17 @@ pub fn open_cycle(
     card: Uuid,
     today: NaiveDate,
 ) -> Option<Decimal> {
+    let open = open_cycle_rows(txs, categories, card, today);
+    (!open.is_empty()).then(|| -open.iter().map(|t| t.amount).sum::<Decimal>())
+}
+
+/// The transactions [`open_cycle`] adds up.
+pub fn open_cycle_rows<'a>(
+    txs: &'a [Transaction],
+    categories: &[Category],
+    card: Uuid,
+    today: NaiveDate,
+) -> Vec<&'a Transaction> {
     let payment = |t: &Transaction| {
         t.amount > Decimal::ZERO
             && t.category_id.is_some_and(|id| {
@@ -188,11 +199,9 @@ pub fn open_cycle(
     };
     // A pending row older than the last closed purchase is a leftover, not this cycle.
     let closed = bought().filter(|t| !t.pending).map(|t| t.date).max();
-    let open: Vec<Decimal> = bought()
+    bought()
         .filter(|t| t.pending && closed.is_none_or(|c| t.date >= c))
-        .map(|t| t.amount)
-        .collect();
-    (!open.is_empty()).then(|| -open.iter().sum::<Decimal>())
+        .collect()
 }
 
 #[cfg(test)]

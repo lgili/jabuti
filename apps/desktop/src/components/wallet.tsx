@@ -116,6 +116,7 @@ export function Wallet({
   cards: outlooks,
   owners,
   onOpen,
+  onCard,
 }: {
   accounts: Account[];
   bills: CardBill[];
@@ -123,6 +124,8 @@ export function Wallet({
   /** Account id -> owner; shown when the household has more than one person. */
   owners?: Record<string, string>;
   onOpen: () => void;
+  /** A tap on a card: `open` says whether its open bill is known. */
+  onCard: (card: Account, open: boolean) => void;
 }) {
   const banks = accounts.filter((a) => a.kind === "checking" || a.kind === "savings" || a.kind === "cash");
   const cards = accounts.filter((a) => a.kind === "credit_card");
@@ -174,9 +177,19 @@ export function Wallet({
         <>
           <h2 className={cn(heading, banks.length > 0 && "pt-2")}>{t("Cards")}</h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {cards.map((a) => (
-              <CardArt key={a.id} a={a} bill={bills.find((b) => b.account_id === a.id && b.due_date >= today)} outlook={outlooks.find((o) => o.account_id === a.id)} owner={owners?.[a.id]} onOpen={onOpen} />
-            ))}
+            {cards.map((a) => {
+              const outlook = outlooks.find((o) => o.account_id === a.id);
+              return (
+                <CardArt
+                  key={a.id}
+                  a={a}
+                  bill={bills.find((b) => b.account_id === a.id && b.due_date >= today)}
+                  outlook={outlook}
+                  owner={owners?.[a.id]}
+                  onOpen={() => onCard(a, outlook?.open_cycle != null)}
+                />
+              );
+            })}
           </div>
         </>
       )}
