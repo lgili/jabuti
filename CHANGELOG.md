@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 **Home**
+- An account's circle carries its bank's symbol instead of the initial, for the banks whose
+  logo has one: Nubank, Itaú, Bradesco, Santander, Banco do Brasil, Inter, BTG, Sicredi,
+  Banrisul, Original, PicPay, Mercado Pago and PagBank.
 - The month card splits what is still expected to go out: the fixed bills to come (charges
   that repeat and loan installments, from the calendar) and what is left for everything else
   until the month ends.

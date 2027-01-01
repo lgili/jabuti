@@ -1,4 +1,5 @@
 import { ArrowRight, CreditCard } from "lucide-react";
+import type { CSSProperties } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { Account, CardBill, CardOutlook } from "@/lib/api";
@@ -9,45 +10,52 @@ import { cn } from "@/lib/utils";
 // Each logo file's address. See assets/banks/README.md for where each comes from.
 const LOGOS = import.meta.glob<string>("../assets/banks/*.svg", { eager: true, query: "?url", import: "default" });
 
-// A bank's colour and logo file by a word of its name.
-const BRANDS: [word: string, colour: string, logo?: string][] = [
-  ["nubank", "#820ad1", "nubank"],
-  ["nu pagamentos", "#820ad1", "nubank"],
-  ["itaú", "#ec7000", "itau"],
-  ["itau", "#ec7000", "itau"],
-  ["bradesco", "#cc092f", "bradesco"],
-  ["santander", "#d40000", "santander"],
-  ["banco do brasil", "#fcec00", "bb"],
+// A bank's colour and logo file by a word of its name. `symbol`: the logo's left end is its
+// symbol alone (or the logo is all symbol), so it fits a small circle; a number is how wide the
+// symbol is against the logo's height, when it is wider.
+const BRANDS: [word: string, colour: string, logo?: string, symbol?: true | number][] = [
+  ["nubank", "#820ad1", "nubank", true],
+  ["nu pagamentos", "#820ad1", "nubank", true],
+  ["itaú", "#ec7000", "itau", true],
+  ["itau", "#ec7000", "itau", true],
+  ["bradesco", "#cc092f", "bradesco", true],
+  ["santander", "#d40000", "santander", true],
+  ["banco do brasil", "#fcec00", "bb", true],
   ["caixa", "#005ca9", "caixa"],
-  ["inter", "#ff7a00", "inter"],
+  ["inter", "#ff7a00", "inter", 1.04],
   ["c6", "#242424", "c6"],
-  ["btg", "#0b2859", "btg"],
+  ["btg", "#0b2859", "btg", 1.1],
   ["xp", "#1f1f1f", "xp"],
-  ["picpay", "#11c76f", "picpay"],
-  ["mercado pago", "#00a5e0", "mercadopago"],
+  ["picpay", "#11c76f", "picpay", true],
+  ["mercado pago", "#00a5e0", "mercadopago", true],
   ["wise", "#9fe870"],
-  ["pagbank", "#1bb99a", "pagseguro"],
-  ["pagseguro", "#1bb99a", "pagseguro"],
-  ["sicredi", "#2f7d0c", "sicredi"],
+  ["pagbank", "#1bb99a", "pagseguro", true],
+  ["pagseguro", "#1bb99a", "pagseguro", true],
+  ["sicredi", "#2f7d0c", "sicredi", true],
   ["sicoob", "#003641"],
   ["safra", "#1a2451"],
   ["neon", "#0090d4"],
-  ["banrisul", "#0a4ea0", "banrisul"],
-  ["original", "#00a857", "original"],
+  ["banrisul", "#0a4ea0", "banrisul", 1.27],
+  ["original", "#00a857", "original", 0.92],
 ];
 const NEUTRAL = "#3f3f46";
 
 /** The brand colour, the text colour that reads on it (white or near-black, by contrast), and the logo. */
-export function brand(institution: string): { bg: string; fg: string; logo?: string } {
+export function brand(institution: string): { bg: string; fg: string; logo?: string; symbol?: CSSProperties } {
   // Whole words only: "xp" is not in "express".
   const name = ` ${institution.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
-  const [, bg, file] = BRANDS.find(([word]) => name.includes(` ${word} `)) ?? ["", NEUTRAL];
+  const [, bg, file, square] = BRANDS.find(([word]) => name.includes(` ${word} `)) ?? ["", NEUTRAL];
   // WCAG relative luminance; above 0.18 near-black has the better contrast.
   const [r, g, b] = [1, 3, 5].map((i) => {
     const c = parseInt(bg.slice(i, i + 2), 16) / 255;
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   });
-  return { bg, fg: 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? "#111111" : "#ffffff", logo: file && LOGOS[`../assets/banks/${file}.svg`] };
+  const logo = file && LOGOS[`../assets/banks/${file}.svg`];
+  // As a mask on a box of the symbol's own shape (1rem on its longer side): the logo's left end.
+  const wide = square === true ? 1 : (square ?? 1);
+  const mask = `url("${logo}") left center / auto 100% no-repeat`;
+  const symbol = logo && square ? { mask, WebkitMask: mask, width: `${wide / Math.max(wide, 1)}rem`, height: `${1 / Math.max(wide, 1)}rem` } : undefined;
+  return { bg, fg: 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? "#111111" : "#ffffff", logo, symbol };
 }
 
 const unsigned = (amount: string) => amount.replace("-", "");
@@ -169,7 +177,7 @@ export function Wallet({
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {banks.map((a) => {
-              const { bg, fg } = brand(a.institution);
+              const { bg, fg, symbol } = brand(a.institution);
               return (
                 <button
                   key={a.id}
@@ -179,7 +187,7 @@ export function Wallet({
                 >
                   <span className="flex items-center gap-2">
                     <span className="flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold" style={{ background: bg, color: fg }} aria-hidden>
-                      {a.institution.trim().charAt(0).toUpperCase()}
+                      {symbol ? <span className="block bg-current" style={symbol} /> : a.institution.trim().charAt(0).toUpperCase()}
                     </span>
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium">{a.institution}</span>

@@ -3,7 +3,8 @@
 Each logo is a trademark of its bank. Jabuti uses them only to show which bank an account or a
 card belongs to; it is not affiliated with, or endorsed by, any of them.
 
-The app draws each one in a single colour, as a mask. The files are as published, except that
+The app draws each one in a single colour, as a mask; on an account's small circle it shows
+only the logo's symbol (its left end). The files are as published, except that
 `itau.svg`, `sicredi.svg` and `xp.svg` gained a `viewBox` (so they scale) and the blue shape
 in `xp.svg` is part see-through (in one colour it would hide the letter on it).
 
