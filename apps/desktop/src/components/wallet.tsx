@@ -1,7 +1,7 @@
 import { ArrowRight, CreditCard } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import type { Account, CardBill } from "@/lib/api";
+import type { Account, CardBill, CardOutlook } from "@/lib/api";
 import { formatDate, formatMoney, isNegative } from "@/lib/format";
 import { t, tName } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -47,8 +47,17 @@ export function brand(institution: string): { bg: string; fg: string } {
 
 const unsigned = (amount: string) => amount.replace("-", "");
 
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="flex items-baseline justify-between gap-3 text-xs">
+      <span className="min-w-0 opacity-90">{label}</span>
+      <span className="shrink-0 font-medium tabular-nums">{value}</span>
+    </span>
+  );
+}
+
 /** A credit card drawn as a card: how much of the limit is in use, and the bill to pay. */
-function CardArt({ a, bill, owner, onOpen }: { a: Account; bill?: CardBill; owner?: string; onOpen: () => void }) {
+function CardArt({ a, bill, outlook, owner, onOpen }: { a: Account; bill?: CardBill; outlook?: CardOutlook; owner?: string; onOpen: () => void }) {
   const { bg, fg } = brand(a.institution);
   const money = (v: string) => formatMoney(v, a.currency);
   const used = unsigned(a.balance);
@@ -83,9 +92,15 @@ function CardArt({ a, bill, owner, onOpen }: { a: Account; bill?: CardBill; owne
             <span className="block h-full rounded-full bg-current" style={{ width: `${Math.max(share * 100, 2)}%` }} />
           </span>
         )}
-        <span className="block text-xs tabular-nums opacity-90">
-          {bill ? `${t("Bill")} ${money(bill.total)} · ${t("due {date}", { date: formatDate(bill.due_date) })}` : t("No open bill")}
-        </span>
+        {/* The bill already closed, to be paid, and the one still adding up. */}
+        {bill && <Row label={t("Closed bill · due {date}", { date: formatDate(bill.due_date) })} value={money(bill.total)} />}
+        {outlook?.open_cycle != null && (
+          <Row
+            label={outlook.next_due ? t("Open bill · around {date}", { date: formatDate(outlook.next_due) }) : t("Open bill")}
+            value={money(outlook.open_cycle)}
+          />
+        )}
+        {!bill && outlook?.open_cycle == null && <span className="block text-xs opacity-90">{t("No open bill")}</span>}
       </span>
     </button>
   );
@@ -98,11 +113,13 @@ function CardArt({ a, bill, owner, onOpen }: { a: Account; bill?: CardBill; owne
 export function Wallet({
   accounts,
   bills,
+  cards: outlooks,
   owners,
   onOpen,
 }: {
   accounts: Account[];
   bills: CardBill[];
+  cards: CardOutlook[];
   /** Account id -> owner; shown when the household has more than one person. */
   owners?: Record<string, string>;
   onOpen: () => void;
@@ -158,7 +175,7 @@ export function Wallet({
           <h2 className={cn(heading, banks.length > 0 && "pt-2")}>{t("Cards")}</h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {cards.map((a) => (
-              <CardArt key={a.id} a={a} bill={bills.find((b) => b.account_id === a.id && b.due_date >= today)} owner={owners?.[a.id]} onOpen={onOpen} />
+              <CardArt key={a.id} a={a} bill={bills.find((b) => b.account_id === a.id && b.due_date >= today)} outlook={outlooks.find((o) => o.account_id === a.id)} owner={owners?.[a.id]} onOpen={onOpen} />
             ))}
           </div>
         </>

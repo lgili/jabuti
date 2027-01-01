@@ -20,6 +20,9 @@
 - Home opens with what you have: each bank account as a tile with its balance (red when
   negative) and each credit card drawn as a card in its bank's colour, with how much of the
   limit is in use and the bill to pay. The limit comes from the bank on the next sync.
+- The card tells the two bills apart: the closed one with its due date, and the open one
+  with what it adds up to so far (the purchases the bank still marks as pending) and when
+  it should be due, going by the day of the bills before it.
 - Then the running month in numbers: what went out and came in so far against what the whole
   month is expected to reach (from the three months before), how much is expected to be left
   over, and the four categories that weighed most (a tap opens each). What has no category

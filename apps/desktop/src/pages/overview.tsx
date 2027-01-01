@@ -224,7 +224,7 @@ export function Overview({
       </header>
 
       {/* What there is, then how the month is going: numbers first, few words. */}
-      <Wallet accounts={data.accounts} bills={data.bills} owners={data.people.length > 1 ? data.owners : undefined} onOpen={() => onNavigate("accounts")} />
+      <Wallet accounts={data.accounts} bills={data.bills} cards={data.cards} owners={data.people.length > 1 ? data.owners : undefined} onOpen={() => onNavigate("accounts")} />
       {data.months.length > 0 && (
         <MonthNow
           months={data.months}

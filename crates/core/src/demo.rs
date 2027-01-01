@@ -68,13 +68,19 @@ pub fn transactions(accounts: &[Account], today: NaiveDate) -> Vec<Transaction> 
         -150.0,
     ));
     rows.push((card, today, "Loja do Zé".into(), -45.0));
+    // The card's bill closes on the 7th: what was bought since then is still open.
+    let closed = [this_month, this_month - Months::new(1)]
+        .map(|m| m + Days::new(6))
+        .into_iter()
+        .find(|d| *d <= today)
+        .unwrap_or(today);
     rows.into_iter()
         .filter(|(_, date, ..)| *date <= today)
         .map(|(account, date, description, amount)| Transaction {
             id: new_id(),
             account_id: account.id,
             date,
-            pending: date == today,
+            pending: date == today || (account.id == card.id && date > closed),
             description,
             amount: format!("{amount:.2}").parse().expect("formatted decimal"),
             currency: account.currency.clone(),

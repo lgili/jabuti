@@ -97,6 +97,9 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Closed bill · due {date}": "Fatura fechada · vence {date}",
+  "Open bill · around {date}": "Fatura aberta · por volta de {date}",
+  "Open bill": "Fatura aberta",
   "of {limit} limit": "de {limit} de limite",
   "of the limit in use": "do limite em uso",
   Cards: "Cartões",

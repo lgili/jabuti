@@ -473,6 +473,10 @@ export interface CardOutlook {
   bills: CardBill[];
   upcoming: { month: string; total: string }[];
   upcoming_total: string;
+  /** What the open cycle adds up to so far; null when the bank doesn't mark it. */
+  open_cycle: string | null;
+  /** When the open cycle's bill is due, going by the day of the bills before it. */
+  next_due: string | null;
 }
 
 export interface Recurring {

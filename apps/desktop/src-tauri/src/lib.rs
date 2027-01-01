@@ -377,7 +377,7 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         fact,
         owners: owners.into_iter().collect(),
         people,
-        cards: card_outlooks(&store, &accounts, today)?,
+        cards: card_outlooks(&store, &accounts, &categories, today)?,
         recurring,
         recurring_total,
         net_worth: {
@@ -1746,15 +1746,24 @@ struct CardOutlook {
     /// Purchases dated after today (installments the bank already booked), per month.
     upcoming: Vec<MonthTotal>,
     upcoming_total: Decimal,
+    /// What the open cycle adds up to so far; `None` when the bank doesn't mark it.
+    open_cycle: Option<Decimal>,
+    /// When the open cycle's bill is due: the latest bill's day, a month or more later.
+    next_due: Option<NaiveDate>,
 }
 
 fn card_outlooks(
     store: &Store,
     accounts: &[Account],
+    categories: &[Category],
     today: NaiveDate,
 ) -> Result<Vec<CardOutlook>, String> {
     let history = store.bill_history().map_err(err)?;
     let tomorrow = today + chrono::Days::new(1);
+    // Two months back covers a cycle and the bill before it.
+    let recent = store
+        .transactions_between(today - chrono::Days::new(62), tomorrow)
+        .map_err(err)?;
     let future = store
         .transactions_between(
             tomorrow,
@@ -1783,15 +1792,24 @@ fn card_outlooks(
             .filter(|(_, total)| *total > Decimal::ZERO)
             .map(|(month, total)| MonthTotal { month, total })
             .collect();
-        if bills.is_empty() && upcoming.is_empty() {
+        let open_cycle = jabuti_core::open_cycle(&recent, categories, a.id, today);
+        if bills.is_empty() && upcoming.is_empty() && open_cycle.is_none() {
             continue;
         }
         let upcoming_total = upcoming.iter().map(|m| m.total).sum();
+        // A bill still to be paid is the closed one: the open cycle's comes a month after.
+        let next_due = bills.last().and_then(|b| {
+            (1..=12)
+                .filter_map(|k| b.due_date.checked_add_months(Months::new(k)))
+                .find(|d| *d >= today)
+        });
         out.push(CardOutlook {
             account_id: a.id,
             bills,
             upcoming,
             upcoming_total,
+            open_cycle,
+            next_due,
         });
     }
     Ok(out)
