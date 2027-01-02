@@ -1,13 +1,24 @@
-import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
+import {
+  cancelAll,
+  isPermissionGranted,
+  requestPermission,
+  Schedule,
+  sendNotification,
+} from "@tauri-apps/plugin-notification";
 
 import type { Alert, Dashboard } from "@/lib/api";
 import { formatDate, formatMoney, monthName } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { isPhone } from "@/lib/platform";
 
 const ON_KEY = "jabuti.alerts";
 const SENT_KEY = "jabuti.alerts.sent";
 // Keys of alerts already shown on this device; old ones fall off.
 const SENT_KEPT = 300;
+// Alerts left scheduled with the system, by key, with the time each is told.
+const AHEAD_KEY = "jabuti.alerts.ahead";
+// The hour of its day a scheduled alert is told.
+const AHEAD_HOUR = 9;
 
 export const alertsOn = () => localStorage.getItem(ON_KEY) === "1";
 
@@ -15,6 +26,7 @@ export const alertsOn = () => localStorage.getItem(ON_KEY) === "1";
 export async function setAlertsOn(on: boolean): Promise<boolean> {
   const granted = on && ((await isPermissionGranted()) || (await requestPermission()) === "granted");
   localStorage.setItem(ON_KEY, granted ? "1" : "0");
+  if (!granted && isPhone) await cancelAll().catch(() => {});
   return granted;
 }
 
@@ -86,4 +98,37 @@ export async function notifyOnce<A extends { key: string }>(
   localStorage.setItem(SENT_KEY, JSON.stringify([...sent, ...fresh.map((a) => a.key)].slice(-SENT_KEPT)));
 }
 
-export const notifyNew = (data: Dashboard) => notifyOnce(data.alerts, (a) => text(a, data));
+/** A notification id the system takes (31 bits), the same for the same alert. */
+const idOf = (key: string) => [...key].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) & 0x7fffffff, 0);
+
+/**
+ * Leaves the coming days' alerts scheduled with the system, so they are told with the app
+ * closed. Phones only: a computer shows a scheduled notification at once.
+ */
+async function scheduleAhead(data: Dashboard): Promise<void> {
+  await cancelAll();
+  localStorage.removeItem(AHEAD_KEY);
+  if (!alertsOn() || !(await isPermissionGranted())) return;
+  const sent: string[] = JSON.parse(localStorage.getItem(SENT_KEY) ?? "[]");
+  const times: Record<string, number> = {};
+  for (const { on, alert } of data.ahead) {
+    const at = new Date(`${on}T${String(AHEAD_HOUR).padStart(2, "0")}:00:00`);
+    if (sent.includes(alert.key) || at.getTime() <= Date.now()) continue;
+    sendNotification({ id: idOf(alert.key), ...text(alert, data), schedule: Schedule.at(at) });
+    times[alert.key] = at.getTime();
+  }
+  localStorage.setItem(AHEAD_KEY, JSON.stringify(times));
+}
+
+/** Tells today's alerts and, on a phone, schedules the coming days' ones. */
+export async function notifyNew(data: Dashboard): Promise<void> {
+  if (isPhone) {
+    // What the system told while the app was closed is not told again.
+    const times: Record<string, number> = JSON.parse(localStorage.getItem(AHEAD_KEY) ?? "{}");
+    const sent: string[] = JSON.parse(localStorage.getItem(SENT_KEY) ?? "[]");
+    const told = Object.keys(times).filter((k) => times[k] <= Date.now() && !sent.includes(k));
+    localStorage.setItem(SENT_KEY, JSON.stringify([...sent, ...told].slice(-SENT_KEPT)));
+  }
+  await notifyOnce(data.alerts, (a) => text(a, data));
+  if (isPhone) await scheduleAhead(data);
+}

@@ -44,6 +44,8 @@ const KEYCHAIN_SERVICE: &str = "com.lgili.jabuti";
 struct Dashboard {
     /// What to tell the person about today (notifications); see `jabuti_core::alerts`.
     alerts: Vec<jabuti_core::alerts::Alert>,
+    /// What the next 30 days will add to them, for a phone to schedule while the app is closed.
+    ahead: Vec<jabuti_core::alerts::Ahead>,
     /// Banks connected twice by the same person.
     repeats: Vec<Repeat>,
     accounts: Vec<Account>,
@@ -345,19 +347,24 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         today,
         30,
     ));
-    for d in b3::darfs_due(&store, &trades, today)? {
-        let days = (d.due - today).num_days();
-        if days <= jabuti_core::alerts::DARF_DAYS {
-            alerts.push(jabuti_core::alerts::Alert::Darf {
+    let darfs = b3::darfs_due(&store, &trades, today)?;
+    let darf_alerts = |day: NaiveDate| {
+        let soon = move |due: NaiveDate| (due - day).num_days() <= jabuti_core::alerts::DARF_DAYS;
+        darfs
+            .iter()
+            .filter(move |d| soon(d.due))
+            .map(|d| jabuti_core::alerts::Alert::Darf {
                 key: format!("darf:{}:{}-{:02}", d.account_id, d.year, d.month),
                 account_id: d.account_id,
                 year: d.year,
                 month: d.month,
                 due_date: d.due,
                 amount: d.amount,
-            });
-        }
-        if days <= 30 {
+            })
+    };
+    alerts.extend(darf_alerts(today));
+    for d in &darfs {
+        if (d.due - today).num_days() <= 30 {
             calendar.push(jabuti_core::calendar::Event {
                 date: d.due,
                 kind: jabuti_core::calendar::EventKind::Tax,
@@ -374,10 +381,21 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     let calendar_balance = jabuti_core::calendar::projection(&accounts, &calendar, today);
     alerts.extend(jabuti_core::alerts::shortfalls(&calendar_balance));
     let cards = card_outlooks(&store, &accounts, &categories, today)?;
-    alerts.extend(cards.iter().filter_map(|c| {
-        let closes = c.closes.filter(|_| c.closes_exact);
-        jabuti_core::alerts::bill_closes(c.account_id, closes, c.open_cycle, today)
-    }));
+    let closing = |day: NaiveDate| {
+        cards.iter().filter_map(move |c| {
+            let closes = c.closes.filter(|_| c.closes_exact);
+            jabuti_core::alerts::bill_closes(c.account_id, closes, c.open_cycle, day)
+        })
+    };
+    alerts.extend(closing(today));
+    // shortcut: a coming alert carries today's amounts (an open bill keeps growing), told again
+    // with the right one when the app is opened that day.
+    let ahead = jabuti_core::alerts::ahead(today, 30, |day| {
+        let mut out = jabuti_core::alerts::alerts(&bills, &[], &[], &[], day);
+        out.extend(darf_alerts(day));
+        out.extend(closing(day));
+        out
+    });
     let rest = pace.as_ref().map(|p| {
         let end = next.pred_opt().unwrap_or(next);
         let fixed = jabuti_core::calendar::fixed_ahead(&calendar, &currency, end);
@@ -394,6 +412,7 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     });
     Ok(Dashboard {
         alerts,
+        ahead,
         repeats: repeats(&store, &connections),
         flows,
         flows_month,

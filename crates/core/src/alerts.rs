@@ -92,6 +92,45 @@ pub enum Alert {
     },
 }
 
+impl Alert {
+    /// What tells one alert from another, so each is told once.
+    pub fn key(&self) -> &str {
+        match self {
+            Alert::Bill { key, .. }
+            | Alert::BillCloses { key, .. }
+            | Alert::Budget { key, .. }
+            | Alert::PriceRise { key, .. }
+            | Alert::Darf { key, .. }
+            | Alert::Shortfall { key, .. }
+            | Alert::Unusual { key, .. } => key,
+        }
+    }
+}
+
+/// An alert a coming day will bring, so a phone can schedule it while the app is closed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ahead {
+    /// The first day the alert would be told.
+    pub on: NaiveDate,
+    pub alert: Alert,
+}
+
+/// What the next `days` days add to today's alerts, going by what is known today. `at` gives
+/// the alerts a day brings that depend only on the date (a bill due or closing, a DARF).
+pub fn ahead(today: NaiveDate, days: i64, at: impl Fn(NaiveDate) -> Vec<Alert>) -> Vec<Ahead> {
+    let mut seen: Vec<String> = at(today).iter().map(|a| a.key().to_string()).collect();
+    let mut out = Vec::new();
+    for on in (1..=days).map(|d| today + Duration::days(d)) {
+        for alert in at(on) {
+            if !seen.iter().any(|k| k == alert.key()) {
+                seen.push(alert.key().to_string());
+                out.push(Ahead { on, alert });
+            }
+        }
+    }
+    out
+}
+
 /// `bills` and `expenses` should already be limited to the accounts in view; `expenses` are
 /// spending transactions (negative amounts) over at least the last 90 days.
 pub fn alerts(
@@ -245,6 +284,31 @@ mod tests {
 
     fn day(s: &str) -> NaiveDate {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn what_the_coming_days_bring_is_told_on_the_first_day_it_would_be() {
+        let card = Uuid::nil();
+        let at = |d: NaiveDate| {
+            bill_closes(card, Some(day("2027-01-10")), Some(dec("50")), d)
+                .into_iter()
+                .chain(bill_closes(
+                    card,
+                    Some(day("2027-01-03")),
+                    Some(dec("9")),
+                    d,
+                ))
+                .collect::<Vec<_>>()
+        };
+        let coming = ahead(day("2027-01-02"), 30, at);
+        // The bill closing tomorrow is already today's; the other comes once, the day before.
+        assert_eq!(coming.len(), 1);
+        assert_eq!(coming[0].on, day("2027-01-09"));
+        assert_eq!(
+            coming[0].alert.key(),
+            format!("bill-closes:{card}:2027-01-10")
+        );
+        assert!(ahead(day("2027-01-02"), 5, at).is_empty());
     }
 
     #[test]

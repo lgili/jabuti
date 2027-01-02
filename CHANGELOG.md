@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+**Notifications**
+- On the phone, what the coming days bring is left scheduled with the system: a card bill
+  about to fall due or to close, and a DARF, are told at 9 in the morning of their day with
+  the app closed. The amounts are the ones known when the app was last opened.
+
 ## [0.12.0]
 
 **Home**

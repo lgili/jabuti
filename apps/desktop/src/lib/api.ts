@@ -532,6 +532,8 @@ export type ScreenerWatch =
 
 export interface Dashboard {
   alerts: Alert[];
+  /** What the next 30 days will add to them: each alert with the first day it is told. */
+  ahead: { on: string; alert: Alert }[];
   /** Banks one person connected twice (once per device, say): the one to keep and the repeat. */
   repeats: { keep: string; extra: string }[];
   flows: MonthFlows | null;

@@ -18,6 +18,8 @@ export const check = async (): Promise<Update | null> => null;
 export const isPermissionGranted = async () => false;
 export const requestPermission = async () => "denied";
 export const sendNotification = () => {};
+export const cancelAll = async () => {};
+export const Schedule = { at: (date: Date) => ({ at: { date } }) };
 export const scan = async () => {
   throw new Error("no camera in the web demo");
 };
