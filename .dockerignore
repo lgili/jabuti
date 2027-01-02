@@ -1,0 +1,13 @@
+.git
+.github
+target
+**/node_modules
+**/dist
+**/dist-demo
+**/dist-web
+apps/desktop/src-tauri/gen
+docs
+site
+*.db
+.env
+.claude

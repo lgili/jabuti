@@ -1,0 +1,18 @@
+# Jabuti on your own server. Copy this file, set the password and run: docker compose up -d
+# Then open http://localhost:8080. To reach it from outside your network, put it behind a
+# reverse proxy with HTTPS (see docs/self-hosted.md): the password must not travel in the clear.
+services:
+  jabuti:
+    image: ghcr.io/lgili/jabuti:latest
+    # build: .   # to build from this repository instead of pulling the image
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      # At least 8 characters. Everyone in the household signs in with it.
+      JABUTI_PASSWORD: "${JABUTI_PASSWORD:?set JABUTI_PASSWORD}"
+    volumes:
+      - jabuti-data:/data
+
+volumes:
+  jabuti-data:
