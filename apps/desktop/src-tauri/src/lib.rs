@@ -2299,6 +2299,7 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         sync::unpair_device,
         sync::pair_with_mac,
         sync::sync_with_mac,
+        sync::sync_server,
         sync::sync_relay,
         sync::set_sync_relay,
         dashboard,

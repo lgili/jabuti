@@ -11,7 +11,7 @@ import { api, type Dashboard, type TransactionFilter } from "@/lib/api";
 import { privacy } from "@/lib/format";
 import { UpdateBanner } from "@/components/update";
 import { t } from "@/lib/i18n";
-import { isPhone } from "@/lib/platform";
+import { isPhone, isWeb } from "@/lib/platform";
 import { Overview } from "@/pages/overview";
 import {
   AccountsPage,
@@ -100,6 +100,21 @@ export default function App() {
     const onVisible = () => document.visibilityState === "visible" && run();
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
+
+  // A computer paired with a self-hosted server syncs with it when it opens and when its
+  // window comes back to the front, at most once a minute; unpaired, that is a no-op.
+  useEffect(() => {
+    if (isPhone || isWeb) return;
+    let last = 0;
+    const run = () => {
+      if (Date.now() - last < 60_000) return;
+      last = Date.now();
+      api.syncWithMac().catch(() => {});
+    };
+    run();
+    window.addEventListener("focus", run);
+    return () => window.removeEventListener("focus", run);
   }, []);
 
   const navigate = (p: Page) => {

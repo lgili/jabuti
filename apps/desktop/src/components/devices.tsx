@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { Copy, Globe, QrCode, Smartphone } from "lucide-react";
+import { Copy, Globe, QrCode, Server, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -75,6 +75,7 @@ function MacDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => vo
           <div className="rounded-lg bg-white p-2" dangerouslySetInnerHTML={{ __html: invite.svg }} />
           <div className="max-w-sm space-y-3 text-sm">
             <p className="font-medium">{t("On the phone, open Jabuti → Settings → Your computer, then scan this code or paste it.")}</p>
+            {isWeb && <p>{t("On a computer, copy the code and paste it in Jabuti → Settings → Phone → Pair with a server.")}</p>}
             <p className="text-muted-foreground">
               {isWeb
                 ? t("The phone must be able to reach this server. The code is a key: show it only to your own phone.")
@@ -113,7 +114,80 @@ function MacDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => vo
       )}
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       {devices.length > 0 && <RelaySetting />}
+      {!isWeb && <ServerSetting devices={devices} reload={reload} />}
     </CardContent>
+  );
+}
+
+/** Optional: this computer syncing with a self-hosted Jabuti server, as a phone does. */
+function ServerSetting({ devices, reload }: { devices: SyncPeer[]; reload: () => void }) {
+  const [server, setServer] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    api
+      .syncServer()
+      .then(setServer)
+      .catch(() => setServer(null));
+  }, [devices]);
+  const run = (p: Promise<unknown>) => {
+    setBusy(true);
+    setMessage(null);
+    p.then(() => {
+      setOpen(false);
+      setCode("");
+      reload();
+    })
+      .catch((e) => setMessage(String(e)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="space-y-3 border-t pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <Server className="text-muted-foreground size-4" aria-hidden />
+          {server ? t("Syncs with your server {name}", { name: server }) : t("Your own server (optional)")}
+        </p>
+        {server ? (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => run(api.syncWithMac())}>
+            {busy ? t("Syncing…") : t("Sync now")}
+          </Button>
+        ) : (
+          !open && (
+            <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+              {t("Pair with a server")}
+            </Button>
+          )
+        )}
+      </div>
+      {!server && open && (
+        <>
+          <p className="text-muted-foreground max-w-xl text-sm">
+            {t("On the server, open Settings → Phone → Pair phone, copy the code and paste it here.")}
+          </p>
+          <textarea
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder={t("Pairing code")}
+            aria-label={t("Pairing code")}
+            rows={3}
+            className="border-input bg-background w-full rounded-md border p-2 font-mono text-xs"
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={busy || !code.trim()} onClick={() => run(api.pairWithMac(code))}>
+              {busy ? t("Pairing…") : t("Pair with the server")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+              {t("Cancel")}
+            </Button>
+          </div>
+        </>
+      )}
+      {message && <p className="text-sm text-red-600 dark:text-red-400">{message}</p>}
+    </div>
   );
 }
 

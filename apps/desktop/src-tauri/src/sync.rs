@@ -484,6 +484,13 @@ pub async fn pair_with_mac<R: Runtime>(app: AppHandle<R>, code: String) -> Resul
     .map_err(err)?
 }
 
+/// The name of the computer or server this device dials to sync, when it has one.
+#[tauri::command]
+pub fn sync_server() -> Option<String> {
+    let secret = entry(MAC).ok()?.get_password().ok()?;
+    Some(serde_json::from_str::<Invite>(&secret).ok()?.name)
+}
+
 /// Syncs with the paired Mac; `None` when this device is not paired with one.
 #[tauri::command]
 pub async fn sync_with_mac<R: Runtime>(app: AppHandle<R>) -> Result<Option<Report>, String> {

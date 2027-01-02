@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+**Self-hosted**
+- The desktop app syncs with a self-hosted server: paste the server's pairing code in
+  Settings → Phone → Pair with a server. It syncs when the app opens and when its window
+  comes back to the front.
+
 ## [0.14.0]
 
 **Investments**

@@ -97,6 +97,12 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Syncs with your server {name}": "Sincroniza com o seu servidor {name}",
+  "Your own server (optional)": "Seu próprio servidor (opcional)",
+  "Pair with a server": "Parear com um servidor",
+  "Pair with the server": "Parear com o servidor",
+  "On the server, open Settings → Phone → Pair phone, copy the code and paste it here.": "No servidor, abra Configurações → Telefone → Parear telefone, copie o código e cole aqui.",
+  "On a computer, copy the code and paste it in Jabuti → Settings → Phone → Pair with a server.": "Num computador, copie o código e cole em Jabuti → Configurações → Telefone → Parear com um servidor.",
   "The phone must be able to reach this server. The code is a key: show it only to your own phone.": "O telefone precisa conseguir alcançar este servidor. O código é uma chave: mostre só ao seu próprio telefone.",
   "Stock exemption used up this month": "Isenção de ações usada neste mês",
   "Still exempt to sell in stocks this month": "Ainda dá para vender isento em ações neste mês",

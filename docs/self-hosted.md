@@ -79,8 +79,12 @@ This connection does not go through the reverse proxy. It is plain TCP on port 4
 encrypted end to end with the key in the pairing code (the same Noise session the apps
 use at home), so the port can face the internet: without the key nothing gets through.
 
-- A phone pairs with one computer **or** one server. The desktop app and the server do not
-  sync with each other: pick which one the household's data lives on.
+- The desktop app pairs with the server too: in the browser, Pair phone → Copy code; in
+  the desktop app, Settings → Phone → **Pair with a server**, and paste it. It then syncs
+  when it opens and when its window comes back to the front.
+- A phone pairs with one computer **or** one server. With a server, pair each phone and
+  each computer with it; a phone already paired with a computer that syncs with the server
+  gets the server's changes through that computer.
 - The phone app and the server must be on the same version when a version changes the
   database; the app says so when they differ.
 
@@ -123,8 +127,6 @@ before. There is no way back to an older version except restoring a backup.
 
 ## What this version leaves out
 
-- **Syncing with the desktop app.** The phone app syncs with the server; the desktop app
-  does not.
 - **Notifications.** A browser tab gets none; the alerts still show inside the app.
 - **The MCP server for desktop assistants.** The Assistant page inside the app works
   with your Claude API key; Ollama is looked for on the server itself, so inside a

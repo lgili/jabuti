@@ -800,8 +800,10 @@ export const api = {
   syncDevices: () => invoke<SyncPeer[]>("sync_devices"),
   unpairDevice: (deviceId: string) => invoke<void>("unpair_device", { deviceId }),
   pairWithMac: (code: string) => invoke<SyncReport>("pair_with_mac", { code }),
-  /** null when this phone is not paired with a Mac. */
+  /** null when this device is not paired with a computer or server it dials. */
   syncWithMac: () => invoke<SyncReport | null>("sync_with_mac"),
+  /** The name of the computer or server this device dials, if any. */
+  syncServer: () => invoke<string | null>("sync_server"),
   syncRelay: () => invoke<SyncRelay>("sync_relay"),
   /** `host` or `host:port`; "" removes it. */
   setSyncRelay: (addr: string) => invoke<void>("set_sync_relay", { addr }),

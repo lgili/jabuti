@@ -644,6 +644,58 @@ mod tests {
         server.join().unwrap();
     }
 
+    /// One place listening for `peer`, serving `store` for as long as the test runs.
+    fn listening(store: &Arc<Mutex<Store>>, name: &'static str) -> Invite {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let invite = Invite::new(name, None, vec!["127.0.0.1".into()], port).unwrap();
+        let keys = OneKey(
+            invite.pair.clone(),
+            invite.key_bytes().unwrap(),
+            Mutex::new(None),
+        );
+        let store = store.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let _ = serve(stream.unwrap(), &store, name, None, &keys, &());
+            }
+        });
+        invite
+    }
+
+    #[test]
+    fn a_computer_between_a_phone_and_a_server_passes_changes_along() {
+        let server = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let computer = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let phone = Mutex::new(Store::open_in_memory().unwrap());
+        let account = jabuti_core_account();
+        phone.lock().unwrap().upsert_account(&account).unwrap();
+        // The phone dials the computer; the computer dials the server.
+        let to_computer = listening(&computer, "Mac");
+        let to_server = listening(&server, "server");
+
+        sync_with(&to_computer, &phone, "iPhone", &()).unwrap();
+        sync_with(&to_server, &computer, "Mac", &()).unwrap();
+        assert_eq!(server.lock().unwrap().list_accounts().unwrap().len(), 1);
+
+        // And back: an edit on the server reaches the phone through the computer.
+        server
+            .lock()
+            .unwrap()
+            .set_closing_day(account.id, Some(7))
+            .unwrap();
+        sync_with(&to_server, &computer, "Mac", &()).unwrap();
+        let report = sync_with(&to_computer, &phone, "iPhone", &()).unwrap();
+        assert_eq!(report.received, 1);
+        assert_eq!(
+            phone.lock().unwrap().closing_day(account.id).unwrap(),
+            Some(7)
+        );
+        // Nothing echoes: a second round moves nothing either way.
+        let again = sync_with(&to_server, &computer, "Mac", &()).unwrap();
+        assert_eq!((again.received, again.sent), (0, 0));
+    }
+
     #[test]
     fn away_from_home_the_phone_syncs_through_the_relay() {
         let relay = TcpListener::bind("127.0.0.1:0").unwrap();
