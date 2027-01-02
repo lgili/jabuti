@@ -31,7 +31,7 @@ import { api, type Dashboard, type TransactionFilter } from "@/lib/api";
 import { lang, setLang, t } from "@/lib/i18n";
 import { alertsOn, notifyNew, scheduled, setAlertsOn } from "@/lib/alerts";
 import { formatDate } from "@/lib/format";
-import { isPhone } from "@/lib/platform";
+import { isPhone, isWeb } from "@/lib/platform";
 import { getTheme, setTheme, type ThemePref } from "@/lib/theme";
 
 function Empty({ icon: Icon, title, children }: { icon: typeof Repeat; title: string; children: ReactNode }) {
@@ -274,7 +274,7 @@ export function SettingsPage({ data, onChanged }: Props) {
     <div className="space-y-8">
       <PageHeader title={t("Settings")} />
       {/* On the phone, the Mac it syncs with matters most; files and the AI server live on the Mac. */}
-      {isPhone && <Devices />}
+      {isPhone && !isWeb && <Devices />}
       <section className="space-y-3">
         <h2 className="text-muted-foreground text-sm font-medium">{t("Appearance")}</h2>
         <Card className="gap-0 divide-y py-0">
@@ -306,7 +306,7 @@ export function SettingsPage({ data, onChanged }: Props) {
           </Setting>
         </Card>
       </section>
-      <section className="space-y-3">
+      <section className="space-y-3" hidden={isWeb}>
         <h2 className="text-muted-foreground text-sm font-medium">{t("Alerts")}</h2>
         <Card className="gap-0 py-0">
           <Setting
@@ -352,7 +352,7 @@ export function SettingsPage({ data, onChanged }: Props) {
         <h2 className="text-muted-foreground text-sm font-medium">{t("Categorization")}</h2>
         <Rules rules={data.rules} categories={data.categories} onChanged={onChanged} />
       </section>
-      {!isPhone && <Devices />}
+      {!isPhone && !isWeb && <Devices />}
       {!isPhone && <YourData />}
       <About />
     </div>

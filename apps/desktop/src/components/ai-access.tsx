@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { api, type AiAccess as Access, type AiLevel } from "@/lib/api";
 import { t } from "@/lib/i18n";
+import { isWeb } from "@/lib/platform";
 
 const LEVELS: [AiLevel, string, string][] = [
   ["off", t("Off"), t("Assistants can't read anything.")],
@@ -90,7 +91,7 @@ export function AiAccess() {
           </div>
         </div>
         <p className="text-muted-foreground">{LEVELS.find(([l]) => l === access.level)?.[2]}</p>
-        {access.level !== "off" && (
+        {access.level !== "off" && !isWeb && (
           <div className="space-y-3">
             {access.claude === "added" && (
               <p className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400" role="status">

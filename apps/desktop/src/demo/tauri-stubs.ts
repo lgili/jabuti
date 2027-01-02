@@ -1,4 +1,5 @@
-// The other Tauri modules the app imports, as no-ops for the web demo.
+// The other Tauri modules the app imports, as no-ops for the web demo and the self-hosted
+// web version.
 import pkg from "../../package.json";
 
 export const listen = async () => () => {};

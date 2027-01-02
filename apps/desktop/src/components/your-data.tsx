@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { api, type BackupInfo } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { isWeb } from "@/lib/platform";
 
 /** Daily backups and exports: the data is the person's, in files they can open anywhere. */
 export function YourData() {
@@ -40,9 +41,11 @@ export function YourData() {
             {message && <p className="text-muted-foreground mt-1 break-all">{message}</p>}
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={() => api.openBackups().catch((e) => setMessage(String(e)))}>
-              <FolderOpen /> {t("Show backups")}
-            </Button>
+            {!isWeb && (
+              <Button variant="outline" size="sm" onClick={() => api.openBackups().catch((e) => setMessage(String(e)))}>
+                <FolderOpen /> {t("Show backups")}
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={() => exportAs("csv")}>
               <Download /> {t("Export CSV")}
             </Button>

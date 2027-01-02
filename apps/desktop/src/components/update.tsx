@@ -8,13 +8,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { timeAgo } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { isPhone } from "@/lib/platform";
+import { isPhone, isWeb } from "@/lib/platform";
 
 const REPO = "https://github.com/lgili/jabuti";
 const RELEASES = `${REPO}/releases`;
 const SEEN_KEY = "jabuti:version-seen";
 /** Phones install from the store or the Releases page; the in-app updater is desktop only. */
-export const canSelfUpdate = !isPhone;
+export const canSelfUpdate = !isPhone && !isWeb;
 
 export const releaseUrl = (version: string) => `${RELEASES}/tag/v${version}`;
 
@@ -224,7 +224,9 @@ export function About() {
   const version = useVersion();
   const description = canSelfUpdate
     ? updateText(s) || t("Updates are checked when Jabuti opens.")
-    : t("On the phone, install new versions from the Releases page.");
+    : isWeb
+      ? t("On your server, update by pulling the new image.")
+      : t("On the phone, install new versions from the Releases page.");
   return (
     <section className="space-y-3">
       <h2 className="text-muted-foreground text-sm font-medium">{t("About")}</h2>
@@ -244,6 +246,15 @@ export function About() {
             {version && (
               <Button size="sm" variant="ghost" onClick={() => openUrl(releaseUrl(version))}>
                 {t("What's new")}
+              </Button>
+            )}
+            {isWeb && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => fetch("/logout", { method: "POST" }).finally(() => location.replace("/login"))}
+              >
+                {t("Sign out")}
               </Button>
             )}
             {canSelfUpdate ? (

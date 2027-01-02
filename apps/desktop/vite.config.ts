@@ -19,10 +19,15 @@ const demoAliases = {
   "@tauri-apps/plugin-barcode-scanner": stubs,
 };
 
+// `vite build --mode web`: the self-hosted version, whose commands go to the server over HTTP
+// (src/web); what only a desktop or a phone has stays a no-op, as in the demo.
+const webAliases = { ...demoAliases, "@tauri-apps/api/core": path.resolve(__dirname, "./src/web/core.ts") };
+const aliases: Record<string, Record<string, string>> = { demo: demoAliases, web: webAliases };
+
 export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: { ...(mode === "demo" ? demoAliases : {}), "@": path.resolve(__dirname, "./src") },
+    alias: { ...aliases[mode], "@": path.resolve(__dirname, "./src") },
   },
   // Tauri needs: Rust errors visible, a fixed port, and src-tauri out of the watcher.
   clearScreen: false,
