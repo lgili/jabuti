@@ -98,4 +98,5 @@ before. There is no way back to an older version except restoring a backup.
   with your Claude API key; Ollama is looked for on the server itself, so inside a
   container it is not reachable.
 - **More than one household, or per-person passwords.**
-- **arm64 images** (Raspberry Pi): build the image on the device for now.
+
+The image is published for amd64 and arm64 (a Raspberry Pi 4 or 5 with a 64-bit system).
