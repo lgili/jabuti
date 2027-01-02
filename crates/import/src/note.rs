@@ -41,12 +41,21 @@ fn pdf_text(bytes: &[u8]) -> Result<String, ImportError> {
     })?;
     let pages: Vec<u32> = doc.get_pages().into_keys().collect();
     // A font the reader can't decode loses its text, not the whole file.
-    Ok(doc
+    let text = doc
         .extract_text_chunks(&pages)
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n");
+    // shortcut: text inside a form (as Órama's notes draw it) isn't reached, nor a scan's.
+    // Upgrade by walking the page's form XObjects if such notes turn up.
+    if text.trim().is_empty() {
+        return Err(ImportError(
+            "this PDF has no text this version can read (a scan, or a layout not supported yet)"
+                .into(),
+        ));
+    }
+    Ok(text)
 }
 
 /// The lines of the financial summary that are fees.
@@ -85,7 +94,10 @@ pub fn parse_text(text: &str) -> Result<Vec<Note>, ImportError> {
         let found = money_after(tail)
             .map(|(m, used)| (m, at + NET.len() + (after.len() - tail.len()) + used))
             .or_else(|| {
-                money_before(&rest[..at]).map(|m| (m, at + NET.len() + (after.len() - tail.len())))
+                // Drawn before the label; its "C"/"D" then comes before the label or after it.
+                money_before(&rest[..at])
+                    .map(|(m, mark)| (m, mark.or_else(|| mark_after(tail))))
+                    .map(|m| (m, at + NET.len() + (after.len() - tail.len())))
             });
         let Some((net, end)) = found else {
             rest = after;
@@ -181,30 +193,37 @@ type Signed = (Decimal, Option<Decimal>);
 /// "IRRF Day Trade: Base R$ 150,00 Projeção R$ 1,50": the amount after the base, which has
 /// to be `rate` of it (or nothing: small amounts aren't collected).
 fn withheld(chunk: &str, kind: &str, rate: Decimal, side: Side) -> Result<Decimal, &'static str> {
-    // The label repeats (one per kind): take the one followed by this kind.
-    let found = ["i.r.r.f", "irrf"].iter().find_map(|label| {
-        chunk.match_indices(label).find_map(|(at, _)| {
-            let rest = chunk[at + label.len()..].trim_start_matches(['.', ' ']);
-            rest.starts_with(kind).then_some((at, rest))
+    // The label repeats: one per kind, and on every page of a note that runs over several
+    // (only the last has the amounts). Take the first one of this kind that has its amount.
+    let mut lines = ["i.r.r.f", "irrf"]
+        .iter()
+        .flat_map(|label| {
+            chunk.match_indices(label).filter_map(|(at, _)| {
+                let rest = chunk[at + label.len()..].trim_start_matches(['.', ' ']);
+                rest.strip_prefix(kind).map(|line| (at, line))
+            })
         })
-    });
-    let Some((at, line)) = found else {
+        .peekable();
+    if lines.peek().is_none() {
         return Ok(Decimal::ZERO); // this note doesn't print the line: nothing withheld
-    };
-    let line = &line[kind.len()..];
-    let base = line
-        .find("base")
-        .filter(|at| *at < 16)
-        .and_then(|at| money_after(&line[at + 4..]).map(|(m, used)| (m.0, at + 4 + used)));
-    let amount = match (side, base) {
-        (Side::Before, _) => money_before(&chunk[..at]).map(|m| m.0),
-        (Side::After, Some((_, end))) => {
-            let rest = line[end..].trim_start();
-            money_after(rest.strip_prefix("projecao").unwrap_or(rest)).map(|(m, _)| m.0)
-        }
-        (Side::After, None) => money_after(line).map(|(m, _)| m.0),
     }
-    .ok_or("the tax withheld has no amount")?;
+    let (base, amount) = lines
+        .find_map(|(at, line)| {
+            let base = line
+                .find("base")
+                .filter(|at| *at < 16)
+                .and_then(|at| money_after(&line[at + 4..]).map(|(m, used)| (m.0, at + 4 + used)));
+            let amount = match (side, base) {
+                (Side::Before, _) => money_before(&chunk[..at]).map(|m| m.0),
+                (Side::After, Some((_, end))) => {
+                    let rest = line[end..].trim_start();
+                    money_after(rest.strip_prefix("projecao").unwrap_or(rest)).map(|(m, _)| m.0)
+                }
+                (Side::After, None) => money_after(line).map(|(m, _)| m.0),
+            };
+            amount.map(|amount| (base, amount))
+        })
+        .ok_or("the tax withheld has no amount")?;
     match base {
         Some((base, _)) if !amount.is_zero() && (amount - base * rate).abs() > CENT => {
             Err("the tax withheld doesn't match its base")
@@ -220,7 +239,8 @@ fn value(chunk: &str, label: &str, side: Side) -> Option<Signed> {
         let at = from + i;
         let found = match side {
             Side::After => money_after(&chunk[at + label.len()..]).map(|(m, _)| m),
-            Side::Before => money_before(&chunk[..at]),
+            Side::Before => money_before(&chunk[..at])
+                .map(|(m, mark)| (m, mark.or_else(|| mark_after(&chunk[at + label.len()..])))),
         };
         if found.is_some() {
             return found;
@@ -235,7 +255,8 @@ fn find_label(s: &str, label: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(i) = s[from..].find(label) {
         let at = from + i;
-        if !s[..at].ends_with(|c: char| c.is_alphanumeric()) {
+        // A number may be glued to the label ("0,25Emolumentos"); a letter makes it a word.
+        if !s[..at].ends_with(|c: char| c.is_alphabetic()) {
             return Some(at);
         }
         from = at + label.len();
@@ -260,16 +281,29 @@ fn money_after(s: &str) -> Option<(Signed, usize)> {
     Some(((amount, sign(&s[end..])), end))
 }
 
-/// The amount `s` ends with (and its "C"/"D", if it has one).
+/// The amount `s` ends with, glued or not to what comes before it (and its "C"/"D", if one
+/// follows it).
 fn money_before(s: &str) -> Option<Signed> {
     let s = s.trim_end();
     let (body, mark) = match s.rsplit_once(' ') {
         Some((body, m)) if m == "c" || m == "d" => (body.trim_end(), sign(m)),
         _ => (s, None),
     };
-    let word = body.rsplit(' ').next()?;
+    let digits = |c: char| c.is_ascii_digit() || c == '.' || c == ',';
+    let word = &body[body.trim_end_matches(digits).len()..];
     let (amount, len) = money(word)?;
     (len == word.len()).then_some((amount, mark))
+}
+
+/// The "C"/"D" right after a label whose amount was drawn before it ("0,25Emolumentos D"),
+/// which the next line's amount may be glued to.
+fn mark_after(s: &str) -> Option<Decimal> {
+    let s = s.trim_start_matches(['.', ':', ' ']);
+    let mark = s.chars().next()?;
+    if s[mark.len_utf8()..].starts_with(|c: char| c.is_alphabetic()) {
+        return None;
+    }
+    sign(&s[..mark.len_utf8()])
 }
 
 fn sign(s: &str) -> Option<Decimal> {
@@ -483,6 +517,53 @@ Taxa de liquidação\n3,00\nD\nEmolumentos\n0,30\nD\nLíquido para 07/03/2024\n1
             (n.date, n.fees, n.net),
             (d(2024, 3, 5), dec("3.30"), dec("11996.70"))
         );
+    }
+
+    #[test]
+    fn amounts_glued_before_their_labels_with_the_mark_after_still_read() {
+        // As XP, Rico and Clear draw it: "<amount><label> <C/D>", one after the other. A
+        // note over several pages repeats the labels, without amounts, on all but the last.
+        let earlier_page = "Resumo Financeiro Clearing Valor líquido das operaçõesTaxa de \
+liquidaçãoTaxa de Registro Total CBLCBolsa Taxa de termo/opçõesTaxa A.N.A.Emolumentos Total \
+Bovespa / Soma Custos Operacionais Taxa OperacionalExecuçãoTaxa de CustódiaImpostosI.R.R.F. \
+s/ operações, base R$ 0,00 Outros Total Custos / Despesas D CONTINUA... Corretagem / \
+DespesasLíquido para Observação: as operações a termo não são computadas. ";
+        let last_page = "Data pregão 05/01/2027 L - Precatório 12.003,00 Total CBLC \
+D12.000,00Valor líquido das operações D3,00Taxa de liquidação D0,00Taxa de Registro D0,60 \
+Total Bovespa / Soma D0,00Taxa de termo/opções D0,00Taxa A.N.A. D0,60Emolumentos D 4,90 \
+Total Custos / Despesas D 4,90Taxa Operacional D0,00Execução 0,00Taxa de Custódia \
+0,00Impostos 0,00I.R.R.F. s/ operações, base R$0,00 0,00Outros C12.008,50 Líquido para \
+07/01/2027 D Resumo Financeiro ClearingBolsaCustos Operacionais";
+        for text in [last_page.to_string(), format!("{earlier_page}{last_page}")] {
+            let notes = parse_text(&text).unwrap();
+            assert_eq!(notes.len(), 1);
+            assert_eq!(
+                (
+                    notes[0].date,
+                    notes[0].fees,
+                    notes[0].net,
+                    notes[0].withheld
+                ),
+                (d(2027, 1, 5), dec("8.50"), dec("-12008.50"), dec("0"))
+            );
+        }
+        // A sale: tax withheld read before its label, checked against its base.
+        let sale = last_page
+            .replace(
+                "0,00I.R.R.F. s/ operações, base R$0,00",
+                "0,60I.R.R.F. s/ operações, base R$12.000,00",
+            )
+            .replace(
+                "D12.000,00Valor líquido das operações D",
+                "D12.000,00Valor líquido das operações C",
+            )
+            .replace(
+                "C12.008,50 Líquido para 07/01/2027 D",
+                "C11.991,50 Líquido para 07/01/2027 C",
+            );
+        let n = &parse_text(&sale).unwrap()[0];
+        assert_eq!((n.fees, n.net), (dec("8.50"), dec("11991.50")));
+        assert!(parse_text(&sale.replace("11.991,50", "11.900,00")).is_err());
     }
 
     #[test]

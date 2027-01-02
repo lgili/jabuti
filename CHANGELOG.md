@@ -12,6 +12,13 @@
   closing day itself goes on the bill that closes or on the next one, and the open bill is
   cut the same way.
 
+**Brokerage notes**
+- Clear's notes are read: their amounts come glued before each label with the C/D after it,
+  and a note over several pages repeats the labels on every page. Found by running the
+  reader on real sample notes for the first time.
+- A PDF whose text can't be read says so, instead of "not a brokerage note". Inter's and
+  Órama's layouts are still refused (never read wrong).
+
 **Demo**
 - The demo card's bill dates line up on any day of the month, and the web demo lives on the
   day its data is from.
