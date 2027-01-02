@@ -6,6 +6,7 @@
 - On the phone, what the coming days bring is left scheduled with the system: a card bill
   about to fall due or to close, and a DARF, are told at 9 in the morning of their day with
   the app closed. The amounts are the ones known when the app was last opened.
+- Settings says how many alerts the phone has scheduled and the day of the next one.
 
 **Cards**
 - With your closing day said, the last closed bill tells whether a purchase made on the

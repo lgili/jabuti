@@ -97,6 +97,8 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Scheduled to arrive with the app closed: {n}, next on {date}": "Agendados para chegar com o app fechado: {n}, próximo em {date}",
+  "Nothing scheduled to arrive with the app closed in the next 30 days": "Nada agendado para chegar com o app fechado nos próximos 30 dias",
   "Card bill closes {date}": "Fatura do cartão fecha {date}",
   "{amount} so far": "{amount} até agora",
   "{amount} a day": "{amount} por dia",

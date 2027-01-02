@@ -29,7 +29,8 @@ import { YourData } from "@/components/your-data";
 import { Month } from "@/components/month";
 import { api, type Dashboard, type TransactionFilter } from "@/lib/api";
 import { lang, setLang, t } from "@/lib/i18n";
-import { alertsOn, notifyNew, setAlertsOn } from "@/lib/alerts";
+import { alertsOn, notifyNew, scheduled, setAlertsOn } from "@/lib/alerts";
+import { formatDate } from "@/lib/format";
 import { isPhone } from "@/lib/platform";
 import { getTheme, setTheme, type ThemePref } from "@/lib/theme";
 
@@ -268,6 +269,7 @@ export function SettingsPage({ data, onChanged }: Props) {
   const [theme, setThemeState] = useState<ThemePref>(getTheme());
   const [alerts, setAlerts] = useState(alertsOn());
   const [alertsBlocked, setAlertsBlocked] = useState(false);
+  const [ahead, setAhead] = useState(scheduled);
   return (
     <div className="space-y-8">
       <PageHeader title={t("Settings")} />
@@ -320,7 +322,7 @@ export function SettingsPage({ data, onChanged }: Props) {
                 setAlertsOn(v === "on").then((on) => {
                   setAlerts(on);
                   setAlertsBlocked(v === "on" && !on);
-                  if (on) notifyNew(data).catch(() => {});
+                  (on ? notifyNew(data).catch(() => {}) : Promise.resolve()).then(() => setAhead(scheduled()));
                 })
               }
               options={[
@@ -329,6 +331,16 @@ export function SettingsPage({ data, onChanged }: Props) {
               ]}
             />
           </Setting>
+          {alerts && isPhone && (
+            <p className="text-muted-foreground px-6 pb-5 text-sm">
+              {ahead.next
+                ? t("Scheduled to arrive with the app closed: {n}, next on {date}", {
+                    n: ahead.count,
+                    date: formatDate(ahead.next),
+                  })
+                : t("Nothing scheduled to arrive with the app closed in the next 30 days")}
+            </p>
+          )}
           {alertsBlocked && (
             <p className="px-6 pb-5 text-sm text-amber-700 dark:text-amber-400">
               {t("The system blocked Jabuti's notifications: allow them in its settings, then turn this on again.")}

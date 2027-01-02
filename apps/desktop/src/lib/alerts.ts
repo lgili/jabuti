@@ -26,7 +26,10 @@ export const alertsOn = () => localStorage.getItem(ON_KEY) === "1";
 export async function setAlertsOn(on: boolean): Promise<boolean> {
   const granted = on && ((await isPermissionGranted()) || (await requestPermission()) === "granted");
   localStorage.setItem(ON_KEY, granted ? "1" : "0");
-  if (!granted && isPhone) await cancelAll().catch(() => {});
+  if (!granted && isPhone) {
+    await cancelAll().catch(() => {});
+    localStorage.removeItem(AHEAD_KEY);
+  }
   return granted;
 }
 
@@ -96,6 +99,19 @@ export async function notifyOnce<A extends { key: string }>(
   if (fresh.length === 0 || !(await isPermissionGranted())) return;
   for (const a of fresh) sendNotification(text(a));
   localStorage.setItem(SENT_KEY, JSON.stringify([...sent, ...fresh.map((a) => a.key)].slice(-SENT_KEPT)));
+}
+
+/** What this phone has left scheduled with the system: how many alerts, and the next one's day. */
+export function scheduled(): { count: number; next: string | null } {
+  const times: Record<string, number> = JSON.parse(localStorage.getItem(AHEAD_KEY) ?? "{}");
+  const coming = Object.values(times)
+    .filter((at) => at > Date.now())
+    .sort((a, b) => a - b);
+  const day = (at: number) => {
+    const d = new Date(at);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  return { count: coming.length, next: coming.length ? day(coming[0]) : null };
 }
 
 /** A notification id the system takes (31 bits), the same for the same alert. */
