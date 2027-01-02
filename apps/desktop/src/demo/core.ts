@@ -9,6 +9,23 @@ type Args = Record<string, unknown> | undefined;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const d = data as Record<string, Record<string, any>>;
 
+// The answers are as of the day they were dumped, so the demo lives on that day: "today",
+// "in 3 days" and the month in view match them whenever the page is opened.
+const dumped: string | undefined = d.clock?.today;
+if (dumped) {
+  const Real = Date;
+  const off = new Real(new Real().toDateString()).getTime() - new Real(`${dumped}T00:00:00`).getTime();
+  window.Date = class extends Real {
+    constructor(...a: unknown[]) {
+      // @ts-expect-error Date's overloads, passed through as given.
+      super(...(a.length ? a : [Real.now() - off]));
+    }
+    static now() {
+      return Real.now() - off;
+    }
+  } as DateConstructor;
+}
+
 const fold = (s: string) =>
   s
     .normalize("NFD")

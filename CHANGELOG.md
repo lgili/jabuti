@@ -12,6 +12,10 @@
   closing day itself goes on the bill that closes or on the next one, and the open bill is
   cut the same way.
 
+**Demo**
+- The demo card's bill dates line up on any day of the month, and the web demo lives on the
+  day its data is from.
+
 ## [0.12.0]
 
 **Home**

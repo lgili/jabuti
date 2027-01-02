@@ -2574,6 +2574,8 @@ mod tests {
             v(screener::screen_file(std::path::Path::new(&path), &held))
         });
         let data = json!({
+            // The day these answers are of: the demo sets its clock to it.
+            "clock": { "today": Local::now().date_naive() },
             "dashboard": dash,
             "search_transactions": txs,
             "unfiled": left,

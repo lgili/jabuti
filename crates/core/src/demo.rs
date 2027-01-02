@@ -92,16 +92,17 @@ pub fn transactions(accounts: &[Account], today: NaiveDate) -> Vec<Transaction> 
         .collect()
 }
 
-/// The demo card's open bill, due on the next 14th.
+/// The demo card's last closed bill: closed on the latest 7th (as [`transactions`] marks its
+/// purchases) and due a week later, which may be behind `today`.
 pub fn bills(accounts: &[Account], today: NaiveDate) -> Vec<crate::CardBill> {
     let Some(card) = accounts.iter().find(|a| a.kind == AccountKind::CreditCard) else {
         return Vec::new();
     };
     let this_month = NaiveDate::from_ymd_opt(today.year(), today.month(), 14).unwrap_or(today);
-    let due = if this_month > today {
+    let due = if this_month - Days::new(7) <= today {
         this_month
     } else {
-        this_month + Months::new(1)
+        this_month - Months::new(1)
     };
     vec![crate::CardBill {
         account_id: card.id,
@@ -498,6 +499,34 @@ pub fn cdi(today: NaiveDate) -> Vec<(NaiveDate, Decimal)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_demo_cards_bill_dates_line_up_on_any_day() {
+        let accounts = accounts();
+        let card = accounts
+            .iter()
+            .find(|a| a.kind == AccountKind::CreditCard)
+            .unwrap()
+            .id;
+        let first: NaiveDate = "2026-12-01".parse().unwrap();
+        for today in (0..62).map(|d| first + Days::new(d)) {
+            let txs = transactions(&accounts, today);
+            let closed = bills(&accounts, today);
+            let dates = crate::bill_dates(&txs, &[], card, &closed, None, today).unwrap();
+            // The closed bill fell due on the 14th after it closed (the latest 7th); the open
+            // one is due a month later and closes about a week before.
+            assert!(dates.due >= today, "{today}");
+            assert_eq!(dates.due, closed[0].due_date + Months::new(1), "{today}");
+            let closes = dates
+                .closes
+                .unwrap_or_else(|| panic!("{today}: no closing day"));
+            assert!(
+                (6..=9).contains(&closes.day()) && closes >= today,
+                "{today}: {closes}"
+            );
+            assert!(crate::open_cycle(&txs, &[], card, None, dates.last_day(today)).is_some());
+        }
+    }
 
     #[test]
     fn demo_holdings_sum_to_the_investment_balance() {
