@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+**Self-hosted**
+- Jabuti also runs on your own server, as a Docker container: the same app opened in a
+  browser, with the data in a volume and one password for the household
+  (`docs/self-hosted.md`). The desktop and phone apps are unchanged. Left out for now:
+  syncing with the phone app, notifications and the MCP server.
+
 ## [0.13.0]
 
 **Notifications**

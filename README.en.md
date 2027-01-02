@@ -87,6 +87,19 @@ Download the latest build from [Releases](https://github.com/lgili/jabuti/releas
 On first launch choose **Load demo data** to look around, then connect a bank or import a
 statement. Real data replaces the demo.
 
+### On your own server (Docker)
+
+Rather open Jabuti in a browser, from any device at home? It also runs as a container,
+with the data in a volume of yours and one password for the household:
+
+```bash
+docker run -d -p 127.0.0.1:8080:8080 -v jabuti-data:/data -e JABUTI_PASSWORD='a long password' ghcr.io/lgili/jabuti:latest
+```
+
+Open <http://localhost:8080>. It is the same app, one more option next to the installers.
+To reach it from outside your home, put HTTPS in front of it: the steps, what lives in
+the volume and what this version leaves out are in [docs/self-hosted.md](docs/self-hosted.md).
+
 ## Your data stays yours
 
 - Everything lives in one SQLite file on your computer
@@ -231,7 +244,7 @@ what it reads go to Anthropic), or **Ollama** on your computer, where nothing le
 ## Roadmap
 
 - iPhone app on the App Store and TestFlight
-- Self-hosted web version
+- The phone app syncing with a self-hosted server
 
 ## Development
 
@@ -252,6 +265,7 @@ crates/pluggy    Open Finance client (Pluggy)
 crates/mcp       read-only MCP server (stdio)
 crates/sync      Mac ↔ iPhone sync over the local network (Noise)
 crates/relay     optional relay for syncing away from home (sees only ciphertext)
+crates/server    self-hosted server: the same commands over HTTP, behind a password (Docker)
 apps/desktop     Tauri shell (macOS, Windows, Linux, iOS) + React UI
 docs/adr         architecture decisions
 ```
