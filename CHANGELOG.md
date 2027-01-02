@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.12.0]
 
 **Home**
 - An account's circle carries its bank's symbol instead of the initial, for the banks whose
@@ -25,6 +25,8 @@
   open bill: everything bought from the day the bill opened to the day before it closes.
 - A notification the day before a card's open bill closes (and on the day), with what is on
   it so far. Only when the day is known for sure: yours, or pinned by the card's purchases.
+- Devices sync only on the same version, and this one changes the database: update the
+  computer and the phone together.
 
 ## [0.11.0]
 
