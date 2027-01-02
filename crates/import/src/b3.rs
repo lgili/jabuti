@@ -48,9 +48,19 @@ pub fn looks_like_xlsx(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04")
 }
 
+/// Every row into one portfolio kept in reais; rows in another currency are left out.
 pub fn parse(bytes: &[u8], account_id: Uuid) -> Result<B3Import, ImportError> {
+    parse_with(bytes, &|currency| currency.is_none().then_some(account_id))
+}
+
+/// `account_of` says which portfolio a row's currency goes to (`None` is reais, the only
+/// one B3's own statements have); a row it answers `None` for is skipped.
+pub fn parse_with(
+    bytes: &[u8],
+    account_of: &dyn Fn(Option<&str>) -> Option<Uuid>,
+) -> Result<B3Import, ImportError> {
     if !looks_like_xlsx(bytes) {
-        return parse_rows(&csv_rows(&crate::decode(bytes)), account_id);
+        return parse_rows_with(&csv_rows(&crate::decode(bytes)), account_of);
     }
     let mut book = calamine::open_workbook_auto_from_rs(Cursor::new(bytes))
         .map_err(|e| ImportError(format!("could not read the spreadsheet: {e}")))?;
@@ -59,7 +69,7 @@ pub fn parse(bytes: &[u8], account_id: Uuid) -> Result<B3Import, ImportError> {
         .ok_or_else(|| ImportError("the spreadsheet has no sheets".into()))?
         .map_err(|e| ImportError(format!("could not read the spreadsheet: {e}")))?;
     let rows: Vec<Vec<Cell>> = range.rows().map(|r| r.iter().map(cell).collect()).collect();
-    parse_rows(&rows, account_id)
+    parse_rows_with(&rows, account_of)
 }
 
 /// A CSV as a table of text cells; the delimiter is the one the first line uses most.
@@ -140,11 +150,22 @@ fn number_with(c: &Cell, mark: char) -> Option<Decimal> {
     plain.parse().ok()
 }
 
+/// The currency a row names: `Some(None)` for reais, `None` when it can't be read.
+fn own_currency(label: &str) -> Option<Option<String>> {
+    match label.trim().to_uppercase().as_str() {
+        "" | "BRL" | "R$" => Some(None),
+        "USD" | "US$" | "U$" | "$" => Some(Some("USD".into())),
+        c if c.len() == 3 && c.chars().all(|c| c.is_ascii_uppercase()) => Some(Some(c.into())),
+        _ => None,
+    }
+}
+
 fn own_kind(label: &str) -> Option<TradeKind> {
     match fold(label).as_str() {
         "buy" | "b" | "purchase" | "c" => Some(TradeKind::Buy),
         "sell" | "s" | "sale" | "v" => Some(TradeKind::Sell),
         "dividend" | "div" => Some(TradeKind::Dividend),
+        "split" => Some(TradeKind::Split),
         l => Some(event_kind(l)).filter(|k| *k != TradeKind::Other),
     }
 }
@@ -262,9 +283,18 @@ struct Row {
     signed_qty: Decimal,
     price: Option<Decimal>,
     value: Option<Decimal>,
+    /// `None` is reais.
+    currency: Option<String>,
 }
 
 pub fn parse_rows(rows: &[Vec<Cell>], account_id: Uuid) -> Result<B3Import, ImportError> {
+    parse_rows_with(rows, &|currency| currency.is_none().then_some(account_id))
+}
+
+pub fn parse_rows_with(
+    rows: &[Vec<Cell>],
+    account_of: &dyn Fn(Option<&str>) -> Option<Uuid>,
+) -> Result<B3Import, ImportError> {
     let (header_at, header) = rows
         .iter()
         .enumerate()
@@ -339,14 +369,18 @@ pub fn parse_rows(rows: &[Vec<Cell>], account_id: Uuid) -> Result<B3Import, Impo
                     .map(|v| v.abs())
                     // Income with no quantity: the one number given is the amount.
                     .or(price.map(|p| if q.is_zero() { p } else { (p * q).round_dp(2) }));
-                let currency = text(&own(r, OWN_CURRENCY)).to_uppercase();
-                let trade = matches!(kind, Some(TradeKind::Buy | TradeKind::Sell));
-                // The portfolio is kept in reais: a row in another currency, one with a
-                // type not known, and a trade of nothing are left out (counted as skipped).
-                let read = kind.is_some()
-                    && (currency.is_empty() || currency == "BRL" || currency == "R$")
-                    && (!trade || q > Decimal::ZERO)
-                    && total.is_some();
+                let currency = own_currency(&text(&own(r, OWN_CURRENCY)));
+                // Left out (counted as skipped): a row whose type or currency can't be
+                // read, a trade or a split of nothing, and income with no amount.
+                let read = currency.is_some()
+                    && match kind {
+                        Some(TradeKind::Buy | TradeKind::Sell) => {
+                            q > Decimal::ZERO && total.is_some()
+                        }
+                        Some(k) if k.changes_quantity() => q > Decimal::ZERO,
+                        Some(_) => total.is_some(),
+                        None => false,
+                    };
                 let kind = kind.unwrap_or(TradeKind::Other);
                 parsed.push(Row {
                     date: date(&own(r, OWN_DATE)).filter(|_| read),
@@ -366,6 +400,7 @@ pub fn parse_rows(rows: &[Vec<Cell>], account_id: Uuid) -> Result<B3Import, Impo
                         None
                     },
                     value: total,
+                    currency: currency.flatten(),
                 });
             }
             Format::Trades => {
@@ -385,6 +420,7 @@ pub fn parse_rows(rows: &[Vec<Cell>], account_id: Uuid) -> Result<B3Import, Impo
                     signed_qty: if buy { q } else { -q },
                     price: number(&get(r, "preco")),
                     value: number(&get(r, "valor")),
+                    currency: None,
                 });
             }
             Format::Summary => {
@@ -413,6 +449,7 @@ pub fn parse_rows(rows: &[Vec<Cell>], account_id: Uuid) -> Result<B3Import, Impo
                         signed_qty: if kind == TradeKind::Buy { q } else { -q },
                         price,
                         value: price.map(|p| p * q),
+                        currency: None,
                     });
                 }
             }
@@ -435,6 +472,7 @@ pub fn parse_rows(rows: &[Vec<Cell>], account_id: Uuid) -> Result<B3Import, Impo
                     },
                     price: number(&get(r, "preco unitario")),
                     value: number(&get(r, "valor da operacao")),
+                    currency: None,
                 });
             }
         }
@@ -445,7 +483,10 @@ pub fn parse_rows(rows: &[Vec<Cell>], account_id: Uuid) -> Result<B3Import, Impo
     let mut skipped = 0;
     for row in parsed {
         let ticker = normalize_ticker(&row.ticker);
-        let Some(date) = row.date.filter(|_| !ticker.is_empty()) else {
+        let (Some(date), Some(account_id)) = (
+            row.date.filter(|_| !ticker.is_empty()),
+            account_of(row.currency.as_deref()),
+        ) else {
             skipped += 1;
             continue;
         };
@@ -567,6 +608,31 @@ mod tests {
         );
 
         assert!(parse(b"name,age\nAna,30\n", id).is_err());
+    }
+
+    #[test]
+    fn a_row_in_another_currency_goes_to_that_currencys_portfolio() {
+        let (home, abroad) = (Uuid::nil(), Uuid::from_u128(1));
+        let csv = "date,type,ticker,quantity,price,currency\n\
+                   2024-03-10,buy,PETR4,100,35.50,\n\
+                   2024-05-20,buy,AAPL,3,190.00,US$\n\
+                   2024-06-10,split,NVDA,9,,USD\n\
+                   2024-06-11,buy,SAP,1,180.00,EUR\n\
+                   2024-06-12,buy,X,1,1.00,dollars\n";
+        let out = parse_with(csv.as_bytes(), &|c| match c {
+            None => Some(home),
+            Some("USD") => Some(abroad),
+            Some(_) => None,
+        })
+        .unwrap();
+        let got: Vec<(&str, Uuid)> = out
+            .trades
+            .iter()
+            .map(|t| (t.ticker.as_str(), t.account_id))
+            .collect();
+        assert_eq!(got, [("PETR4", home), ("AAPL", abroad), ("NVDA", abroad)]);
+        assert_eq!(out.skipped, 2);
+        assert_eq!(out.trades[2].signed_qty, "9".parse().unwrap());
     }
 
     #[test]
