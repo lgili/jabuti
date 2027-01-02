@@ -2417,7 +2417,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jabuti-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "rust_decimal",
@@ -2428,7 +2428,7 @@ dependencies = [
 
 [[package]]
 name = "jabuti-desktop"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "jabuti-core",
@@ -2456,7 +2456,7 @@ dependencies = [
 
 [[package]]
 name = "jabuti-import"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "calamine",
  "chrono",
@@ -2470,7 +2470,7 @@ dependencies = [
 
 [[package]]
 name = "jabuti-mcp"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "jabuti-core",
@@ -2482,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "jabuti-pluggy"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "jabuti-core",
@@ -2496,11 +2496,11 @@ dependencies = [
 
 [[package]]
 name = "jabuti-relay"
-version = "0.13.0"
+version = "0.14.0"
 
 [[package]]
 name = "jabuti-server"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "jabuti-desktop",
  "keyring",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "jabuti-storage"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "jabuti-core",
  "rusqlite",
@@ -2523,7 +2523,7 @@ dependencies = [
 
 [[package]]
 name = "jabuti-sync"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "getrandom 0.4.4",
  "jabuti-core",

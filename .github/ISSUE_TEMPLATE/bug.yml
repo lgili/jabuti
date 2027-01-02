@@ -18,7 +18,7 @@ body:
     attributes:
       label: Versão do Jabuti
       description: Em Configurações → Sobre.
-      placeholder: "0.13.0"
+      placeholder: "0.14.0"
     validations:
       required: true
   - type: dropdown

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.14.0]
+
 **Investments**
 - How much in stocks can still be sold this month with the gain staying exempt: the
   R$ 20,000 limit, what the month's ordinary stock sales already used and what is left,
