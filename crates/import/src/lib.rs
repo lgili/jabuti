@@ -14,6 +14,7 @@ pub mod cvm;
 pub mod note;
 pub mod ofx;
 pub mod tesouro;
+pub mod tiingo;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ImportError(pub String);
