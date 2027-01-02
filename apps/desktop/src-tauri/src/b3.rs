@@ -10,7 +10,7 @@ use jabuti_core::b3::{BrokerNote, Quote, TaxYear, Trade, ledger, monthly_income,
 use jabuti_core::budgets::parse_amount;
 use jabuti_core::plan::{Plan, Target, plan};
 use jabuti_core::returns::{CDI, Performance, Prices, first_position, performance};
-use jabuti_core::tax::{monthly_tax, tax_group};
+use jabuti_core::tax::{TaxGroup, exemption_room, monthly_tax, tax_group};
 use jabuti_core::{Account, AccountKind, Holding, Snapshot, stable_id};
 use jabuti_storage::Store;
 use rust_decimal::Decimal;
@@ -512,6 +512,8 @@ pub struct InvestmentReport {
     performance: Option<Performance>,
     /// The next DARF still to pay, for one person's view.
     next_darf: Option<NextDarf>,
+    /// What this month's stock exemption still leaves, for one person who holds stocks.
+    exemption: Option<jabuti_core::tax::Room>,
     /// The B3 account in view, when it is one person's: what "paid" marks go on.
     account_id: Option<Uuid>,
     /// Months ("2026-11") whose DARF that account marked as paid.
@@ -694,6 +696,13 @@ pub fn investment_report(
         Some(_) => darfs_due(&store, &trades, today)?.into_iter().next(),
         None => None,
     };
+    let (held, sales) = ledger(&trades);
+    let group = |t: &str| tax_group(t, prices.class(t));
+    let holds_stock = held
+        .iter()
+        .any(|p| p.quantity > Decimal::ZERO && group(&p.ticker) == TaxGroup::Stock);
+    let exemption = (account_id.is_some() && holds_stock)
+        .then(|| exemption_room(&monthly_tax(&sales, group), today));
     let paid = store
         .paid_darfs()
         .map_err(err)?
@@ -717,6 +726,7 @@ pub fn investment_report(
             today,
         ),
         next_darf,
+        exemption,
         account_id,
         paid,
         notes,

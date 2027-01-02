@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+**Investments**
+- How much in stocks can still be sold this month with the gain staying exempt: the
+  R$ 20,000 limit, what the month's ordinary stock sales already used and what is left,
+  for one person who holds stocks.
+
 **Self-hosted**
 - Jabuti also runs on your own server, as a Docker container: the same app opened in a
   browser, with the data in a volume and one password for the household

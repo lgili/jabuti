@@ -296,6 +296,41 @@ function TaxStatus({ darf, onPaid }: { darf: InvestmentReport["next_darf"]; onPa
   );
 }
 
+/** How much in stocks can still be sold this month with the gain staying exempt. */
+function ExemptionRoom({ room }: { room: NonNullable<InvestmentReport["exemption"]> }) {
+  const used = Math.min(Number(room.sold) / Number(room.limit), 1); // proportion only
+  const over = Number(room.left) === 0;
+  return (
+    <Card className="py-4">
+      <CardContent className="space-y-2 text-sm">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <span className="text-muted-foreground">
+            {over ? t("Stock exemption used up this month") : t("Still exempt to sell in stocks this month")}
+          </span>
+          <span className="text-xl font-semibold tabular-nums">{formatMoney(room.left, "BRL")}</span>
+        </div>
+        <div
+          className="bg-muted h-2 overflow-hidden rounded-full"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(used * 100)}
+          aria-label={t("Sold of the month's exemption")}
+        >
+          <div className={cn("h-full rounded-full", over ? "bg-amber-500" : "bg-primary")} style={{ width: `${used * 100}%` }} />
+        </div>
+        <p className="text-muted-foreground text-xs">
+          {t("{sold} of {limit} sold", { sold: formatMoney(room.sold, "BRL"), limit: formatMoney(room.limit, "BRL") })}
+          {" · "}
+          {over
+            ? t("the month's whole stock gain pays 15%")
+            : t("past the limit, the month's whole stock gain pays 15%")}
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
 function Tax({
   tax,
   years,
@@ -447,6 +482,7 @@ export function InvestmentAlerts({ report, onPaid }: { report: InvestmentReport 
           onPaid={() => darf && onPaid(darf.account_id, darf.year, darf.month, true)}
         />
       )}
+      {report.exemption && <ExemptionRoom room={report.exemption} />}
     </>
   );
 }

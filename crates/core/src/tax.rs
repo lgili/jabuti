@@ -88,6 +88,30 @@ pub struct Darf {
     pub due: NaiveDate,
 }
 
+/// What the stock exemption still leaves this month.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Room {
+    /// Ordinary stock sales so far this month.
+    pub sold: Decimal,
+    pub limit: Decimal,
+    /// What can still be sold with the month staying exempt.
+    pub left: Decimal,
+}
+
+/// How much more in ordinary stock sales fits under the R$ 20,000 exemption in `today`'s month.
+pub fn exemption_room(months: &[TaxMonth], today: NaiveDate) -> Room {
+    let sold = months
+        .iter()
+        .find(|m| (m.year, m.month) == (today.year(), today.month()))
+        .map(|m| m.stock_sales)
+        .unwrap_or_default();
+    Room {
+        sold,
+        limit: EXEMPTION,
+        left: (EXEMPTION - sold).max(Decimal::ZERO),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TaxMonth {
     pub year: i32,
@@ -325,6 +349,34 @@ mod tests {
 
     fn row(months: &[TaxMonth], y: i32, m: u32) -> &TaxMonth {
         months.iter().find(|r| (r.year, r.month) == (y, m)).unwrap()
+    }
+
+    #[test]
+    fn the_exemption_leaves_room_for_what_the_month_has_not_sold() {
+        let months = monthly_tax(
+            &[
+                sale("2025-02-10", "PETR4", "19000", "11000", false), // another month
+                sale("2025-03-05", "ITSA4", "6000", "5000", false),
+                sale("2025-03-06", "BOVA11", "9000", "8000", false), // an ETF: outside the count
+                sale("2025-03-07", "VALE3", "1500", "1000", true),   // a day trade: outside too
+            ],
+            group,
+        );
+        let room = |day: &str| exemption_room(&months, day.parse().unwrap());
+        assert_eq!(
+            (room("2025-03-20").sold, room("2025-03-20").left),
+            (d("6000"), d("14000"))
+        );
+        // A month with no sales has the whole limit; one past it has nothing left.
+        assert_eq!(room("2025-04-01").left, d("20000"));
+        let over = monthly_tax(
+            &[sale("2025-03-05", "ITSA4", "26000", "5000", false)],
+            group,
+        );
+        assert_eq!(
+            exemption_room(&over, "2025-03-31".parse().unwrap()).left,
+            d("0")
+        );
     }
 
     #[test]

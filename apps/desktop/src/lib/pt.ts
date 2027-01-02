@@ -97,6 +97,12 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "Stock exemption used up this month": "Isenção de ações usada neste mês",
+  "Still exempt to sell in stocks this month": "Ainda dá para vender isento em ações neste mês",
+  "Sold of the month's exemption": "Vendido da isenção do mês",
+  "{sold} of {limit} sold": "{sold} de {limit} vendidos",
+  "the month's whole stock gain pays 15%": "todo o ganho do mês em ações paga 15%",
+  "past the limit, the month's whole stock gain pays 15%": "passando do limite, todo o ganho do mês em ações paga 15%",
   "On your server, update by pulling the new image.": "No seu servidor, atualize baixando a imagem nova.",
   "Sign out": "Sair",
   "Star on GitHub": "Dar estrela no GitHub",

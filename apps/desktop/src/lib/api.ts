@@ -216,6 +216,8 @@ export interface InvestmentReport {
   oversold: string[];
   /** The next DARF not yet due and not marked as paid. */
   next_darf: { account_id: string; year: number; month: number; amount: string; due: string } | null;
+  /** This month's R$ 20,000 stock exemption: sold so far and what still fits. */
+  exemption: { sold: string; limit: string; left: string } | null;
   /** The B3 account in view when it is one person's: what "paid" marks go on. */
   account_id: string | null;
   /** Months ("2026-11") whose DARF was marked as paid. */
