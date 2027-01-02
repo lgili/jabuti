@@ -103,7 +103,9 @@ pub fn parse_text(text: &str) -> Result<Vec<Note>, ImportError> {
             rest = after;
             continue;
         };
-        notes.push(note(&rest[..end], net, settles)?);
+        // What follows, up to the next note's net amount: where Inter draws the summary.
+        let next = find_label(&rest[end..], NET).map_or(rest.len(), |i| end + i);
+        notes.push(note(&rest[..end], &rest[end..next], net, settles)?);
         rest = &rest[end..];
     }
     if notes.is_empty() {
@@ -114,7 +116,12 @@ pub fn parse_text(text: &str) -> Result<Vec<Note>, ImportError> {
     Ok(notes)
 }
 
-fn note(chunk: &str, net: Signed, settles: Option<NaiveDate>) -> Result<Note, ImportError> {
+fn note(
+    chunk: &str,
+    following: &str,
+    net: Signed,
+    settles: Option<NaiveDate>,
+) -> Result<Note, ImportError> {
     let dates = dates(chunk);
     let date = match settles {
         Some(s) => dates.iter().copied().filter(|d| *d < s).max(),
@@ -130,9 +137,12 @@ fn note(chunk: &str, net: Signed, settles: Option<NaiveDate>) -> Result<Note, Im
     if settles.is_some_and(|s| (s - date).num_days() > 10) {
         return Err(unreadable("its dates don't match"));
     }
-    // Numbers after their labels, as almost every broker draws them; before, failing that.
+    // Numbers after their labels, as almost every broker draws them; before, failing that;
+    // or in blocks after the net amount.
     let read = |side| read(chunk, net, side).map_err(unreadable);
-    let (fees, withheld) = read(Side::After).or_else(|e| read(Side::Before).map_err(|_| e))?;
+    let (fees, withheld) = read(Side::After)
+        .or_else(|e| read(Side::Before).map_err(|_| e))
+        .or_else(|e| read_blocks(following, net).map_err(|_| e))?;
     Ok(Note {
         date,
         fees,
@@ -160,16 +170,111 @@ fn read(chunk: &str, net: Signed, side: Side) -> Result<(Decimal, Decimal), &'st
     let ordinary = withheld(chunk, "s/ operacoes", SALES_RATE, side)?;
     let day_trade = withheld(chunk, "day trade", DAY_TRADE_RATE, side)?;
 
-    // What left the account besides the operations: the fees, with or without the tax
-    // withheld (brokers differ on whether it comes off this note or off the account later).
+    adds_up(
+        operations,
+        net,
+        fees,
+        &[ordinary, day_trade, ordinary + day_trade],
+    )
+    .then_some((fees, collected(ordinary) + collected(day_trade)))
+    .ok_or("its fees don't add up to the net amount")
+}
+
+/// Whether what left the account besides the operations is the fees, with or without one of
+/// `taxes` (brokers differ on whether tax withheld comes off the note or off the account later).
+fn adds_up(operations: Signed, net: Signed, fees: Decimal, taxes: &[Decimal]) -> bool {
     let gap = match (operations.1, net.1) {
         (Some(o), Some(n)) => o * operations.0 - n * net.0,
         _ => (operations.0 - net.0).abs(),
     };
-    [Decimal::ZERO, ordinary, day_trade, ordinary + day_trade]
-        .iter()
+    std::iter::once(&Decimal::ZERO)
+        .chain(taxes)
         .any(|tax| (gap - fees - tax).abs() <= CENT)
-        .then_some((fees, collected(ordinary) + collected(day_trade)))
+}
+
+/// Inter's layout, drawn after the net amount: each block's labels, then their "C"/"D", then
+/// their amounts (glued together or not, in an order of their own), and a total per block.
+/// The totals say what the amounts are: the clearing block's is the operations and its two
+/// fees, and the costs' is every cost but the tax withheld, the fifth of that block's six.
+// shortcut: tax withheld on a day trade isn't read here (no such note seen yet): one would
+// be refused, its costs not adding up to their total. Upgrade when one turns up.
+fn read_blocks(text: &str, net: Signed) -> Result<(Decimal, Decimal), &'static str> {
+    const LAYOUT: &str = "no value of the operations";
+    fn past<'a>(rest: &'a str, label: &str) -> Option<&'a str> {
+        rest.find(label).map(|i| &rest[i + label.len()..])
+    }
+    let marks = |rest: &str| {
+        let mut end = rest
+            .find(|c: char| !matches!(c, 'c' | 'd' | ' '))
+            .unwrap_or(rest.len());
+        // Letters right before a word are its beginning ("d corretagem"), not marks.
+        if rest[end..].starts_with(char::is_alphabetic) {
+            end = rest[..end].rfind(' ').map_or(0, |i| i + 1);
+        }
+        let found: Vec<Decimal> = rest[..end]
+            .chars()
+            .filter_map(|c| match c {
+                'c' => Some(Decimal::ONE),
+                'd' => Some(Decimal::NEGATIVE_ONE),
+                _ => None,
+            })
+            .collect();
+        (found, end)
+    };
+    let amounts = |rest: &str, n: usize| {
+        let mut at = 0;
+        let mut out = Vec::new();
+        for _ in 0..n {
+            at += rest[at..].len() - rest[at..].trim_start().len();
+            let (amount, len) = glued_money(&rest[at..])?;
+            out.push(amount);
+            at += len;
+        }
+        Some((out, at))
+    };
+    // "Total 1.234,56 D", past the block's marks.
+    let total = |rest: &str| -> Option<(Signed, usize)> {
+        let at = rest.find("total")? + "total".len();
+        let (amount, len) = amounts(&rest[at..], 1)?;
+        let (mark, used) = marks(&rest[at + len..]);
+        Some(((amount[0], mark.first().copied()), at + len + used))
+    };
+    let signed = |x: Signed| x.1.map(|sign| sign * x.0);
+
+    let rest = past(text, "valor liquido das operacoes")
+        .and_then(|rest| past(rest, "taxa de registro"))
+        .ok_or(LAYOUT)?;
+    let (clearing_marks, used) = marks(rest);
+    let (clearing_total, used2) = total(&rest[used..]).ok_or(LAYOUT)?;
+    let rest = &rest[used + used2..];
+    let (clearing, used) = amounts(rest, 3).ok_or(LAYOUT)?;
+    let operations: Signed = (clearing[0], clearing_marks.first().copied());
+    let rest = past(&rest[used..], "emolumentos").ok_or(LAYOUT)?;
+    let (exchange_total, used) = total(rest).ok_or(LAYOUT)?;
+    let rest = past(&rest[used..], "corretagem / despesas").ok_or(LAYOUT)?;
+    let (costs_total, used) = total(rest).ok_or(LAYOUT)?;
+    let rest = past(&rest[used..], "outras").ok_or(LAYOUT)?;
+    let (base, used) = amounts(rest, 1).ok_or(LAYOUT)?;
+    let rest = past(&rest[used..], "i.r.r.f")
+        .and_then(|rest| past(rest, "clearing"))
+        .ok_or(LAYOUT)?;
+    let (costs, _) = amounts(rest, 6).ok_or(LAYOUT)?;
+    let tax = costs[4];
+
+    let off = |a: Decimal, b: Decimal| (a - b).abs() > CENT;
+    let clearing_adds_up = match (signed(operations), signed(clearing_total)) {
+        (Some(o), Some(t)) => !off(o - clearing[1] - clearing[2], t),
+        _ => false,
+    };
+    if !clearing_adds_up || off(costs.iter().sum::<Decimal>() - tax, costs_total.0) {
+        return Err("its fees don't add up to their totals");
+    }
+    if !tax.is_zero() && off(tax, base[0] * SALES_RATE) {
+        return Err("the tax withheld doesn't match its base");
+    }
+    let fees = clearing[1] + clearing[2] + exchange_total.0 + costs_total.0;
+    adds_up(operations, net, fees, &[tax])
+        .then_some((fees, collected(tax)))
         .ok_or("its fees don't add up to the net amount")
 }
 
@@ -332,6 +437,20 @@ fn money(s: &str) -> Option<(Decimal, usize)> {
         return None; // a quantity or a price with more decimals, not money
     }
     let digits = format!("{}.{}", s[..whole].replace('.', ""), &cents[..2]);
+    Some((digits.parse().ok()?, whole + 3))
+}
+
+/// "1.234,56" at the start of `s` where another amount may be glued right after it
+/// ("1.234,560,31"), and its length.
+fn glued_money(s: &str) -> Option<(Decimal, usize)> {
+    let whole = s
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(s.len());
+    let cents = s[whole..].strip_prefix(',')?.get(..2)?;
+    if whole == 0 || !cents.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let digits = format!("{}.{cents}", s[..whole].replace('.', ""));
     Some((digits.parse().ok()?, whole + 3))
 }
 
@@ -564,6 +683,54 @@ Total Custos / Despesas D 4,90Taxa Operacional D0,00Execução 0,00Taxa de Cust�
         let n = &parse_text(&sale).unwrap()[0];
         assert_eq!((n.fees, n.net), (dec("8.50"), dec("11991.50")));
         assert!(parse_text(&sale.replace("11.991,50", "11.900,00")).is_err());
+    }
+
+    #[test]
+    fn a_summary_in_blocks_after_the_net_amount_still_reads() {
+        // As Inter draws it: the net amount first, then each block's labels, marks and
+        // amounts (in reverse order), glued together on a one-page note.
+        let sale = "\
+Nr. nota12345678Folha1Data pregão05/01/2027
+Líquido para
+07/01/202739.988,00C
+Resumo dos Negócios
+Resumo Financeiro
+D/C
+Clearing
+Valor líquido das operaçõesTaxa de liquidaçãoTaxa de RegistroCDD
+Total39.990,00C
+40.000,0010,000,00
+Bolsa
+Taxa de opções/futuroTaxa A.N.A.EmolumentosDDD2,000,000,00
+Total2,00D
+Corretagem / Despesas
+DDDD
+Total0,00D
+Outras40.000,00I.R.R.F. s/ operações,ImpostosExecução casaExecuçãoClearing0,000,000,000,002,000,00D
+Observação: as operações a futuro não são computadas no líquido da fatura
+";
+        let n = &parse_text(sale).unwrap()[0];
+        // The tax withheld is on the note but not in its net amount.
+        assert_eq!(
+            (n.date, n.fees, n.withheld, n.net),
+            (d(2027, 1, 5), dec("12.00"), dec("2.00"), dec("39988.00"))
+        );
+        // A block that doesn't add up to its total, or a tax that isn't its base's, is refused.
+        assert!(parse_text(&sale.replace("Total39.990,00C", "Total39.000,00C")).is_err());
+        assert!(parse_text(&sale.replace("002,000,00D", "003,000,00D")).is_err());
+
+        // Over two pages each piece comes on its own; a purchase, with a brokerage fee.
+        let purchase = "\
+Data pregão 05/01/2027 Líquido para 07/01/2027 1.005,56 D Resumo dos Negócios Resumo \
+Financeiro D/C Clearing Valor líquido das operações Taxa de liquidação Taxa de Registro D D D \
+Total 1.000,25 D 1.000,00 0,25 0,00 Bolsa Taxa de opções/futuro Taxa A.N.A. Emolumentos D D D \
+0,31 0,00 0,00 Total 0,31 D Corretagem / Despesas D D D D Total 5,00 D Outras 0,00 I.R.R.F. \
+s/ operações, Impostos Execução casa Execução Clearing 4,50 0,00 0,00 0,50 0,00 0,00 D";
+        let n = &parse_text(purchase).unwrap()[0];
+        assert_eq!(
+            (n.fees, n.withheld, n.net),
+            (dec("5.56"), dec("0"), dec("-1005.56"))
+        );
     }
 
     #[test]

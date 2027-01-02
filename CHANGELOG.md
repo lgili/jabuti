@@ -16,8 +16,10 @@
 - Clear's notes are read: their amounts come glued before each label with the C/D after it,
   and a note over several pages repeats the labels on every page. Found by running the
   reader on real sample notes for the first time.
-- A PDF whose text can't be read says so, instead of "not a brokerage note". Inter's and
-  Órama's layouts are still refused (never read wrong).
+- Inter's notes are read too: the net amount comes first and the summary after it, in
+  blocks of labels, marks and amounts. Each block has to add up to its own total.
+- A PDF whose text can't be read says so, instead of "not a brokerage note". Órama's
+  layout is still refused (never read wrong).
 
 **Demo**
 - The demo card's bill dates line up on any day of the month, and the web demo lives on the
