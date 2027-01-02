@@ -506,6 +506,11 @@ export function InvestmentInsights({
   const account = report.account_id;
   return (
     <>
+      {report.abroad && (report.performance || report.tax) && (
+        <p className="text-muted-foreground text-sm">
+          {t("What you hold abroad is left out of the returns, income and tax figures below: they follow Brazil's exchange and rules.")}
+        </p>
+      )}
       {report.performance && <Performance performance={report.performance} />}
       <Income report={report} />
       {mixed ? (

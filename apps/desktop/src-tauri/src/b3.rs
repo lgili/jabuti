@@ -1,6 +1,8 @@
 //! B3 statements and the exchange's daily prices, kept as one "B3 portfolio" investment
 //! account per person: its holdings and balance are recomputed from the trades whenever
-//! trades or prices change.
+//! trades or prices change. Trades in another currency (a table of one's own) are kept the
+//! same way in one more portfolio per currency, priced with the person's own Tiingo key and
+//! turned into reais with the central bank's rates; Brazil's tax figures leave them out.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
@@ -34,6 +36,42 @@ fn account_for(owner: Option<&str>) -> Account {
     }
 }
 
+/// `owner`'s portfolio kept in `currency`, for trades made abroad.
+fn abroad_account(owner: Option<&str>, currency: &str) -> Account {
+    Account {
+        id: stable_id(&format!("b3:account:{}:{currency}", owner.unwrap_or(""))),
+        name: if currency == "USD" {
+            "US portfolio".into()
+        } else {
+            format!("Portfolio in {currency}")
+        },
+        institution: "Abroad".into(),
+        kind: AccountKind::Investment,
+        currency: currency.into(),
+        balance: Decimal::ZERO,
+        credit_limit: None,
+    }
+}
+
+/// The portfolios kept in another currency.
+fn abroad_ids(store: &Store) -> jabuti_storage::Result<BTreeSet<Uuid>> {
+    let mut accounts = store.list_accounts()?;
+    accounts.extend(store.list_hidden_accounts()?);
+    Ok(accounts
+        .into_iter()
+        .filter(|a| a.kind == AccountKind::Investment && a.currency != "BRL")
+        .map(|a| a.id)
+        .collect())
+}
+
+/// The trades Brazil's figures are about (tax, DARF, CDI and Ibovespa): those in reais.
+pub(crate) fn home_trades(store: &Store) -> Result<Vec<Trade>, String> {
+    let abroad = abroad_ids(store).map_err(err)?;
+    let mut trades = store.list_trades().map_err(err)?;
+    trades.retain(|t| !abroad.contains(&t.account_id));
+    Ok(trades)
+}
+
 #[derive(Deserialize)]
 pub struct B3File {
     name: String,
@@ -63,9 +101,17 @@ pub fn import_b3(
     owner: Option<String>,
     files: Vec<B3File>,
 ) -> Result<B3Outcome, String> {
-    let owner = owner.as_deref().map(str::trim).filter(|o| !o.is_empty());
     let mut store = db.0.lock().map_err(err)?;
-    clear_demo(&mut store)?;
+    import_files(&mut store, owner.as_deref(), &files)
+}
+
+fn import_files(
+    store: &mut Store,
+    owner: Option<&str>,
+    files: &[B3File],
+) -> Result<B3Outcome, String> {
+    let owner = owner.map(str::trim).filter(|o| !o.is_empty());
+    clear_demo(store)?;
     let account = account_for(owner);
     let mut out = B3Outcome {
         added: 0,
@@ -77,7 +123,21 @@ pub fn import_b3(
     };
     let mut parsed = Vec::new();
     let mut notes = Vec::new();
-    for f in &files {
+    // A row in another currency goes to that currency's portfolio, made on first use.
+    let abroad: std::cell::RefCell<BTreeMap<String, Account>> = Default::default();
+    let account_of = |currency: Option<&str>| {
+        Some(match currency {
+            None => account.id,
+            Some(c) => {
+                abroad
+                    .borrow_mut()
+                    .entry(c.to_owned())
+                    .or_insert_with(|| abroad_account(owner, c))
+                    .id
+            }
+        })
+    };
+    for f in files {
         if jabuti_import::note::looks_like_pdf(&f.bytes) {
             match jabuti_import::note::parse_pdf(&f.bytes) {
                 Ok(read) => notes.extend(read.into_iter().map(|n| BrokerNote {
@@ -91,7 +151,7 @@ pub fn import_b3(
             }
             continue;
         }
-        match jabuti_import::b3::parse(&f.bytes, account.id) {
+        match jabuti_import::b3::parse_with(&f.bytes, &account_of) {
             Ok(p) => parsed.push(p),
             Err(e) => out.rejected.push(format!("{}: {e}", f.name)),
         }
@@ -99,14 +159,21 @@ pub fn import_b3(
     if parsed.is_empty() && notes.is_empty() {
         return Ok(out);
     }
-    if !store
-        .list_accounts()
-        .map_err(err)?
-        .iter()
-        .any(|a| a.id == account.id)
-    {
-        store.upsert_account(&account).map_err(err)?;
-        store.set_account_owner(account.id, owner).map_err(err)?;
+    // Each portfolio that got something, made when it isn't there yet.
+    let mut known = store.list_accounts().map_err(err)?;
+    known.extend(store.list_hidden_accounts().map_err(err)?);
+    let used = |id: Uuid| {
+        parsed
+            .iter()
+            .any(|p| p.trades.iter().any(|t| t.account_id == id))
+    };
+    let home = Some(account.clone()).filter(|a| !notes.is_empty() || used(a.id));
+    let abroad = abroad.into_inner().into_values().filter(|a| used(a.id));
+    for a in home.into_iter().chain(abroad) {
+        if !known.iter().any(|k| k.id == a.id) {
+            store.upsert_account(&a).map_err(err)?;
+            store.set_account_owner(a.id, owner).map_err(err)?;
+        }
     }
     for p in parsed {
         let added = store.import_trades(&p.trades).map_err(err)?;
@@ -124,7 +191,7 @@ pub fn import_b3(
         .collect();
     out.notes = notes.len();
     out.notes_waiting = notes.iter().filter(|n| !traded.contains(&n.date)).count();
-    revalue(&mut store, Local::now().date_naive()).map_err(err)?;
+    revalue(store, Local::now().date_naive()).map_err(err)?;
     Ok(out)
 }
 
@@ -184,7 +251,7 @@ pub fn revalue(store: &mut Store, today: NaiveDate) -> jabuti_storage::Result<()
                 quantity: Some(p.quantity),
                 value: prices.value(&p.ticker, today, p.quantity, p.cost),
                 cost: Some(p.cost),
-                currency: "BRL".into(),
+                currency: account.currency.clone(),
                 due_date: None,
                 code: Some(p.ticker),
             })
@@ -348,7 +415,7 @@ pub async fn refresh_quotes<R: Runtime>(
 
 pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
     let today = Local::now().date_naive();
-    let (stale, months) = {
+    let (stale, abroad, months) = {
         let store = db.0.lock().map_err(err)?;
         let trades = store.list_trades().map_err(err)?;
         if trades.is_empty() {
@@ -365,7 +432,11 @@ pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         let stale = force || now_ms() - checked >= 6 * 3600 * 1000;
-        (stale, missing_month_ends(&store, today)?)
+        (
+            stale,
+            abroad_new(&store)?,
+            missing_month_ends(&store, today)?,
+        )
     };
     let no_cdi =
         db.0.lock()
@@ -373,7 +444,7 @@ pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
             .rates(CDI)
             .map_err(err)?
             .is_empty();
-    if !stale && months.is_empty() && !no_cdi {
+    if !stale && !abroad && months.is_empty() && !no_cdi {
         return latest_quote(&*db.0.lock().map_err(err)?);
     }
     // Network without holding the lock; each file is stored as soon as it arrives, so an
@@ -416,6 +487,9 @@ pub fn refresh(db: &Db, force: bool) -> Result<Option<NaiveDate>, String> {
     if stale || backfilled {
         let _ = refresh_treasury(db, &agent);
     }
+    if stale || backfilled || abroad {
+        let _ = refresh_abroad(db, &agent, today);
+    }
     let mut store = db.0.lock().map_err(err)?;
     revalue(&mut store, today).map_err(err)?;
     latest_quote(&store)
@@ -456,13 +530,23 @@ fn fetch_cdi(
     from: NaiveDate,
     to: NaiveDate,
 ) -> Result<Vec<(NaiveDate, Decimal)>, String> {
+    fetch_sgs(agent, 12, from, to)
+}
+
+/// A daily series of the central bank's public time series (SGS).
+fn fetch_sgs(
+    agent: &ureq::Agent,
+    series: u32,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<Vec<(NaiveDate, Decimal)>, String> {
     #[derive(Deserialize)]
     struct Row {
         data: String,
         valor: String,
     }
     let url = format!(
-        "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?formato=json&dataInicial={}&dataFinal={}",
+        "https://api.bcb.gov.br/dados/serie/bcdata.sgs.{series}/dados?formato=json&dataInicial={}&dataFinal={}",
         from.format("%d/%m/%Y"),
         to.format("%d/%m/%Y")
     );
@@ -483,6 +567,230 @@ fn fetch_cdi(
             ))
         })
         .collect())
+}
+
+/// The name the rates of `currency` against the real are kept under.
+pub(crate) fn fx_series(currency: &str) -> String {
+    format!("fx:{currency}")
+}
+
+/// The central bank's daily selling rate (PTAX) of a currency against the real.
+fn fx_sgs(currency: &str) -> Option<u32> {
+    match currency {
+        "USD" => Some(1),
+        "EUR" => Some(21619),
+        _ => None,
+    }
+}
+
+const QUOTES_KEY: &str = "tiingo";
+const TIINGO: &str = "https://api.tiingo.com/tiingo/daily";
+
+fn quotes_key_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new(crate::KEYCHAIN_SERVICE, QUOTES_KEY).map_err(err)
+}
+
+fn quotes_key() -> Option<String> {
+    quotes_key_entry().ok()?.get_password().ok()
+}
+
+/// A US ticker as Tiingo writes it (`BRK.B` is `brk-b`); `None` for anything that is not
+/// one, so nothing else ever reaches the address.
+fn tiingo_symbol(ticker: &str) -> Option<String> {
+    let ok = !ticker.is_empty()
+        && ticker.len() <= 10
+        && ticker
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    ok.then(|| ticker.to_lowercase().replace('.', "-"))
+}
+
+/// Tiingo's answer for `symbol` from `from` on; the key goes in a header, never the address.
+fn tiingo(agent: &ureq::Agent, key: &str, symbol: &str, from: NaiveDate) -> Result<String, String> {
+    agent
+        .get(&format!("{TIINGO}/{symbol}/prices?startDate={from}"))
+        .header("Authorization", &format!("Token {key}"))
+        .header("Content-Type", "application/json")
+        .call()
+        .map_err(|_| "could not reach Tiingo".to_string())?
+        .body_mut()
+        .read_to_string()
+        .map_err(|_| "could not read Tiingo's answer".to_string())
+}
+
+#[derive(Serialize)]
+pub struct AbroadQuotes {
+    /// Whether a Tiingo key is kept on this device.
+    has_key: bool,
+}
+
+#[tauri::command]
+pub fn abroad_quotes() -> AbroadQuotes {
+    AbroadQuotes {
+        has_key: quotes_key().is_some(),
+    }
+}
+
+/// Keeps the person's Tiingo key (in the system's keychain) once Tiingo accepts it; an
+/// empty one removes it.
+#[tauri::command]
+pub async fn set_abroad_key(key: String) -> Result<(), String> {
+    let key = key.trim().to_owned();
+    if key.is_empty() {
+        return match quotes_key_entry()?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(err(e)),
+        };
+    }
+    if key.len() > 100 || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("this does not look like a Tiingo key".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let from = Local::now().date_naive() - Days::new(7);
+        let answer = tiingo(&agent(), &key, "aapl", from)?;
+        jabuti_import::tiingo::prices(&answer, "AAPL", &BTreeSet::new())
+            .map_err(|_| "Tiingo did not accept this key".to_string())?;
+        quotes_key_entry()?.set_password(&key).map_err(err)?;
+        // With a key, what was asked for without one is asked for again.
+        if let Ok(mut a) = ASKED.lock() {
+            a.clear();
+        }
+        Ok(())
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Per other currency, the tickers its portfolios traded and the day each first was.
+fn abroad_tickers(store: &Store) -> Result<BTreeMap<String, BTreeMap<String, NaiveDate>>, String> {
+    let mut accounts = store.list_accounts().map_err(err)?;
+    accounts.extend(store.list_hidden_accounts().map_err(err)?);
+    let mut out: BTreeMap<String, BTreeMap<String, NaiveDate>> = BTreeMap::new();
+    for t in store.list_trades().map_err(err)? {
+        let Some(a) = accounts
+            .iter()
+            .find(|a| a.id == t.account_id && a.currency != "BRL")
+        else {
+            continue;
+        };
+        let first = out
+            .entry(a.currency.clone())
+            .or_default()
+            .entry(t.ticker)
+            .or_insert(t.date);
+        *first = (*first).min(t.date);
+    }
+    Ok(out)
+}
+
+/// The currencies and US tickers already asked for since the app opened: one the source
+/// doesn't know is not asked for again at every refresh.
+static ASKED: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+
+fn asked(name: &str) -> bool {
+    ASKED.lock().is_ok_and(|a| a.contains(name))
+}
+
+/// Whether something abroad was never fetched: a currency without a rate, or (with a key)
+/// a US ticker without a price. A refresh then doesn't wait for the six hours.
+fn abroad_new(store: &Store) -> Result<bool, String> {
+    let abroad = abroad_tickers(store)?;
+    for currency in abroad.keys() {
+        if fx_sgs(currency).is_some()
+            && !asked(&fx_series(currency))
+            && store.rates(&fx_series(currency)).map_err(err)?.is_empty()
+        {
+            return Ok(true);
+        }
+    }
+    let Some(us) = abroad.get("USD").filter(|_| quotes_key().is_some()) else {
+        return Ok(false);
+    };
+    let priced: BTreeSet<String> = store
+        .list_quotes()
+        .map_err(err)?
+        .into_iter()
+        .map(|q| q.code)
+        .collect();
+    Ok(us.keys().any(|t| !priced.contains(t) && !asked(t)))
+}
+
+/// Rates of the currencies held abroad against the real, and the prices of US tickers when
+/// the person has a Tiingo key. One ticker Tiingo doesn't know leaves the others alone.
+fn refresh_abroad(db: &Db, agent: &ureq::Agent, today: NaiveDate) -> Result<(), String> {
+    let (abroad, days, rated, quoted) = {
+        let store = db.0.lock().map_err(err)?;
+        let abroad = abroad_tickers(&store)?;
+        let mut rated = BTreeMap::new();
+        for currency in abroad.keys() {
+            let last = store
+                .rates(&fx_series(currency))
+                .map_err(err)?
+                .last()
+                .map(|r| r.0);
+            rated.insert(currency.clone(), last);
+        }
+        let quoted: BTreeMap<String, NaiveDate> = store
+            .list_quotes()
+            .map_err(err)?
+            .into_iter()
+            .map(|q| (q.code, q.date))
+            .collect();
+        let days: BTreeSet<NaiveDate> = store
+            .price_history_days()
+            .map_err(err)?
+            .into_iter()
+            .collect();
+        (abroad, days, rated, quoted)
+    };
+    let note = |name: &str| {
+        if let Ok(mut a) = ASKED.lock() {
+            a.insert(name.to_owned());
+        }
+    };
+    for (currency, tickers) in &abroad {
+        let (Some(series), Some(first)) = (fx_sgs(currency), tickers.values().min()) else {
+            continue;
+        };
+        note(&fx_series(currency));
+        let from = match rated.get(currency).copied().flatten() {
+            Some(last) => last + Days::new(1),
+            None => *first - Days::new(7),
+        };
+        if from <= today
+            && let Ok(rates) = fetch_sgs(agent, series, from, today)
+        {
+            db.0.lock()
+                .map_err(err)?
+                .add_rates(&fx_series(currency), &rates)
+                .map_err(err)?;
+        }
+    }
+    let (Some(us), Some(key)) = (abroad.get("USD"), quotes_key()) else {
+        return Ok(());
+    };
+    for (ticker, first) in us {
+        let Some(symbol) = tiingo_symbol(ticker) else {
+            continue;
+        };
+        note(ticker);
+        // Already priced: only what the last six weeks bring (the newest month-end is there).
+        let from = match quoted.get(ticker) {
+            Some(last) => *last - Days::new(45),
+            None => *first - Days::new(7),
+        };
+        let Ok((latest, history)) = tiingo(agent, &key, &symbol, from)
+            .and_then(|json| jabuti_import::tiingo::prices(&json, ticker, &days).map_err(err))
+        else {
+            continue;
+        };
+        let mut store = db.0.lock().map_err(err)?;
+        store
+            .upsert_quotes(&latest.into_iter().collect::<Vec<_>>())
+            .map_err(err)?;
+        store.add_price_history(&history).map_err(err)?;
+    }
+    Ok(())
 }
 
 fn latest_quote(store: &Store) -> Result<Option<NaiveDate>, String> {
@@ -514,6 +822,8 @@ pub struct InvestmentReport {
     next_darf: Option<NextDarf>,
     /// What this month's stock exemption still leaves, for one person who holds stocks.
     exemption: Option<jabuti_core::tax::Room>,
+    /// The view also has trades abroad, which none of these figures count.
+    abroad: bool,
     /// The B3 account in view, when it is one person's: what "paid" marks go on.
     account_id: Option<Uuid>,
     /// Months ("2026-11") whose DARF that account marked as paid.
@@ -617,7 +927,13 @@ pub fn investment_report(
 ) -> Result<InvestmentReport, String> {
     let store = db.0.lock().map_err(err)?;
     let owners = store.account_owners().map_err(err)?;
-    let all = store.list_trades().map_err(err)?;
+    let all = home_trades(&store)?;
+    let abroad = {
+        let ids = abroad_ids(&store).map_err(err)?;
+        store.list_trades().map_err(err)?.iter().any(|t| {
+            ids.contains(&t.account_id) && belongs(&owners, t.account_id, owner.as_deref())
+        })
+    };
     let b3_owners: BTreeSet<String> = all
         .iter()
         .filter_map(|t| owners.get(&t.account_id).cloned())
@@ -727,6 +1043,7 @@ pub fn investment_report(
         ),
         next_darf,
         exemption,
+        abroad,
         account_id,
         paid,
         notes,
@@ -736,7 +1053,7 @@ pub fn investment_report(
 /// The trades of one view, or an error when the view mixes people (a return is per person).
 fn one_persons_trades(store: &Store, owner: Option<&str>) -> Result<Vec<Trade>, String> {
     let owners = store.account_owners().map_err(err)?;
-    let all = store.list_trades().map_err(err)?;
+    let all = home_trades(store)?;
     let people: BTreeSet<&String> = all
         .iter()
         .filter_map(|t| owners.get(&t.account_id))
@@ -860,7 +1177,8 @@ fn contribution(
     let price = |t: &str| prices.at(t, today).map(|q| q.close);
     let held: Vec<(String, Decimal)> = holdings
         .iter()
-        .filter(|h| belongs(owners, h.account_id, owner))
+        // The plan is in reais, for what B3 trades.
+        .filter(|h| belongs(owners, h.account_id, owner) && h.currency == "BRL")
         .filter_map(|h| {
             let code = h.code.as_deref()?;
             price(code).map(|_| (code.to_string(), h.value))
@@ -940,6 +1258,84 @@ mod tests {
                 .iter()
                 .any(|l| l.ticker == "TAEE11" && l.target.is_zero())
         );
+    }
+
+    #[test]
+    fn trades_abroad_get_their_own_portfolio_and_stay_out_of_brazils_figures() {
+        let mut store = Store::open_in_memory().unwrap();
+        let csv = "date,type,ticker,quantity,price,currency\n\
+                   2024-03-10,buy,PETR4,100,35.50,\n\
+                   2024-05-20,buy,AAPL,3,190.00,USD\n\
+                   2024-06-01,dividend,AAPL,,0.75,USD\n";
+        let files = [B3File {
+            name: "trades.csv".into(),
+            bytes: csv.as_bytes().to_vec(),
+        }];
+        let out = import_files(&mut store, None, &files).unwrap();
+        assert_eq!((out.added, out.skipped), (3, 0));
+        let us = abroad_account(None, "USD");
+        let accounts = store.list_accounts().unwrap();
+        let find = |id| accounts.iter().find(|a| a.id == id).unwrap();
+        // At cost until there is a price: 3 x 190 dollars, apart from the reais.
+        assert_eq!(
+            (find(us.id).currency.as_str(), find(us.id).balance),
+            ("USD", Decimal::from(570))
+        );
+        assert_eq!(find(account_for(None).id).balance, Decimal::from(3550));
+        let home = home_trades(&store).unwrap();
+        assert!(home.len() == 1 && home[0].ticker == "PETR4");
+        assert_eq!(abroad_tickers(&store).unwrap()["USD"].len(), 1);
+
+        // A price and a rate: the position is worth its close, and everything adds up in reais.
+        let today = Local::now().date_naive();
+        store
+            .upsert_quotes(&[Quote {
+                code: "AAPL".into(),
+                date: today,
+                close: Decimal::from(200),
+                class: AssetClass::Stock,
+            }])
+            .unwrap();
+        store
+            .add_rates(&fx_series("USD"), &[(today, Decimal::from(5))])
+            .unwrap();
+        revalue(&mut store, today).unwrap();
+        let held = store.list_holdings().unwrap();
+        let aapl = held
+            .iter()
+            .find(|h| h.code.as_deref() == Some("AAPL"))
+            .unwrap();
+        assert_eq!(
+            (aapl.currency.as_str(), aapl.value),
+            ("USD", Decimal::from(600))
+        );
+        let totals = |currency: &str| {
+            held.iter()
+                .filter(|h| h.currency == currency)
+                .map(|h| h.value)
+                .sum::<Decimal>()
+        };
+        let by_currency = BTreeMap::from([
+            ("BRL".to_string(), totals("BRL")),
+            ("USD".to_string(), totals("USD")),
+        ]);
+        let all = crate::converted(&store, &by_currency, &by_currency)
+            .unwrap()
+            .unwrap();
+        assert_eq!(all.investments, Decimal::from(3550 + 600 * 5));
+
+        // The same file again adds nothing; a second portfolio is not made.
+        assert_eq!(import_files(&mut store, None, &files).unwrap().added, 0);
+        assert_eq!(store.list_accounts().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn only_a_us_ticker_reaches_tiingos_address() {
+        assert_eq!(tiingo_symbol("BRK.B").as_deref(), Some("brk-b"));
+        assert_eq!(tiingo_symbol("AAPL").as_deref(), Some("aapl"));
+        assert_eq!(tiingo_symbol("A/../B"), None);
+        assert_eq!(tiingo_symbol("AAPL?token=x"), None);
+        assert_eq!(tiingo_symbol(""), None);
     }
 
     #[test]

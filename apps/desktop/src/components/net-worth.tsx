@@ -5,7 +5,8 @@ import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip } from "@/components/ui/chart";
-import type { Change, NetWorthPoint } from "@/lib/api";
+import { AllInReais } from "@/components/abroad";
+import type { Change, Converted, NetWorthPoint } from "@/lib/api";
 import { formatCompactMoney, formatMoney, formatPercent, isNegative } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -56,6 +57,7 @@ export function NetWorth({
   stale = [],
   hideTotal = false,
   debt = {},
+  converted,
 }: {
   netWorth: Record<string, string>;
   history: NetWorthPoint[];
@@ -66,6 +68,7 @@ export function NetWorth({
   hideTotal?: boolean;
   /** Currency -> still owed on loans, already taken off the total. */
   debt?: Record<string, string>;
+  converted?: Converted | null;
 }) {
   const currencies = Object.keys(netWorth);
   const [currency, setCurrency] = useState(currencies.includes("BRL") ? "BRL" : currencies[0]);
@@ -96,6 +99,7 @@ export function NetWorth({
               {t("After {amount} still owed on loans", { amount: formatMoney(debt[currency], currency) })}
             </p>
           )}
+          {!hideTotal && converted && <AllInReais amount={converted.net_worth} rates={converted.rates} />}
           {stale.length > 0 && (
             <p className="text-sm text-amber-700 dark:text-amber-400">
               {t("May be out of date: {banks} stopped updating.", { banks: stale.join(", ") })}

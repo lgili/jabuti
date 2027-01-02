@@ -5,8 +5,12 @@
 **Investments**
 - Trades kept in a spreadsheet of your own are imported from a CSV (or Excel file) with the
   columns date, type, ticker, quantity and price, in English or Portuguese, with a decimal
-  point or comma. An asset B3 does not trade stays at its cost; rows in another currency
-  are left out.
+  point or comma. An asset B3 does not trade stays at its cost.
+- Stocks held abroad: rows with a `currency` column (USD, EUR, …) go to a portfolio of
+  their own in that currency. Net worth and investments show a total in reais at the
+  central bank's selling rate, and US stocks and ETFs get their closing prices with your
+  own free Tiingo key (Investments → Prices of US assets). They stay out of Brazil's tax
+  figures, the return against the CDI and the contribution plan.
 
 **Self-hosted**
 - The desktop app syncs with a self-hosted server: paste the server's pairing code in

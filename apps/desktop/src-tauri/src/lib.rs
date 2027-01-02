@@ -147,6 +147,8 @@ struct Dashboard {
     allocation: Vec<ClassTotal>,
     /// Currency -> holdings total.
     investments_total: BTreeMap<String, Decimal>,
+    /// Everything in reais, when something is kept in another currency and each has a rate.
+    converted: Option<Converted>,
     /// Savings goals of the whole household, whatever the view.
     goals: Vec<GoalLine>,
     /// Currency -> average spending per month over the last 3 full months (whole household).
@@ -373,7 +375,8 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
     let limits = [spending.as_slice(), tag_spending.as_slice()].concat();
     let mut alerts =
         jabuti_core::alerts::alerts(&bills, &limits, &recurring, &spending_only, today);
-    let mut trades = store.list_trades().map_err(err)?;
+    // The calendar's income is in reais: trades abroad are left out.
+    let mut trades = b3::home_trades(&store)?;
     trades.retain(|t| accounts.iter().any(|a| a.id == t.account_id));
     let mut calendar = jabuti_core::calendar::upcoming(
         &accounts, &bills, &recurring, &trades, &holdings, today, 30,
@@ -449,6 +452,17 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         *m.entry(r.currency.clone()).or_insert(Decimal::ZERO) += r.monthly;
         m
     });
+    let net_worth = {
+        let mut total = net_worth(&accounts);
+        for (currency, owed) in &debt_total {
+            *total.entry(currency.clone()).or_insert(Decimal::ZERO) -= owed;
+        }
+        total
+    };
+    let investments_total = holdings.iter().fold(BTreeMap::new(), |mut m, h| {
+        *m.entry(h.currency.clone()).or_insert(Decimal::ZERO) += h.value;
+        m
+    });
     Ok(Dashboard {
         alerts,
         ahead,
@@ -467,13 +481,8 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         cards,
         recurring,
         recurring_total,
-        net_worth: {
-            let mut total = net_worth(&accounts);
-            for (currency, owed) in &debt_total {
-                *total.entry(currency.clone()).or_insert(Decimal::ZERO) -= owed;
-            }
-            total
-        },
+        converted: converted(&store, &net_worth, &investments_total)?,
+        net_worth,
         changes: changes(&history, today),
         history,
         accounts,
@@ -488,10 +497,7 @@ fn dashboard(db: State<'_, Db>, owner: Option<String>) -> Result<Dashboard, Stri
         bills: store.list_bills().map_err(err)?,
         hidden_accounts: store.list_hidden_accounts().map_err(err)?,
         allocation: allocation(&holdings),
-        investments_total: holdings.iter().fold(BTreeMap::new(), |mut m, h| {
-            *m.entry(h.currency.clone()).or_insert(Decimal::ZERO) += h.value;
-            m
-        }),
+        investments_total,
         holdings: holdings
             .into_iter()
             .map(|h| HoldingLine {
@@ -964,6 +970,64 @@ fn search_transactions(
 }
 
 /// The main currency: the one most of the accounts use.
+#[derive(Serialize)]
+struct FxRate {
+    currency: String,
+    /// Reais for one unit, at the central bank's selling rate of `date`.
+    rate: Decimal,
+    date: NaiveDate,
+}
+
+#[derive(Serialize)]
+struct Converted {
+    net_worth: Decimal,
+    investments: Decimal,
+    rates: Vec<FxRate>,
+}
+
+/// Net worth and investments with every other currency turned into reais; `None` when
+/// all is in reais already, or some currency has no rate (currencies are never mixed
+/// without one).
+fn converted(
+    store: &Store,
+    net_worth: &BTreeMap<String, Decimal>,
+    investments: &BTreeMap<String, Decimal>,
+) -> Result<Option<Converted>, String> {
+    let others: std::collections::BTreeSet<&String> = net_worth
+        .keys()
+        .chain(investments.keys())
+        .filter(|c| *c != "BRL")
+        .collect();
+    if others.is_empty() {
+        return Ok(None);
+    }
+    let mut rates = Vec::new();
+    for currency in others {
+        let Some(&(date, rate)) = store.rates(&b3::fx_series(currency)).map_err(err)?.last() else {
+            return Ok(None);
+        };
+        rates.push(FxRate {
+            currency: currency.to_string(),
+            rate,
+            date,
+        });
+    }
+    let total = |by: &BTreeMap<String, Decimal>| {
+        by.iter()
+            .map(|(c, v)| match rates.iter().find(|r| r.currency == *c) {
+                Some(r) => v * r.rate,
+                None => *v,
+            })
+            .sum::<Decimal>()
+            .round_dp(2)
+    };
+    Ok(Some(Converted {
+        net_worth: total(net_worth),
+        investments: total(investments),
+        rates,
+    }))
+}
+
 fn main_currency(accounts: &[Account]) -> String {
     let mut by_currency: BTreeMap<&str, usize> = BTreeMap::new();
     for a in accounts {
@@ -2349,6 +2413,8 @@ pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send +
         import_file,
         b3::import_b3,
         b3::refresh_quotes,
+        b3::abroad_quotes,
+        b3::set_abroad_key,
         b3::investment_report,
         b3::contribution_plan,
         b3::set_targets,

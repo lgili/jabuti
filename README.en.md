@@ -196,8 +196,23 @@ date,type,ticker,quantity,price
 ```
 
 Column names also work in Portuguese, dates also as `10/03/2024`, and numbers with a
-decimal point or comma. The portfolio is kept in reais: an asset B3 does not trade stays
-at its cost, and rows in another currency are left out.
+decimal point or comma. An asset B3 does not trade stays at its cost.
+
+**US stocks and other currencies.** Add a `currency` column and the rows in `USD` (or
+`EUR`, …) go to a portfolio of their own, kept in that currency:
+
+```csv
+date,type,ticker,quantity,price,currency
+2024-05-20,buy,AAPL,3,190.00,USD
+2024-06-10,split,NVDA,9,,USD
+```
+
+Net worth and investments gain a total in reais, at the Brazilian central bank's selling
+rate for the dollar (or euro). For the closing prices of US stocks and ETFs, paste your
+own free [Tiingo](https://www.tiingo.com) key under *Investments*: without it, the
+position stays at its cost. What is held abroad is left out of the return against the CDI,
+the contribution plan and the income tax figures, which follow Brazil's exchange and
+rules; a split goes in as a row with the shares received.
 
 What the app shows:
 

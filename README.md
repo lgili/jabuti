@@ -200,8 +200,23 @@ data;tipo;ativo;quantidade;preço
 ```
 
 Os nomes das colunas também valem em inglês, as datas também como `2024-03-10` e os números
-com vírgula ou ponto. A carteira é em reais: um ativo que a B3 não negocia fica pelo custo,
-e linhas em outra moeda são deixadas de fora.
+com vírgula ou ponto. Um ativo que a B3 não negocia fica pelo custo.
+
+**Ações dos EUA e outras moedas.** Acrescente a coluna `moeda` e as linhas em `USD` (ou
+`EUR`, …) vão para uma carteira à parte, naquela moeda:
+
+```csv
+data;tipo;ativo;quantidade;preço;moeda
+20/05/2024;compra;AAPL;3;190,00;USD
+10/06/2024;desdobramento;NVDA;9;;USD
+```
+
+O patrimônio e os investimentos ganham o total em reais, pelo dólar (ou euro) de venda do
+Banco Central. Para o fechamento das ações e ETFs dos EUA, cole em *Investimentos* a sua
+chave gratuita da [Tiingo](https://www.tiingo.com): sem ela, a posição fica pelo custo. O
+que está no exterior fica fora da rentabilidade contra o CDI, do aporte e do imposto de
+renda, que seguem as regras da bolsa brasileira; um desdobramento entra como uma linha com
+as ações recebidas.
 
 O que o app mostra:
 

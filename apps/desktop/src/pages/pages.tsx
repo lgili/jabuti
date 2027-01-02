@@ -27,6 +27,7 @@ import { mainCurrency } from "@/pages/overview";
 import { About } from "@/components/update";
 import { YourData } from "@/components/your-data";
 import { Month } from "@/components/month";
+import { AbroadQuotes } from "@/components/abroad";
 import { api, type Dashboard, type TransactionFilter } from "@/lib/api";
 import { lang, setLang, t } from "@/lib/i18n";
 import { alertsOn, notifyNew, scheduled, setAlertsOn } from "@/lib/alerts";
@@ -174,7 +175,12 @@ export function InvestmentsPage({ data, owner, onChanged, onError }: Props) {
       />
       <InvestmentAlerts report={report} onPaid={setPaid} />
       {data.holdings.length > 0 ? (
-        <Investments holdings={data.holdings} allocation={data.allocation} totals={data.investments_total} />
+        <Investments
+          holdings={data.holdings}
+          allocation={data.allocation}
+          totals={data.investments_total}
+          converted={data.converted}
+        />
       ) : (
         <Empty icon={TrendingUp} title={t("No investments yet")}>
           {t(
@@ -182,6 +188,7 @@ export function InvestmentsPage({ data, owner, onChanged, onError }: Props) {
           )}
         </Empty>
       )}
+      {report?.abroad && <AbroadQuotes onChanged={onChanged} />}
       <Crypto
         holdings={data.holdings}
         accounts={data.accounts}
@@ -205,7 +212,13 @@ export function AccountsPage({ data, owner, onChanged, onError }: Props) {
         actions={!isPhone && <ImportStatement accounts={data.accounts} onImported={onChanged} />}
       />
       {data.accounts.length > 0 && (
-        <NetWorth netWorth={data.net_worth} history={data.history} changes={data.changes} debt={data.debt_total} />
+        <NetWorth
+          netWorth={data.net_worth}
+          history={data.history}
+          changes={data.changes}
+          debt={data.debt_total}
+          converted={data.converted}
+        />
       )}
       <Connections connections={data.connections} repeats={data.repeats} onChanged={onChanged} />
       {visible && (

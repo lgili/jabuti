@@ -272,6 +272,12 @@ pub fn call(db: &Path, name: &str, args: &Value) -> Result<Value, String> {
             .map_err(err)?
             .into_iter()
             .filter(|t| account_name.contains_key(&t.account_id))
+            // Income and tax are Brazil's: trades of a portfolio abroad are left out.
+            .filter(|t| {
+                accounts
+                    .iter()
+                    .any(|a| a.id == t.account_id && a.currency == "BRL")
+            })
             .collect())
     };
 

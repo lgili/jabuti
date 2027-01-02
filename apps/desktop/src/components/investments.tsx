@@ -2,7 +2,8 @@ import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
-import type { AssetClass, ClassTotal, Holding } from "@/lib/api";
+import { AllInReais } from "@/components/abroad";
+import type { AssetClass, ClassTotal, Converted, Holding } from "@/lib/api";
 import { formatFullDate, formatMoney, formatPercent, isNegative } from "@/lib/format";
 import { locale, t } from "@/lib/i18n";
 
@@ -37,10 +38,12 @@ export function Investments({
   holdings,
   allocation,
   totals,
+  converted,
 }: {
   holdings: Holding[];
   allocation: ClassTotal[];
   totals: Record<string, string>;
+  converted?: Converted | null;
 }) {
   const currencies = Object.keys(totals);
   const [currency, setCurrency] = useState(currencies.includes("BRL") ? "BRL" : currencies[0]);
@@ -61,6 +64,7 @@ export function Investments({
           <p className="text-muted-foreground text-sm">
             {t("{n} positions", { n: rows.length })}
           </p>
+          {converted && <AllInReais amount={converted.investments} rates={converted.rates} />}
         </div>
         {currencies.length > 1 && (
           <div className="flex gap-1">

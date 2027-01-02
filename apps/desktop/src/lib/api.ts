@@ -216,6 +216,8 @@ export interface InvestmentReport {
   oversold: string[];
   /** The next DARF not yet due and not marked as paid. */
   next_darf: { account_id: string; year: number; month: number; amount: string; due: string } | null;
+  /** The view also has trades abroad, which none of these figures count. */
+  abroad: boolean;
   /** This month's R$ 20,000 stock exemption: sold so far and what still fits. */
   exemption: { sold: string; limit: string; left: string } | null;
   /** The B3 account in view when it is one person's: what "paid" marks go on. */
@@ -532,6 +534,13 @@ export type ScreenerWatch =
   | { kind: "flag"; key: string; ticker: string; name: string; flag: ScreenerRow["flags"][number]["key"] }
   | { kind: "drop"; key: string; ticker: string; name: string; from: number; to: number; factor: ScreenerFactor | null };
 
+/** Totals with every other currency turned into reais at the central bank's rate. */
+export type Converted = {
+  net_worth: string;
+  investments: string;
+  rates: { currency: string; rate: string; date: string }[];
+};
+
 export interface Dashboard {
   alerts: Alert[];
   /** What the next 30 days will add to them: each alert with the first day it is told. */
@@ -563,6 +572,8 @@ export interface Dashboard {
   holdings: Holding[];
   allocation: ClassTotal[];
   investments_total: Record<string, string>;
+  /** Everything in reais, when another currency is held and each has a rate. */
+  converted: Converted | null;
   bills: CardBill[];
   net_worth: Record<string, string>;
   history: NetWorthPoint[];
@@ -802,6 +813,10 @@ export const api = {
   pairWithMac: (code: string) => invoke<SyncReport>("pair_with_mac", { code }),
   /** null when this device is not paired with a computer or server it dials. */
   syncWithMac: () => invoke<SyncReport | null>("sync_with_mac"),
+  /** Whether a Tiingo key (prices of US assets) is kept on this device. */
+  abroadQuotes: () => invoke<{ has_key: boolean }>("abroad_quotes"),
+  /** Checked with Tiingo before it is kept; "" removes it. */
+  setAbroadKey: (key: string) => invoke<void>("set_abroad_key", { key }),
   /** The name of the computer or server this device dials, if any. */
   syncServer: () => invoke<string | null>("sync_server"),
   syncRelay: () => invoke<SyncRelay>("sync_relay"),
