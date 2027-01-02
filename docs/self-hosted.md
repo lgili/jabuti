@@ -31,6 +31,8 @@ To build the image yourself instead of pulling it: `docker build -t jabuti .`
 | `JABUTI_PASSWORD` | none, required | The household's password, at least 8 characters. The server refuses to start without it. |
 | `JABUTI_ADDR` | `0.0.0.0:8080` | Address and port the server listens on. |
 | `JABUTI_DATA` | `/data` | Where the database, the daily backups, exports and keys live. Mount a volume here. |
+| `JABUTI_SYNC_HOST` | none | The address the phone app reaches this server at. Setting it turns phone sync on (see below). |
+| `JABUTI_SYNC_PORT` | `47375` | The port phones dial, when you publish the sync port under another number. |
 
 ## Reaching it from outside your home
 
@@ -51,6 +53,36 @@ money.example.com {
 The proxy must pass the `Host` header through and set `X-Forwarded-Proto` (Caddy, nginx's
 usual `proxy_set_header` lines and Traefik all do): that is how the server knows to mark
 its session cookie as HTTPS-only.
+
+## The phone app
+
+The phone app pairs with the server the way it pairs with a computer, and then syncs
+with it whenever it opens: at home or away, as long as it can reach the address.
+
+1. Say where phones find the server and publish the sync port:
+
+   ```bash
+   docker run -d --name jabuti --restart unless-stopped \
+     -p 127.0.0.1:8080:8080 -p 47375:47375 \
+     -v jabuti-data:/data \
+     -e JABUTI_PASSWORD='a long password of your own' \
+     -e JABUTI_SYNC_HOST=money.example.com \
+     ghcr.io/lgili/jabuti:latest
+   ```
+
+   `JABUTI_SYNC_HOST` is a domain or an IP address: the server's address on your network
+   (`192.168.1.10`) to sync at home only, or a public one to sync anywhere.
+2. In the browser, open Settings → Phone → **Pair phone**.
+3. On the phone, open Jabuti → Settings → Your computer and scan the code.
+
+This connection does not go through the reverse proxy. It is plain TCP on port 47375,
+encrypted end to end with the key in the pairing code (the same Noise session the apps
+use at home), so the port can face the internet: without the key nothing gets through.
+
+- A phone pairs with one computer **or** one server. The desktop app and the server do not
+  sync with each other: pick which one the household's data lives on.
+- The phone app and the server must be on the same version when a version changes the
+  database; the app says so when they differ.
 
 ## What is in `/data`
 
@@ -91,8 +123,8 @@ before. There is no way back to an older version except restoring a backup.
 
 ## What this version leaves out
 
-- **Syncing with the phone app.** The phone app pairs with the desktop app; it does not
-  talk to this server yet. On a phone, open the server in the browser instead.
+- **Syncing with the desktop app.** The phone app syncs with the server; the desktop app
+  does not.
 - **Notifications.** A browser tab gets none; the alerts still show inside the app.
 - **The MCP server for desktop assistants.** The Assistant page inside the app works
   with your Claude API key; Ollama is looked for on the server itself, so inside a

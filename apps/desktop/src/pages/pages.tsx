@@ -352,7 +352,7 @@ export function SettingsPage({ data, onChanged }: Props) {
         <h2 className="text-muted-foreground text-sm font-medium">{t("Categorization")}</h2>
         <Rules rules={data.rules} categories={data.categories} onChanged={onChanged} />
       </section>
-      {!isPhone && !isWeb && <Devices />}
+      {!isPhone && <Devices />}
       {!isPhone && <YourData />}
       <About />
     </div>

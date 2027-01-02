@@ -208,6 +208,10 @@ fn local_addr() -> Option<String> {
     (!ip.is_loopback() && !ip.is_unspecified()).then(|| ip.to_string())
 }
 
+/// The address phones reach a self-hosted server at (host and port). A container can't
+/// tell its own, so the person says it; `None` when they didn't, and pairing says so.
+pub struct SyncAddr(pub Option<(String, u16)>);
+
 /// Starts listening for paired devices (once); returns the port.
 pub fn listen<R: Runtime>(app: &AppHandle<R>) -> Result<u16, String> {
     let pairing = app.state::<Pairing>();
@@ -237,7 +241,11 @@ fn serve_one<R: Runtime>(app: &AppHandle<R>, stream: std::net::TcpStream) {
     match jabuti_sync::serve(
         stream,
         &db.0,
-        &device_name(),
+        // A server is known by its address: a container's own name is a random id.
+        &match app.try_state::<SyncAddr>().and_then(|a| a.0.clone()) {
+            Some((host, _)) => host,
+            None => device_name(),
+        },
         relay,
         &AppKeys(app),
         &AppSecrets(app),
@@ -388,10 +396,22 @@ pub struct InviteView {
 /// A new pairing code for a phone (the Mac's side).
 #[tauri::command]
 pub fn sync_invite<R: Runtime>(app: AppHandle<R>) -> Result<InviteView, String> {
-    let port = listen(&app)?;
-    let (name, host) = mac_names();
-    let mut invite =
-        Invite::new(&name, host, local_addr().into_iter().collect(), port).map_err(err)?;
+    let mut invite = match app.try_state::<SyncAddr>() {
+        Some(addr) => {
+            let (host, port) = addr
+                .0
+                .clone()
+                .ok_or("this server has no address for phones: set JABUTI_SYNC_HOST")?;
+            listen(&app)?;
+            Invite::new(&host, Some(host.clone()), Vec::new(), port)
+        }
+        None => {
+            let port = listen(&app)?;
+            let (name, host) = mac_names();
+            Invite::new(&name, host, local_addr().into_iter().collect(), port)
+        }
+    }
+    .map_err(err)?;
     invite.relay = relay(&*app.state::<Db>().0.lock().map_err(err)?);
     app.state::<Pairing>()
         .pending

@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use jabuti_desktop_lib::{ExportDir, commands, open_data, secrets::FileStore};
+use jabuti_desktop_lib::{
+    ExportDir, SYNC_PORT, SyncAddr, commands, open_data, secrets::FileStore, start_sync,
+};
 use serde_json::Value;
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, mock_builder, mock_context, noop_assets};
@@ -58,6 +60,23 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     open_data(&app, data.clone())?;
     let exports = data.join("exports");
     app.manage(ExportDir(exports.clone()));
+    // The phone app pairs with this server as it does with a computer, at the address
+    // the person says phones can reach.
+    let phones = match std::env::var("JABUTI_SYNC_HOST") {
+        Ok(host) if !host.trim().is_empty() => {
+            let port = match std::env::var("JABUTI_SYNC_PORT") {
+                Ok(p) => p.parse().map_err(|_| "JABUTI_SYNC_PORT is not a port")?,
+                Err(_) => SYNC_PORT,
+            };
+            Some((host.trim().to_owned(), port))
+        }
+        _ => None,
+    };
+    let syncs = phones.is_some();
+    app.manage(SyncAddr(phones));
+    if syncs {
+        start_sync(app.handle());
+    }
     let window = WebviewWindowBuilder::new(&app, "main", Default::default()).build()?;
 
     let server = Arc::new(Server::http(&addr).map_err(|e| format!("{addr}: {e}"))?);

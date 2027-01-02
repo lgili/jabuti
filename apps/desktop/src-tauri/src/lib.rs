@@ -32,6 +32,9 @@ mod screener;
 pub mod secrets;
 mod sync;
 
+pub use jabuti_sync::DEFAULT_PORT as SYNC_PORT;
+pub use sync::{SyncAddr, start as start_sync};
+
 struct Db(Mutex<Store>);
 /// Where the daily database copies go.
 struct BackupDir(PathBuf);

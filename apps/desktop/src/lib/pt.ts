@@ -97,6 +97,7 @@ export const PT: Record<string, string> = {
   "Open Finance via Pluggy. Banks refresh about once a day.":
     "Open Finance pela Pluggy. Os bancos atualizam mais ou menos uma vez por dia.",
   "Connect bank": "Conectar banco",
+  "The phone must be able to reach this server. The code is a key: show it only to your own phone.": "O telefone precisa conseguir alcançar este servidor. O código é uma chave: mostre só ao seu próprio telefone.",
   "Stock exemption used up this month": "Isenção de ações usada neste mês",
   "Still exempt to sell in stocks this month": "Ainda dá para vender isento em ações neste mês",
   "Sold of the month's exemption": "Vendido da isenção do mês",

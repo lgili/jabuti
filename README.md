@@ -96,7 +96,8 @@ um contêiner, com os dados num volume seu e uma senha para a casa:
 docker run -d -p 127.0.0.1:8080:8080 -v jabuti-data:/data -e JABUTI_PASSWORD='uma senha longa' ghcr.io/lgili/jabuti:latest
 ```
 
-Abra <http://localhost:8080>. É o mesmo app, só mais uma opção ao lado dos instaladores.
+Abra <http://localhost:8080>. É o mesmo app, só mais uma opção ao lado dos instaladores,
+e o app de celular pareia com o servidor como pareia com um computador.
 Para acessar de fora de casa, coloque HTTPS na frente: o passo a passo, o que fica no
 volume e o que esta versão ainda não faz estão em [docs/self-hosted.md](docs/self-hosted.md)
 (em inglês).
@@ -252,7 +253,6 @@ de onde nada sai (`ollama pull qwen3`, ou qualquer modelo com chamada de ferrame
 ## O que vem pela frente
 
 - App de iPhone na App Store e no TestFlight
-- O app de celular sincronizando com o servidor próprio
 
 ## Desenvolvimento
 

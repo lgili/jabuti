@@ -96,7 +96,8 @@ with the data in a volume of yours and one password for the household:
 docker run -d -p 127.0.0.1:8080:8080 -v jabuti-data:/data -e JABUTI_PASSWORD='a long password' ghcr.io/lgili/jabuti:latest
 ```
 
-Open <http://localhost:8080>. It is the same app, one more option next to the installers.
+Open <http://localhost:8080>. It is the same app, one more option next to the installers,
+and the phone app pairs with the server as it does with a computer.
 To reach it from outside your home, put HTTPS in front of it: the steps, what lives in
 the volume and what this version leaves out are in [docs/self-hosted.md](docs/self-hosted.md).
 
@@ -244,7 +245,6 @@ what it reads go to Anthropic), or **Ollama** on your computer, where nothing le
 ## Roadmap
 
 - iPhone app on the App Store and TestFlight
-- The phone app syncing with a self-hosted server
 
 ## Development
 

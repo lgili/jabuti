@@ -36,5 +36,6 @@ COPY --from=build /src/target/release/jabuti-server /usr/local/bin/jabuti-server
 COPY --from=web /src/apps/desktop/dist-web /app/web
 USER jabuti
 VOLUME /data
-EXPOSE 8080
+# 8080: the web UI. 47375: the phone app's sync, when JABUTI_SYNC_HOST is set.
+EXPOSE 8080 47375
 ENTRYPOINT ["jabuti-server"]

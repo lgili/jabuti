@@ -8,9 +8,12 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
+      # - "47375:47375"   # the phone app's sync (with JABUTI_SYNC_HOST below)
     environment:
       # At least 8 characters. Everyone in the household signs in with it.
       JABUTI_PASSWORD: "${JABUTI_PASSWORD:?set JABUTI_PASSWORD}"
+      # The address the phone app reaches this server at, to pair and sync with it.
+      # JABUTI_SYNC_HOST: "money.example.com"
     volumes:
       - jabuti-data:/data
 

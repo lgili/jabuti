@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { api, type SyncInvite, type SyncPeer, type SyncRelay } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { isIOS, isPhone } from "@/lib/platform";
+import { isIOS, isPhone, isWeb } from "@/lib/platform";
 
 function DeviceRow({ peer, onRemoved }: { peer: SyncPeer; onRemoved: () => void }) {
   const [confirm, setConfirm] = useState(false);
@@ -50,6 +50,15 @@ function MacDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => vo
       off.then((f) => f());
     };
   }, [reload]);
+  // A browser gets no event from the server: while the code is up, look for the new phone.
+  useEffect(() => {
+    if (!isWeb || !invite) return;
+    const timer = setInterval(reload, 3000);
+    return () => clearInterval(timer);
+  }, [invite, reload]);
+  useEffect(() => {
+    if (isWeb) setInvite(null);
+  }, [devices.length]);
 
   return (
     <CardContent className="space-y-4">
@@ -67,7 +76,9 @@ function MacDevices({ devices, reload }: { devices: SyncPeer[]; reload: () => vo
           <div className="max-w-sm space-y-3 text-sm">
             <p className="font-medium">{t("On the phone, open Jabuti → Settings → Your computer, then scan this code or paste it.")}</p>
             <p className="text-muted-foreground">
-              {t("Both need the same Wi-Fi. The code is a key: show it only to your own phone.")}
+              {isWeb
+                ? t("The phone must be able to reach this server. The code is a key: show it only to your own phone.")
+                : t("Both need the same Wi-Fi. The code is a key: show it only to your own phone.")}
             </p>
             <div className="flex flex-wrap gap-2">
               <Button
