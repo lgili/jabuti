@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jabuti — self-hosted personal finance and investments, open source</title>
+<meta name="description" content="A free, open source personal finance and investments app you run as one Docker container: budgets, bills calendar, goals, loans and investments, with the data in a volume of yours and a phone app that syncs end to end encrypted.">
+<link rel="canonical" href="https://lgili.github.io/jabuti/self-hosted.html">
+<link rel="alternate" hreflang="pt-BR" href="https://lgili.github.io/jabuti/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Jabuti — self-hosted personal finance and investments">
+<meta property="og:description" content="One Docker container, one password for the household, your data in your own volume. Free and open source (MIT).">
+<meta property="og:url" content="https://lgili.github.io/jabuti/self-hosted.html">
+<meta property="og:image" content="https://lgili.github.io/jabuti/screenshots/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #fbfbf9; --fg: #17201c; --muted: #5d6963; --card: #fff; --line: #e3e7e4;
+    --primary: #0f7a5c; --primary-fg: #fff; --soft: #e8f3ee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1412; --fg: #e8eeea; --muted: #9aa8a1; --card: #161d1a; --line: #26302c; --primary: #2fae84; --primary-fg: #06130e; --soft: #15261f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
+  a { color: var(--primary); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+  header { padding: 20px 0; }
+  header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--fg); text-decoration: none; }
+  nav a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 15px; }
+  nav a:hover, nav a:focus-visible { color: var(--fg); }
+  .hero { padding: 48px 0 32px; text-align: center; }
+  h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.15; margin: 0 auto 16px; max-width: 820px; letter-spacing: -0.02em; }
+  .lead { font-size: clamp(17px, 2.2vw, 20px); color: var(--muted); max-width: 720px; margin: 0 auto 28px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 20px; border-radius: 10px; font-weight: 600; text-decoration: none; border: 1px solid var(--line); color: var(--fg); background: var(--card); }
+  .btn.primary { background: var(--primary); color: var(--primary-fg); border-color: transparent; }
+  .btn:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+  .small { font-size: 14px; color: var(--muted); margin-top: 14px; }
+  .shot { margin: 36px auto 0; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 20px 60px rgba(0,0,0,.18); width: 100%; height: auto; display: block; }
+  section { padding: 56px 0; }
+  h2 { font-size: clamp(24px, 3.4vw, 32px); margin: 0 0 8px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 28px; max-width: 720px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .split { display: grid; gap: 32px; grid-template-columns: 1fr; align-items: center; }
+  @media (min-width: 860px) { .split { grid-template-columns: 1fr 1fr; } }
+  .split img { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); }
+  ul.checks { padding: 0; list-style: none; margin: 0; }
+  ul.checks li { padding-left: 28px; position: relative; margin: 10px 0; }
+  ul.checks li::before { content: "✓"; position: absolute; left: 0; color: var(--primary); font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; font-size: 15px; }
+  th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  th { background: var(--soft); }
+  .table-scroll { overflow-x: auto; }
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin: 10px 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { color: var(--muted); margin: 10px 0 0; }
+  .band { background: var(--soft); }
+  footer { padding: 36px 0 48px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+  @media (max-width: 600px) { nav { display: none; } }
+  pre { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; overflow-x: auto; font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0 0 16px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
+  ol.steps { padding-left: 22px; margin: 0; color: var(--muted); }
+  ol.steps li { margin: 8px 0; }
+  ol.steps strong { color: var(--fg); }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="icon.svg" alt="" width="34" height="34">Jabuti</a>
+    <nav aria-label="Sections">
+      <a href="#run">Run it</a>
+      <a href="#features">Features</a>
+      <a href="#data">Your data</a>
+      <a href="https://github.com/lgili/jabuti/blob/main/README.en.md">GitHub</a>
+      <a href="./" lang="pt-BR">Português</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <h1>Your money and investments, on your own server</h1>
+    <p class="lead">Jabuti is a free, open source personal finance and investments app. Run it as one Docker container: the data stays in a volume of yours, the household signs in with one password, and the phone app syncs with it, encrypted end to end.</p>
+    <div class="buttons">
+      <a class="btn primary" href="#run">Run it with Docker</a>
+      <a class="btn" href="demo/">Try the demo in your browser</a>
+      <a class="btn" href="https://github.com/lgili/jabuti">★ Star on GitHub</a>
+    </div>
+    <p class="small">amd64 and arm64 · MIT license · also a desktop app for Mac, Windows and Linux</p>
+    <img class="shot" src="screenshots/overview.png" width="1600" height="1066" alt="Jabuti's home screen: each account's balance, the card with its open bill and the month in numbers (demo data, in Portuguese)">
+  </div>
+
+  <section id="run" class="band">
+    <div class="wrap">
+      <h2>Run it</h2>
+      <p class="sub">One container, no database to set up, about 10 MB of memory at rest.</p>
+<pre><code>docker run -d --name jabuti --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 \
+  -v jabuti-data:/data \
+  -e JABUTI_PASSWORD='a long password of your own' \
+  ghcr.io/lgili/jabuti:latest</code></pre>
+      <ol class="steps">
+        <li><strong>Open <code>http://localhost:8080</code></strong> and sign in with the password.</li>
+        <li><strong>Load the demo data</strong> to look around, or import a statement (OFX or CSV).</li>
+        <li><strong>To reach it from outside your home</strong>, put a reverse proxy with HTTPS in front of it, or use a VPN.</li>
+        <li><strong>To sync the phone app</strong>, publish port 47375 and set <code>JABUTI_SYNC_HOST</code> to the server's address.</li>
+      </ol>
+      <p class="small">Compose file, reverse proxy, backups and every setting: <a href="https://github.com/lgili/jabuti/blob/main/docs/self-hosted.md">the self-hosting guide</a>.</p>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <h2>What it does</h2>
+      <p class="sub">The interface is in English and Portuguese. Statements, budgets, goals, loans, the calendar and several currencies work anywhere; bank sync, the stock exchange import, the screener and the income tax reports are built for Brazil.</p>
+      <div class="grid">
+        <div class="card"><h3>Every account in one place</h3><p>Import OFX or CSV statements from any bank. Balances, net worth over time and several currencies.</p></div>
+        <div class="card"><h3>Where the money went</h3><p>Categories that learn from your corrections, budgets, a money-flow diagram and subscriptions found in your history, flagged when they get pricier.</p></div>
+        <div class="card"><h3>What is coming</h3><p>A calendar of the next 30 days of bills, repeating charges, loan installments and salary, with the bank balance day by day and a warning when it won't cover what's due.</p></div>
+        <div class="card"><h3>Goals and loans</h3><p>Savings goals and an emergency fund with the pace you're saving at. Car or house financing, with the interest an extra payment spares before you make it.</p></div>
+        <div class="card"><h3>Investments</h3><p>Positions at average cost and a time-weighted return next to the benchmarks, so contributions don't count as profit. Today from Brazilian exchange statements.</p></div>
+        <div class="card"><h3>For a couple</h3><p>Each person has their own accounts; see everything together or one person at a time.</p></div>
+        <div class="card"><h3>A phone app that syncs</h3><p>The Android and iPhone apps pair with your server by a QR code and sync whenever they open, over a Noise session only your devices can read.</p></div>
+        <div class="card"><h3>Your own AI</h3><p>Ask about your money inside the app with your own Claude API key. Read-only, at the level of detail you choose.</p></div>
+        <div class="card"><h3>Privacy mode</h3><p>Hides every amount with one click, for sharing the screen.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="data" class="band">
+    <div class="wrap split">
+      <img src="screenshots/money-flow.png" width="1600" height="1066" loading="lazy" alt="Money flow: income on the left, spending categories on the right (demo data, in Portuguese)">
+      <div>
+        <h2>Your data stays yours</h2>
+        <p class="sub">Like the jabuti, a Brazilian tortoise that carries its home on its back.</p>
+        <ul class="checks">
+          <li>No Jabuti account, no Jabuti cloud, no telemetry</li>
+          <li>Everything is one SQLite file in your volume, copied once a day, the last 30 kept</li>
+          <li>Export all of it as CSV or JSON whenever you want</li>
+          <li>Every page and command needs the session only the password gives</li>
+          <li>MIT licensed: read the code, change it, run it forever</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>What it does not do</h2>
+      <p class="sub">Worth knowing before you try it.</p>
+      <details><summary>User accounts</summary><p>One server is one household: whoever has the password sees everything, as on a shared computer. To keep two households apart, run two containers.</p></details>
+      <details><summary>HTTPS by itself</summary><p>The server speaks plain HTTP. On the internet, put Caddy, nginx or Traefik in front of it, or reach it through a VPN. The phone app's sync is encrypted on its own and needs no proxy.</p></details>
+      <details><summary>Automatic bank sync outside Brazil</summary><p>Bank sync uses Brazil's Open Finance. Elsewhere, import OFX or CSV statements.</p></details>
+      <details><summary>Browser notifications</summary><p>The alerts show inside the app; the phone app sends the notifications.</p></details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    Jabuti · open source under the MIT license · <a href="https://github.com/lgili/jabuti">github.com/lgili/jabuti</a><br>
+    If it is useful to you, <a href="https://github.com/lgili/jabuti">leave a star on GitHub</a>: it is how other people find the project.<br>
+    The screenshots use the app's demo data. Nothing here is investment advice.
+  </div>
+</footer>
+</body>
+</html>
