@@ -2,7 +2,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import { Download, PartyPopper } from "lucide-react";
+import { Download, PartyPopper, Star } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,7 +10,8 @@ import { timeAgo } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { isPhone } from "@/lib/platform";
 
-const RELEASES = "https://github.com/lgili/jabuti/releases";
+const REPO = "https://github.com/lgili/jabuti";
+const RELEASES = `${REPO}/releases`;
 const SEEN_KEY = "jabuti:version-seen";
 /** Phones install from the store or the Releases page; the in-app updater is desktop only. */
 export const canSelfUpdate = !isPhone;
@@ -172,6 +173,9 @@ export function UpdateBanner() {
           <Button size="sm" variant="ghost" onClick={() => setUpdatedTo(null)}>
             {t("Close")}
           </Button>
+          <Button size="sm" variant="ghost" onClick={() => openUrl(REPO)}>
+            <Star /> {t("Star on GitHub")}
+          </Button>
           <Button size="sm" variant="outline" onClick={() => openUrl(releaseUrl(updatedTo))}>
             {t("What's new")}
           </Button>
@@ -234,6 +238,9 @@ export function About() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" onClick={() => openUrl(REPO)}>
+              <Star /> {t("Star on GitHub")}
+            </Button>
             {version && (
               <Button size="sm" variant="ghost" onClick={() => openUrl(releaseUrl(version))}>
                 {t("What's new")}
