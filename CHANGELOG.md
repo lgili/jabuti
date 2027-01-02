@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+**Investments**
+- Trades kept in a spreadsheet of your own are imported from a CSV (or Excel file) with the
+  columns date, type, ticker, quantity and price, in English or Portuguese, with a decimal
+  point or comma. An asset B3 does not trade stays at its cost; rows in another currency
+  are left out.
+
 **Self-hosted**
 - The desktop app syncs with a self-hosted server: paste the server's pairing code in
   Settings → Phone → Pair with a server. It syncs when the app opens and when its window

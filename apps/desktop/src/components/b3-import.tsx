@@ -76,7 +76,7 @@ export function B3Import({
       <input
         ref={input}
         type="file"
-        accept=".xlsx,.pdf"
+        accept=".xlsx,.pdf,.csv"
         multiple
         className="hidden"
         onChange={(e) => picked(e.target.files)}

@@ -54,7 +54,7 @@ The proxy must pass the `Host` header through and set `X-Forwarded-Proto` (Caddy
 usual `proxy_set_header` lines and Traefik all do): that is how the server knows to mark
 its session cookie as HTTPS-only.
 
-## The phone app
+## The phone and desktop apps
 
 The phone app pairs with the server the way it pairs with a computer, and then syncs
 with it whenever it opens: at home or away, as long as it can reach the address.

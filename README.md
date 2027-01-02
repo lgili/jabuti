@@ -187,7 +187,23 @@ houver mais de um iPhone pareado.
 
 Importe as planilhas da área do investidor da B3 (*Extratos → Movimentação* ou
 *Negociação*, baixadas em Excel). O Jabuti reconstrói cada posição a preço médio (a regra
-brasileira), avalia pelo último fechamento da bolsa e mostra:
+brasileira), avalia pelo último fechamento da bolsa e mostra o que vem abaixo.
+
+Tem as negociações numa planilha sua? O mesmo botão lê um CSV (ou Excel) com as colunas
+`data, tipo, ativo, quantidade, preço` (`total` e `corretora` são opcionais):
+
+```csv
+data;tipo;ativo;quantidade;preço
+10/03/2024;compra;PETR4;100;35,50
+02/04/2024;venda;PETR4;40;38,00
+01/06/2024;dividendo;PETR4;;90,00
+```
+
+Os nomes das colunas também valem em inglês, as datas também como `2024-03-10` e os números
+com vírgula ou ponto. A carteira é em reais: um ativo que a B3 não negocia fica pelo custo,
+e linhas em outra moeda são deixadas de fora.
+
+O que o app mostra:
 
 - **Rentabilidade**: o que a carteira rendeu por conta própria, mês a mês (Dietz
   modificado, encadeado), ao lado do CDI e do Ibovespa (pelo BOVA11, cuja taxa o deixa um

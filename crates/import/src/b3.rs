@@ -31,6 +31,8 @@ pub enum Format {
     Trades,
     Summary,
     Events,
+    /// A trades table of one's own: date, type, ticker, quantity, price.
+    Own,
 }
 
 #[derive(Debug)]
@@ -47,6 +49,9 @@ pub fn looks_like_xlsx(bytes: &[u8]) -> bool {
 }
 
 pub fn parse(bytes: &[u8], account_id: Uuid) -> Result<B3Import, ImportError> {
+    if !looks_like_xlsx(bytes) {
+        return parse_rows(&csv_rows(&crate::decode(bytes)), account_id);
+    }
     let mut book = calamine::open_workbook_auto_from_rs(Cursor::new(bytes))
         .map_err(|e| ImportError(format!("could not read the spreadsheet: {e}")))?;
     let range = book
@@ -55,6 +60,93 @@ pub fn parse(bytes: &[u8], account_id: Uuid) -> Result<B3Import, ImportError> {
         .map_err(|e| ImportError(format!("could not read the spreadsheet: {e}")))?;
     let rows: Vec<Vec<Cell>> = range.rows().map(|r| r.iter().map(cell).collect()).collect();
     parse_rows(&rows, account_id)
+}
+
+/// A CSV as a table of text cells; the delimiter is the one the first line uses most.
+fn csv_rows(text: &str) -> Vec<Vec<Cell>> {
+    let first = text.lines().next().unwrap_or_default();
+    let delimiter = b";\t,"
+        .iter()
+        .copied()
+        .max_by_key(|d| first.matches(*d as char).count())
+        .unwrap_or(b',');
+    csv::ReaderBuilder::new()
+        .delimiter(delimiter)
+        .has_headers(false)
+        .flexible(true)
+        .trim(csv::Trim::All)
+        .from_reader(text.as_bytes())
+        .records()
+        .flatten()
+        .map(|r| r.iter().map(|f| Cell::Text(f.to_owned())).collect())
+        .collect()
+}
+
+/// The columns of a trades table of one's own, by the names people give them.
+const OWN_DATE: &[&str] = &["date", "data", "trade date", "data do negocio"];
+const OWN_TYPE: &[&str] = &["type", "tipo", "side", "action", "operation", "operacao"];
+const OWN_TICKER: &[&str] = &["ticker", "symbol", "asset", "ativo", "codigo", "papel"];
+const OWN_QUANTITY: &[&str] = &["quantity", "qty", "shares", "units", "quantidade", "qtd"];
+const OWN_PRICE: &[&str] = &["price", "unit price", "preco", "preco unitario"];
+const OWN_TOTAL: &[&str] = &["total", "amount", "value", "valor", "valor total"];
+const OWN_BROKER: &[&str] = &["broker", "corretora"];
+const OWN_CURRENCY: &[&str] = &["currency", "moeda"];
+
+fn own_col(header: &[String], names: &[&str]) -> Option<usize> {
+    header.iter().position(|h| names.contains(&h.as_str()))
+}
+
+fn is_own(header: &[String]) -> bool {
+    [OWN_DATE, OWN_TICKER, OWN_QUANTITY]
+        .iter()
+        .all(|n| own_col(header, n).is_some())
+        && (own_col(header, OWN_PRICE).is_some() || own_col(header, OWN_TOTAL).is_some())
+}
+
+/// Which of `.` and `,` is the decimal mark in a table of one's own: a number with both
+/// says it (the last one), else one whose only mark is not followed by three digits or
+/// follows a lone zero. With no such number, the comma, as B3 writes.
+// shortcut: a file whose every number looks like "1.500" is read the Brazilian way (1500),
+// ask the person if a US file of three-decimal numbers turns up.
+fn decimal_mark<'a>(numbers: impl Iterator<Item = &'a str>) -> char {
+    let mut guess = None;
+    for s in numbers {
+        match (s.rfind('.'), s.rfind(',')) {
+            (Some(dot), Some(comma)) => return if dot > comma { '.' } else { ',' },
+            (Some(i), None) | (None, Some(i)) => {
+                let mark = s.as_bytes()[i] as char;
+                let whole = s[..i].trim_start_matches('-');
+                if s.matches(mark).count() == 1
+                    && (s.len() - i - 1 != 3 || whole.is_empty() || whole == "0")
+                {
+                    guess.get_or_insert(mark);
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    guess.unwrap_or(',')
+}
+
+fn number_with(c: &Cell, mark: char) -> Option<Decimal> {
+    let Cell::Text(s) = c else {
+        return number(c);
+    };
+    let plain: String = s
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '-' || *c == mark)
+        .map(|c| if c == mark { '.' } else { c })
+        .collect();
+    plain.parse().ok()
+}
+
+fn own_kind(label: &str) -> Option<TradeKind> {
+    match fold(label).as_str() {
+        "buy" | "b" | "purchase" | "c" => Some(TradeKind::Buy),
+        "sell" | "s" | "sale" | "v" => Some(TradeKind::Sell),
+        "dividend" | "div" => Some(TradeKind::Dividend),
+        l => Some(event_kind(l)).filter(|k| *k != TradeKind::Other),
+    }
 }
 
 fn cell(d: &Data) -> Cell {
@@ -128,7 +220,9 @@ fn number(c: &Cell) -> Option<Decimal> {
 fn date(c: &Cell) -> Option<NaiveDate> {
     match c {
         Cell::Date(d) => Some(*d),
-        Cell::Text(s) => NaiveDate::parse_from_str(s.trim(), "%d/%m/%Y").ok(),
+        Cell::Text(s) => NaiveDate::parse_from_str(s.trim(), "%d/%m/%Y")
+            .or_else(|_| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d"))
+            .ok(),
         _ => None,
     }
 }
@@ -177,12 +271,13 @@ pub fn parse_rows(rows: &[Vec<Cell>], account_id: Uuid) -> Result<B3Import, Impo
         .take(10)
         .find_map(|(i, r)| {
             let h: Vec<String> = r.iter().map(|c| fold(&text(c))).collect();
-            h.iter()
-                .any(|c| c.contains("instituicao"))
-                .then_some((i, h))
+            (h.iter().any(|c| c.contains("instituicao")) || is_own(&h)).then_some((i, h))
         })
         .ok_or_else(|| {
-            ImportError("this is not a B3 statement (no \"Instituição\" column)".into())
+            ImportError(
+                "this is not a B3 statement, nor a trades table with date, ticker, quantity and price columns"
+                    .into(),
+            )
         })?;
     let col = |name: &str| header.iter().position(|h| h == name);
     let has = |names: &[&str]| names.iter().all(|n| col(n).is_some());
@@ -193,7 +288,9 @@ pub fn parse_rows(rows: &[Vec<Cell>], account_id: Uuid) -> Result<B3Import, Impo
             .unwrap_or(Cell::Empty)
     };
 
-    let format = if has(&["tipo de movimentacao", "codigo de negociacao", "preco"]) {
+    let format = if is_own(&header) {
+        Format::Own
+    } else if has(&["tipo de movimentacao", "codigo de negociacao", "preco"]) {
         Format::Trades
     } else if has(&["quantidade (compra)", "quantidade (venda)"]) {
         Format::Summary
@@ -205,9 +302,72 @@ pub fn parse_rows(rows: &[Vec<Cell>], account_id: Uuid) -> Result<B3Import, Impo
         ));
     };
 
+    let own = |r: &[Cell], names: &[&str]| {
+        own_col(&header, names)
+            .and_then(|i| r.get(i))
+            .cloned()
+            .unwrap_or(Cell::Empty)
+    };
+    let mark = decimal_mark(rows[header_at + 1..].iter().flat_map(|r| {
+        [OWN_QUANTITY, OWN_PRICE, OWN_TOTAL]
+            .into_iter()
+            .filter_map(|n| match own_col(&header, n).and_then(|i| r.get(i)) {
+                Some(Cell::Text(s)) => Some(s.as_str()),
+                _ => None,
+            })
+    }));
+
     let mut parsed = Vec::new();
     for r in &rows[header_at + 1..] {
         match format {
+            Format::Own => {
+                let q = number_with(&own(r, OWN_QUANTITY), mark).unwrap_or_default();
+                let label = text(&own(r, OWN_TYPE));
+                // With no type column, a negative quantity is a sale.
+                let kind = if own_col(&header, OWN_TYPE).is_none() {
+                    Some(if q < Decimal::ZERO {
+                        TradeKind::Sell
+                    } else {
+                        TradeKind::Buy
+                    })
+                } else {
+                    own_kind(&label)
+                };
+                let q = q.abs();
+                let price = number_with(&own(r, OWN_PRICE), mark).map(|p| p.abs());
+                let total = number_with(&own(r, OWN_TOTAL), mark)
+                    .map(|v| v.abs())
+                    // Income with no quantity: the one number given is the amount.
+                    .or(price.map(|p| if q.is_zero() { p } else { (p * q).round_dp(2) }));
+                let currency = text(&own(r, OWN_CURRENCY)).to_uppercase();
+                let trade = matches!(kind, Some(TradeKind::Buy | TradeKind::Sell));
+                // The portfolio is kept in reais: a row in another currency, one with a
+                // type not known, and a trade of nothing are left out (counted as skipped).
+                let read = kind.is_some()
+                    && (currency.is_empty() || currency == "BRL" || currency == "R$")
+                    && (!trade || q > Decimal::ZERO)
+                    && total.is_some();
+                let kind = kind.unwrap_or(TradeKind::Other);
+                parsed.push(Row {
+                    date: date(&own(r, OWN_DATE)).filter(|_| read),
+                    kind,
+                    ticker: text(&own(r, OWN_TICKER)),
+                    broker: broker(&own(r, OWN_BROKER)),
+                    quantity: q,
+                    signed_qty: match kind {
+                        TradeKind::Buy => q,
+                        TradeKind::Sell => -q,
+                        k if k.changes_quantity() => q,
+                        _ => Decimal::ZERO,
+                    },
+                    price: if q > Decimal::ZERO {
+                        price.or(total.map(|v| v / q))
+                    } else {
+                        None
+                    },
+                    value: total,
+                });
+            }
             Format::Trades => {
                 let buy = fold(&text(&get(r, "tipo de movimentacao"))) == "compra";
                 let q = number(&get(r, "quantidade")).unwrap_or_default();
@@ -360,6 +520,63 @@ mod tests {
             row("10/03/2025", "Compra", "PETR4", 100.0, 35.5), // same trade twice that day
             row("11/03/2025", "Venda", "CURY3F", 7.0, 20.0),
         ]
+    }
+
+    #[test]
+    fn a_trades_table_of_ones_own_is_read_from_csv() {
+        let id = Uuid::nil();
+        // English headers, ISO dates, decimal point, a dividend and a row in dollars.
+        let csv = "date,type,ticker,quantity,price,currency\n\
+                   2024-03-10,buy,petr4,100,35.50,\n\
+                   2024-04-02,Sell,PETR4,40,38.125,BRL\n\
+                   2024-05-15,dividend,PETR4,,90.00,\n\
+                   2024-05-20,buy,AAPL,3,190.00,USD\n\
+                   2024-05-21,gift,PETR4,1,1.00,\n";
+        let out = parse(csv.as_bytes(), id).unwrap();
+        assert_eq!(
+            (out.format, out.trades.len(), out.skipped),
+            (Format::Own, 3, 2)
+        );
+        let (buy, sell, div) = (&out.trades[0], &out.trades[1], &out.trades[2]);
+        assert_eq!((buy.kind, buy.ticker.as_str()), (TradeKind::Buy, "PETR4"));
+        assert_eq!(buy.date, NaiveDate::from_ymd_opt(2024, 3, 10).unwrap());
+        assert_eq!(buy.value, Some("3550.00".parse().unwrap()));
+        assert_eq!(sell.signed_qty, "-40".parse().unwrap());
+        assert_eq!(sell.value, Some("1525.00".parse().unwrap()));
+        assert_eq!(
+            (div.kind, div.signed_qty),
+            (TradeKind::Dividend, Decimal::ZERO)
+        );
+        assert_eq!(div.value, Some("90.00".parse().unwrap()));
+        // The same file again gives the same ids.
+        let again = parse(csv.as_bytes(), id).unwrap();
+        assert_eq!(out.trades[0].id, again.trades[0].id);
+
+        // Portuguese headers, semicolons, decimal comma, no type: a negative quantity sells.
+        let csv = "Data;Ativo;Quantidade;Preço;Total;Corretora\n\
+                   10/03/2024;ITSA4;1.000;9,85;9.850,00;Clear\n\
+                   11/03/2024;ITSA4;-0,5;10,00;5,00;Clear\n";
+        let out = parse(csv.as_bytes(), id).unwrap();
+        assert_eq!(out.trades.len(), 2);
+        assert_eq!(out.trades[0].quantity, "1000".parse().unwrap());
+        assert_eq!(out.trades[0].value, Some("9850.00".parse().unwrap()));
+        assert_eq!(out.trades[0].broker, "CLEAR");
+        assert_eq!(
+            (out.trades[1].kind, out.trades[1].quantity),
+            (TradeKind::Sell, "0.5".parse().unwrap())
+        );
+
+        assert!(parse(b"name,age\nAna,30\n", id).is_err());
+    }
+
+    #[test]
+    fn the_decimal_mark_is_told_by_the_numbers() {
+        assert_eq!(decimal_mark(["1,234.56"].into_iter()), '.');
+        assert_eq!(decimal_mark(["1.234,56"].into_iter()), ',');
+        assert_eq!(decimal_mark(["100", "35.5"].into_iter()), '.');
+        assert_eq!(decimal_mark(["1.000", "0.125"].into_iter()), '.');
+        assert_eq!(decimal_mark(["1.000", "9,85"].into_iter()), ',');
+        assert_eq!(decimal_mark(["1.500", "100"].into_iter()), ',');
     }
 
     #[test]

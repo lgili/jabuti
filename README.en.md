@@ -182,7 +182,24 @@ is paired.
 
 Import the spreadsheets from the B3 investor area (*Extratos → Movimentação* or
 *Negociação*, downloaded in Excel). Jabuti rebuilds each position at weighted average
-cost (the Brazilian rule), values it at the exchange's latest close and shows:
+cost (the Brazilian rule), values it at the exchange's latest close and shows what is
+listed below.
+
+Keep your trades in a spreadsheet of your own? The same button reads a CSV (or Excel file)
+with the columns `date, type, ticker, quantity, price` (`total` and `broker` are optional):
+
+```csv
+date,type,ticker,quantity,price
+2024-03-10,buy,PETR4,100,35.50
+2024-04-02,sell,PETR4,40,38.00
+2024-06-01,dividend,PETR4,,90.00
+```
+
+Column names also work in Portuguese, dates also as `10/03/2024`, and numbers with a
+decimal point or comma. The portfolio is kept in reais: an asset B3 does not trade stays
+at its cost, and rows in another currency are left out.
+
+What the app shows:
 
 - **Returns**: what the portfolio earned on its own, month by month (modified Dietz,
   chained), next to the CDI and the Ibovespa (via BOVA11, whose fee keeps it slightly
