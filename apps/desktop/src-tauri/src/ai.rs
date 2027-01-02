@@ -14,7 +14,7 @@ use jabuti_mcp::Access;
 use jabuti_storage::Store;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::{Db, KEYCHAIN_SERVICE, err};
 
@@ -139,9 +139,12 @@ pub fn set_ai_chat(
 /// Sends the conversation (Messages API shape) and returns it with the assistant's turn
 /// appended, tool calls and results included. The app keeps the conversation in memory.
 #[tauri::command]
-pub async fn ai_ask(app: AppHandle, messages: Vec<Value>) -> Result<Vec<Value>, String> {
+pub async fn ai_ask<R: Runtime>(
+    app: AppHandle<R>,
+    messages: Vec<Value>,
+) -> Result<Vec<Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let db_path = app.path().app_data_dir().map_err(err)?.join("jabuti.db");
+        let db_path = crate::data_dir(&app)?.join("jabuti.db");
         let (provider, model, access) = stored(&app.state::<Db>())?;
         if access == Access::Off {
             return Err("Turn on AI access first, in Settings → Your data.".into());

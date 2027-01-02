@@ -22,19 +22,55 @@ use jabuti_core::{
 use jabuti_storage::{Store, TransactionRow};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use uuid::Uuid;
 
 mod ai;
 mod b3;
 mod screener;
-#[cfg(any(target_os = "android", all(test, unix)))]
-mod secrets;
+#[cfg(unix)]
+pub mod secrets;
 mod sync;
 
 struct Db(Mutex<Store>);
 /// Where the daily database copies go.
 struct BackupDir(PathBuf);
+/// The folder the database and the screener's download live in.
+struct DataDir(PathBuf);
+/// Where exported files go instead of Downloads: the server has no Downloads folder.
+pub struct ExportDir(pub PathBuf);
+
+fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    app.try_state::<DataDir>()
+        .map(|d| d.0.clone())
+        .ok_or_else(|| "no data folder".to_owned())
+}
+
+fn export_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    match app.try_state::<ExportDir>() {
+        Some(dir) => Ok(dir.0.clone()),
+        None => app.path().download_dir().map_err(err),
+    }
+}
+
+/// Opens the database in `dir` (with the day's backup) and hands it to the commands.
+pub fn open_data<R: Runtime>(
+    app: &impl Manager<R>,
+    dir: PathBuf,
+) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(&dir)?;
+    let store = Store::open(dir.join("jabuti.db"))?;
+    let backups = dir.join("backups");
+    // A failed backup must not keep the app from opening; the next start tries again.
+    if let Err(e) = daily_backup(&store, &backups, Local::now().date_naive()) {
+        eprintln!("daily backup failed: {e}");
+    }
+    app.manage(Db(Mutex::new(store)));
+    app.manage(BackupDir(backups));
+    app.manage(DataDir(dir));
+    app.manage(sync::Pairing::default());
+    Ok(())
+}
 
 const BACKUPS_KEPT: usize = 30;
 
@@ -1644,7 +1680,10 @@ fn sync_due(c: &BankConnection, has_credentials: bool, stale_only: bool, now: i6
 /// not synced in the last few hours. Runs off the UI thread; the DB lock is held only while
 /// writing.
 #[tauri::command]
-async fn sync_all(app: AppHandle, stale_only: bool) -> Result<Vec<SyncOutcome>, String> {
+async fn sync_all<R: Runtime>(
+    app: AppHandle<R>,
+    stale_only: bool,
+) -> Result<Vec<SyncOutcome>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let db = app.state::<Db>();
         let connections = db.0.lock().map_err(err)?.list_connections().map_err(err)?;
@@ -1774,7 +1813,7 @@ fn repeats(store: &Store, connections: &[BankConnection]) -> Vec<Repeat> {
 /// and deletes the link at Pluggy. Returns whether Pluggy confirmed; if not (offline, or no
 /// keys on this device), the person can remove it in Meu Pluggy.
 #[tauri::command]
-async fn remove_connection(app: AppHandle, id: Uuid) -> Result<bool, String> {
+async fn remove_connection<R: Runtime>(app: AppHandle<R>, id: Uuid) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let db = app.state::<Db>();
         let (connection, accounts, shared_item) = {
@@ -2217,7 +2256,11 @@ struct FullExport {
 
 /// Writes everything to Downloads as CSV (transactions) or JSON (all data) and shows the file.
 #[tauri::command]
-fn export_data(app: AppHandle, db: State<'_, Db>, format: String) -> Result<String, String> {
+fn export_data<R: Runtime>(
+    app: AppHandle<R>,
+    db: State<'_, Db>,
+    format: String,
+) -> Result<String, String> {
     let store = db.0.lock().map_err(err)?;
     let today = Local::now().date_naive();
     let body = match format.as_str() {
@@ -2237,14 +2280,82 @@ fn export_data(app: AppHandle, db: State<'_, Db>, format: String) -> Result<Stri
         .map_err(err)?,
         _ => return Err("Unknown export format".into()),
     };
-    let path = app
-        .path()
-        .download_dir()
-        .map_err(err)?
-        .join(format!("jabuti-{today}.{format}"));
+    let dir = export_dir(&app)?;
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let path = dir.join(format!("jabuti-{today}.{format}"));
     std::fs::write(&path, body).map_err(err)?;
     let _ = tauri_plugin_opener::reveal_item_in_dir(&path);
     Ok(path.display().to_string())
+}
+
+/// Every command the UI calls, for the app's window and for the web server alike.
+pub fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        sync::sync_invite,
+        sync::sync_devices,
+        sync::unpair_device,
+        sync::pair_with_mac,
+        sync::sync_with_mac,
+        sync::sync_relay,
+        sync::set_sync_relay,
+        dashboard,
+        load_demo_data,
+        add_connection,
+        set_account_prefs,
+        set_card_closing_day,
+        preview_rule,
+        set_account_owner,
+        search_transactions,
+        unfiled,
+        category_detail,
+        confirm_category,
+        set_note,
+        backup_info,
+        ai_access,
+        set_ai_access,
+        open_backups,
+        export_data,
+        has_pluggy_credentials,
+        save_pluggy_credentials,
+        pluggy_connect_start,
+        pluggy_item_status,
+        sync_all,
+        set_category,
+        add_rule,
+        delete_rule,
+        undo_rule,
+        set_budget,
+        delete_budget,
+        set_tag_budget,
+        delete_tag_budget,
+        set_goal,
+        set_coin,
+        delete_coin,
+        b3::tax_sheet,
+        b3::export_tax_sheet,
+        delete_goal,
+        set_loan,
+        delete_loan,
+        preview_loan_extra,
+        add_loan_extra,
+        delete_loan_extra,
+        mark_loan_installment,
+        b3::set_darf_paid,
+        b3::delete_broker_note,
+        import_file,
+        b3::import_b3,
+        b3::refresh_quotes,
+        b3::investment_report,
+        b3::contribution_plan,
+        b3::set_targets,
+        ai::ai_chat,
+        ai::set_ai_chat,
+        ai::ai_ask,
+        remove_connection,
+        add_to_claude_desktop,
+        screener::screener,
+        screener::screener_alerts
+    ]
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -2262,20 +2373,11 @@ pub fn run() {
     builder
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&dir)?;
             #[cfg(target_os = "android")]
             keyring::set_default_credential_builder(Box::new(secrets::FileStore(
                 dir.join("secrets"),
             )));
-            let store = Store::open(dir.join("jabuti.db"))?;
-            let backups = dir.join("backups");
-            // A failed backup must not keep the app from opening; the next start tries again.
-            if let Err(e) = daily_backup(&store, &backups, Local::now().date_naive()) {
-                eprintln!("daily backup failed: {e}");
-            }
-            app.manage(Db(Mutex::new(store)));
-            app.manage(BackupDir(backups));
-            app.manage(sync::Pairing::default());
+            open_data(app, dir)?;
             #[cfg(desktop)]
             sync::start(app.handle());
             // Built here, not from config, to route window.open: bank/Google logins opened by the
@@ -2296,72 +2398,7 @@ pub fn run() {
                 .build()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            sync::sync_invite,
-            sync::sync_devices,
-            sync::unpair_device,
-            sync::pair_with_mac,
-            sync::sync_with_mac,
-            sync::sync_relay,
-            sync::set_sync_relay,
-            dashboard,
-            load_demo_data,
-            add_connection,
-            set_account_prefs,
-            set_card_closing_day,
-            preview_rule,
-            set_account_owner,
-            search_transactions,
-            unfiled,
-            category_detail,
-            confirm_category,
-            set_note,
-            backup_info,
-            ai_access,
-            set_ai_access,
-            open_backups,
-            export_data,
-            has_pluggy_credentials,
-            save_pluggy_credentials,
-            pluggy_connect_start,
-            pluggy_item_status,
-            sync_all,
-            set_category,
-            add_rule,
-            delete_rule,
-            undo_rule,
-            set_budget,
-            delete_budget,
-            set_tag_budget,
-            delete_tag_budget,
-            set_goal,
-            set_coin,
-            delete_coin,
-            b3::tax_sheet,
-            b3::export_tax_sheet,
-            delete_goal,
-            set_loan,
-            delete_loan,
-            preview_loan_extra,
-            add_loan_extra,
-            delete_loan_extra,
-            mark_loan_installment,
-            b3::set_darf_paid,
-            b3::delete_broker_note,
-            import_file,
-            b3::import_b3,
-            b3::refresh_quotes,
-            b3::investment_report,
-            b3::contribution_plan,
-            b3::set_targets,
-            ai::ai_chat,
-            ai::set_ai_chat,
-            ai::ai_ask,
-            remove_connection,
-            add_to_claude_desktop,
-            screener::screener,
-            screener::screener_alerts
-        ])
+        .invoke_handler(commands())
         .run(tauri::generate_context!())
         .expect("error while running Jabuti");
 }
