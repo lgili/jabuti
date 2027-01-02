@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Jabuti and installs it on the iPhone connected to this Mac, signed with your own
 # Apple ID. A free account works; iOS then runs the app for 7 days before it needs this again
-# (your data stays). See "Install on your iPhone" in the README.
+# (your data stays). See "Instalar no iPhone" in the README ("Install on your iPhone" in README.en.md).
 #
 #   scripts/install-iphone.sh
 #

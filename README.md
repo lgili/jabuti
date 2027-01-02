@@ -1,270 +1,293 @@
 # Jabuti Finanças 🐢
 
-**Local-first money & investments app with your own AI — Mac, Windows, Linux, Android and iPhone.**
-First-class Brazil: Open Finance bank sync, B3 investments and income tax (IR).
+**App de finanças pessoais e investimentos, gratuito e de código aberto, com os dados no seu computador — Mac, Windows, Linux, Android e iPhone.**
+Feito para o Brasil: bancos pelo Open Finance, investimentos da B3 e Imposto de Renda.
 
-> Like the jabuti (a Brazilian tortoise): slow and steady wins, it carries its home on its
-> back, and its shell keeps what's inside safe. Your data lives on your devices.
+> Como o jabuti: devagar e sempre, leva a casa nas costas e o casco guarda o que está
+> dentro. Seus dados ficam nos seus aparelhos.
 
-🇧🇷 **[Site em português](https://lgili.github.io/jabuti/)** · *App de finanças pessoais e investimentos, gratuito e open source, com a sua própria IA. Sincroniza bancos pelo
-Open Finance, importa a B3 e monta a base do Imposto de Renda — tudo no seu computador.*
+🇺🇸 **[Read in English](README.en.md)** · [Site](https://lgili.github.io/jabuti/)
 
-▶️ **[Try it in your browser](https://lgili.github.io/jabuti/demo/)**: the real app with made-up
-data, nothing to install.
+[![Última versão](https://img.shields.io/github/v/release/lgili/jabuti?label=vers%C3%A3o)](https://github.com/lgili/jabuti/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/lgili/jabuti/total?label=downloads)](https://github.com/lgili/jabuti/releases)
+[![Licença MIT](https://img.shields.io/github/license/lgili/jabuti?label=licen%C3%A7a)](LICENSE)
+[![Estrelas no GitHub](https://img.shields.io/github/stars/lgili/jabuti?style=social)](https://github.com/lgili/jabuti/stargazers)
 
-[![A tour of the app: home with the accounts and the card's open bill, the month, the calendar with the bank balance day by day, budget, transactions, goals, investments, returns and the stock screener](docs/screenshots/tour.gif)](https://lgili.github.io/jabuti/demo/)
+▶️ **[Experimente no navegador](https://lgili.github.io/jabuti/demo/)**: o app de verdade com
+dados inventados, sem instalar nada.
 
-<sub>All screenshots use the built-in demo data: fake people, fake balances.</sub>
+⭐ Se o Jabuti for útil para você, [deixe uma estrela](https://github.com/lgili/jabuti/stargazers): é assim que outras pessoas encontram o projeto.
 
-## What it does
+[![Um passeio pelo app: início com as contas e a fatura aberta do cartão, o mês, o calendário com o saldo dia a dia, orçamento, transações, metas, investimentos, rentabilidade e o screener de ações](docs/screenshots/tour.gif)](https://lgili.github.io/jabuti/demo/)
 
-- **Every account in one place.** Bank accounts and cards through Open Finance
-  ([Meu Pluggy](https://meu.pluggy.ai), free), or OFX/CSV statements. Balances, net worth
-  over time, several currencies.
-- **Where the money went.** Categories that learn from your corrections, a review queue,
-  budgets, a money-flow diagram, and subscriptions found in your history, with price
-  rises flagged.
-- **Month by month.** What came in, what went out and what was left in any of the last
-  12 months, each category against its usual, and a tap from a category to its transactions.
-- **Goals and what's coming.** Savings goals and an emergency fund (N months of your own
-  spending), each with the pace you're saving at and when you'll get there; a calendar of
-  the next 30 days of bills, repeating charges, loan installments, your salary and
-  expected dividends, with the bank balance day by day and a warning when it won't cover
-  what's due.
-- **Loans and projects.** Car or house financing (Price or SAC) with what's still owed taken
-  off your net worth, extra payments that show the interest they spare before you make
-  them, and `#tags` in notes to see what a trip or a renovation cost, with a limit per tag,
-  each month or in total, if you want one.
-- **Investments, with returns that mean something.** Import your B3 statements: positions
-  at weighted average cost, valued at the exchange's close, and a time-weighted return
-  next to the CDI and the Ibovespa, so contributions don't count as profit. Tesouro Direto
-  bonds at the Treasury's daily price; crypto typed in by hand.
-- **What to buy this month.** Set the mix you want (e.g. BOVA11 50%, HGLG11 30%) and type
-  how much you'll invest: it goes to what is furthest below target, in whole shares,
-  without selling anything.
-- **Stock screener (desktop).** Every liquid Brazilian stock scored on quality, value,
-  balance sheet, momentum, growth and low volatility against its own sector, from the CVM's
-  annual statements and B3 prices. Each score opens into the numbers behind it, with red
-  flags for distress, inflated earnings (Beneish) and heavy debt, a conviction check from
-  resampling, and Greenblatt's Magic Formula side by side. Real-estate funds (FIIs) get
-  their own tab, compared with funds of the same kind. Public data only; numbers to
-  study, not advice.
-- **Income tax (IR).** Assets on 31 December at cost, exempt and taxable income, and the
-  monthly tax on sales: day trades, the R$ 20,000 stock exemption, losses carried forward
-  and the DARF to pay, with its due date on the calendar and a reminder five days before.
-  Each asset's return fields (group, code, CNPJ, a description to paste) with copy buttons
-  and a CSV export.
-- **Alerts.** Optional notifications for a card bill due in 3 days, a budget at 80% or used
-  up, a subscription that got pricier, or a charge far above what its category usually
-  costs. Worked out on your device.
-- **Couples.** Each person has their own connections; see everything together or one
-  person at a time.
-- **Your own AI, read-only.** A built-in [MCP](https://modelcontextprotocol.io) server
-  lets Claude or another assistant answer questions about your money, at a level you
-  control. Or ask right in the app, with your own Claude API key or a local Ollama.
-- **Privacy mode** hides every amount with one click, for screen sharing.
+<sub>Todas as telas usam os dados de demonstração do app: pessoas e saldos inventados.</sub>
 
-![Where the money went: income on the left, categories on the right](docs/screenshots/money-flow.png)
+## O que ele faz
 
-## Install
+- **Todas as contas num lugar só.** Contas e cartões pelo Open Finance
+  ([Meu Pluggy](https://meu.pluggy.ai), gratuito) ou por extratos OFX/CSV. Saldos,
+  patrimônio ao longo do tempo, várias moedas.
+- **Para onde o dinheiro foi.** Categorias que aprendem com as suas correções, fila de
+  revisão, orçamentos, diagrama do fluxo do dinheiro e as assinaturas achadas no seu
+  histórico, com aviso quando uma fica mais cara.
+- **Mês a mês.** O que entrou, o que saiu e o que sobrou em qualquer um dos últimos 12
+  meses, cada categoria contra o seu normal, e um toque leva da categoria às transações.
+- **Metas e o que vem pela frente.** Metas de poupança e reserva de emergência (N meses do
+  seu próprio gasto), cada uma com o ritmo em que você está guardando e quando chega lá;
+  um calendário dos próximos 30 dias com contas, cobranças que se repetem, parcelas de
+  empréstimo, seu salário e dividendos previstos, com o saldo do banco dia a dia e um
+  aviso quando ele não vai cobrir o que vence.
+- **Empréstimos e projetos.** Financiamento de carro ou casa (Price ou SAC) com o saldo
+  devedor descontado do patrimônio, amortizações extras que mostram os juros que poupam
+  antes de você fazer, e `#tags` nas notas para ver quanto custou uma viagem ou uma
+  reforma, com limite por tag, por mês ou no total, se quiser.
+- **Investimentos, com rentabilidade que quer dizer alguma coisa.** Importe os extratos
+  da B3: posições a preço médio, avaliadas pelo fechamento da bolsa, e rentabilidade
+  ponderada pelo tempo ao lado do CDI e do Ibovespa, para aporte não contar como lucro.
+  Tesouro Direto pelo preço diário do Tesouro; cripto digitada à mão.
+- **O que comprar este mês.** Defina a carteira que você quer (ex.: BOVA11 50%, HGLG11
+  30%) e digite quanto vai investir: o valor vai para o que está mais abaixo do alvo, em
+  cotas inteiras, sem vender nada.
+- **Screener de ações (computador).** Todas as ações brasileiras com liquidez, pontuadas
+  em qualidade, valor, balanço, momento, crescimento e baixa volatilidade contra o próprio
+  setor, a partir das demonstrações anuais da CVM e dos preços da B3. Cada nota abre nos
+  números por trás dela, com alertas de dificuldade financeira, lucro inflado (Beneish) e
+  dívida alta, um teste de convicção por reamostragem e a Fórmula Mágica de Greenblatt
+  lado a lado. Os fundos imobiliários (FIIs) têm aba própria, comparados com fundos do
+  mesmo tipo. Só dados públicos; números para estudar, não recomendação.
+- **Imposto de Renda.** Bens em 31 de dezembro pelo custo, rendimentos isentos e
+  tributáveis, e o imposto mensal sobre vendas: day trade, a isenção de R$ 20 mil em
+  ações, prejuízos a compensar e o DARF a pagar, com o vencimento no calendário e um
+  lembrete cinco dias antes. Os campos da declaração de cada ativo (grupo, código, CNPJ,
+  discriminação para colar) com botões de copiar e exportação em CSV.
+- **Avisos.** Notificações opcionais de fatura do cartão vencendo em 3 dias, orçamento em
+  80% ou estourado, assinatura que ficou mais cara ou cobrança muito acima do normal da
+  categoria. Calculados no seu aparelho.
+- **Casais.** Cada pessoa tem as suas conexões; veja tudo junto ou uma pessoa por vez.
+- **Sua própria IA, só para leitura.** Um servidor [MCP](https://modelcontextprotocol.io)
+  embutido deixa o Claude ou outro assistente responder perguntas sobre o seu dinheiro,
+  no nível de detalhe que você escolher. Ou pergunte dentro do app, com a sua chave da
+  API do Claude ou um Ollama local.
+- **Modo privacidade** esconde todos os valores com um clique, para compartilhar a tela.
 
-Download the latest build from [Releases](https://github.com/lgili/jabuti/releases):
+![Para onde o dinheiro foi: receitas à esquerda, categorias à direita](docs/screenshots/money-flow.png)
 
-| System | File | First launch |
+## Instalar
+
+Baixe a última versão em [Releases](https://github.com/lgili/jabuti/releases):
+
+| Sistema | Arquivo | Na primeira vez |
 |---|---|---|
-| macOS (Apple Silicon and Intel) | `.dmg` | While unsigned: right-click Jabuti in Applications → **Open** |
-| Windows 10/11 | `-setup.exe` (or `.msi`) | While unsigned: SmartScreen → **More info** → **Run anyway** |
-| Linux | `.AppImage`, `.deb` or `.rpm` | Saves secrets through the Secret Service (GNOME Keyring, KWallet) |
-| Android 7+ | `_android.apk` | Open the file on the phone and allow installing from that app when Android asks |
-| iPhone (iOS 15+) | built on your Mac | Not on the App Store yet: [install it yourself](#install-on-your-iphone) with a free Apple ID |
+| macOS (Apple Silicon e Intel) | `.dmg` | Enquanto não é assinado: clique com o botão direito no Jabuti em Aplicativos → **Abrir** |
+| Windows 10/11 | `-setup.exe` (ou `.msi`) | Enquanto não é assinado: SmartScreen → **Mais informações** → **Executar assim mesmo** |
+| Linux | `.AppImage`, `.deb` ou `.rpm` | Guarda os segredos pelo Secret Service (GNOME Keyring, KWallet) |
+| Android 7+ | `_android.apk` | Abra o arquivo no telefone e permita a instalação quando o Android pedir |
+| iPhone (iOS 15+) | compilado no seu Mac | Ainda não está na App Store: [instale você mesmo](#instalar-no-iphone) com um Apple ID gratuito |
 
-On first launch choose **Load demo data** to look around, then connect a bank or import a
-statement. Real data replaces the demo.
+Na primeira vez, escolha **Carregar dados de demonstração** para conhecer o app; depois
+conecte um banco ou importe um extrato. Os dados reais substituem os de demonstração.
 
-## Your data stays yours
+## Seus dados continuam seus
 
-- Everything lives in one SQLite file on your computer
-  (`~/Library/Application Support/com.lgili.jabuti/jabuti.db` on macOS,
-  `%APPDATA%\com.lgili.jabuti` on Windows, `~/.local/share/com.lgili.jabuti` on Linux). No Jabuti
-  account, no Jabuti server, no analytics.
-- Bank credentials are stored in the system's keychain (macOS Keychain, Windows Credential
-  Manager, Linux Secret Service), never in the database.
-- The app only goes online for:
+- Tudo fica num único arquivo SQLite no seu computador
+  (`~/Library/Application Support/com.lgili.jabuti/jabuti.db` no macOS,
+  `%APPDATA%\com.lgili.jabuti` no Windows, `~/.local/share/com.lgili.jabuti` no Linux). Sem
+  conta do Jabuti, sem servidor do Jabuti, sem coleta de uso.
+- As credenciais dos bancos ficam no chaveiro do sistema (Keychain no macOS, Gerenciador
+  de Credenciais no Windows, Secret Service no Linux), nunca no banco de dados.
+- O app só acessa a internet para:
 
-| What | Where | When |
+| O quê | Onde | Quando |
 |---|---|---|
-| Bank sync | Pluggy, with your own Meu Pluggy credentials | only if you connect a bank |
-| Stock prices | B3's public daily price file (COTAHIST) | when you have B3 investments |
-| CDI | Banco Central's public API | when you have B3 investments |
-| Assistant | Anthropic, with your own API key (Ollama stays on your computer) | only when you ask it something |
-| Updates | GitHub Releases | at launch, to check for a new version |
+| Sincronizar bancos | Pluggy, com as suas credenciais do Meu Pluggy | só se você conectar um banco |
+| Preços de ações | arquivo público diário da B3 (COTAHIST) | quando você tem investimentos na B3 |
+| CDI | API pública do Banco Central | quando você tem investimentos na B3 |
+| Assistente | Anthropic, com a sua chave de API (o Ollama fica no seu computador) | só quando você pergunta algo |
+| Atualizações | GitHub Releases | ao abrir, para ver se há versão nova |
 
-The price file lists every instrument traded that day, so downloading it tells nobody what
-you own.
+O arquivo de preços traz todos os papéis negociados no dia, então baixá-lo não conta a
+ninguém o que você tem.
 
-## Phone (iPhone and Android)
+## Celular (iPhone e Android)
 
-<img src="docs/screenshots/phone.gif" width="260" align="right" alt="The phone app: home, the card's open bill, the month, transactions, investments and accounts">
+<img src="docs/screenshots/phone.gif" width="260" align="right" alt="O app no celular: início, a fatura aberta do cartão, o mês, transações, investimentos e contas">
 
-The phone app syncs straight with your computer over Wi-Fi: no account, no server in
-between. On the computer, Settings → Pair phone shows a QR code; scan it in the phone app
-(Settings → Your Mac) once. From then on the phone syncs whenever it opens at home.
-Away from home too, if you run a small relay on a server of your own: it passes along the
-encrypted sync without being able to read it ([docs/relay.md](docs/relay.md)).
+O app do celular sincroniza direto com o seu computador pelo Wi-Fi: sem conta e sem
+servidor no meio. No computador, Configurações → Parear telefone mostra um QR code; leia
+uma vez no app do celular (Configurações → Seu Mac). A partir daí o telefone sincroniza
+sempre que abrir em casa. Fora de casa também, se você rodar um pequeno relay num servidor
+seu: ele repassa a sincronização cifrada sem conseguir ler nada
+([docs/relay.md](docs/relay.md)).
 
-- The code holds a fresh 32-byte key, kept in the system keychain on both devices (on
-  Android, in the app's private storage). Connections
-  use the Noise protocol (`NNpsk0`, ChaCha20-Poly1305): without the key nothing gets
-  through, and every session has its own keys.
-- Every change is logged per row; each side sends what the other hasn't seen yet. When the
-  same row changed on both, the later edit wins. Deletions sync too.
-- Banks connect on either device, and the phone syncs them on its own when it opens (at
-  most every 6 hours), so a phone alone is enough. The Pluggy keys travel inside the
-  encrypted sync to a paired device that lacks them (never over one it has), so whichever
-  device you set up first, the other needn't type them. A bank is synced by the devices
-  that have the keys, and the result reaches the other through this sync. Statements and
-  B3 imports are set up on the computer.
-- Both devices need the same Jabuti version; an older one is asked to update.
+- O código traz uma chave nova de 32 bytes, guardada no chaveiro do sistema nos dois
+  aparelhos (no Android, no armazenamento privado do app). As conexões usam o protocolo
+  Noise (`NNpsk0`, ChaCha20-Poly1305): sem a chave nada passa, e cada sessão tem as suas
+  próprias chaves.
+- Cada mudança é registrada por linha; cada lado manda o que o outro ainda não viu. Quando
+  a mesma linha mudou nos dois, vale a edição mais recente. Exclusões também sincronizam.
+- Os bancos podem ser conectados em qualquer aparelho, e o telefone sincroniza sozinho ao
+  abrir (no máximo a cada 6 horas), então só o telefone já basta. As chaves da Pluggy
+  viajam dentro da sincronização cifrada para um aparelho pareado que não as tem (nunca
+  por cima das que ele tem), então não importa qual você configurou primeiro: o outro não
+  precisa digitá-las. Um banco é sincronizado pelos aparelhos que têm as chaves, e o
+  resultado chega ao outro por esta sincronização. Extratos e importações da B3 são
+  feitos no computador.
+- Os dois aparelhos precisam da mesma versão do Jabuti; o mais antigo é avisado para
+  atualizar.
 
-### Install on your iPhone
+### Instalar no iPhone
 
-The iPhone app isn't on the App Store yet, so it's built on your Mac and signed with your
-own Apple ID. A free account works.
+O app de iPhone ainda não está na App Store, então ele é compilado no seu Mac e assinado
+com o seu próprio Apple ID. Uma conta gratuita funciona.
 
-You need, once:
+Você precisa, uma vez só:
 
-1. A Mac with [Xcode](https://apps.apple.com/app/xcode/id497799835) (open it once to finish
-   installing), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and
+1. Um Mac com [Xcode](https://apps.apple.com/app/xcode/id497799835) (abra uma vez para
+   terminar a instalação), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) e
    [pnpm](https://pnpm.io/installation).
-2. Xcode → Settings → Accounts → **+** → your Apple ID. Select it → **Manage Certificates**
-   → **+** → **Apple Development**.
-3. The iPhone connected by cable, unlocked, with **Trust** tapped. On iOS 16 or later, turn
-   on Settings → Privacy & Security → **Developer Mode** (the iPhone restarts).
+2. Xcode → Settings → Accounts → **+** → seu Apple ID. Selecione-o → **Manage
+   Certificates** → **+** → **Apple Development**.
+3. O iPhone ligado por cabo, desbloqueado, com **Confiar** tocado. No iOS 16 ou mais novo,
+   ligue Ajustes → Privacidade e Segurança → **Modo de Desenvolvedor** (o iPhone reinicia).
 
-Then, in a clone of this repository:
+Depois, num clone deste repositório:
 
 ```bash
 scripts/install-iphone.sh
 ```
 
-It builds Jabuti, installs it on the iPhone and opens it. If iOS says "Untrusted
-Developer", go to Settings → General → VPN & Device Management and trust your Apple ID.
+Ele compila o Jabuti, instala no iPhone e abre. Se o iOS disser "Desenvolvedor Não
+Confiável", vá em Ajustes → Geral → VPN e Gerenciamento de Dispositivo e confie no seu
+Apple ID.
 
-With a free Apple ID the app stops opening after 7 days: connect the iPhone and run the
-script again. Your data stays. A paid developer account lasts a year. The app is installed
-under its own identifier, `jabuti.<your team>`, because an Apple ID can't sign another
-team's; set `JABUTI_BUNDLE_ID` to choose one, and `JABUTI_DEVICE` when more than one iPhone
-is paired.
+Com um Apple ID gratuito o app para de abrir depois de 7 dias: ligue o iPhone e rode o
+script de novo. Seus dados ficam. Uma conta paga de desenvolvedor dura um ano. O app é
+instalado com um identificador próprio, `jabuti.<seu time>`, porque um Apple ID não
+assina o de outro time; use `JABUTI_BUNDLE_ID` para escolher um, e `JABUTI_DEVICE` quando
+houver mais de um iPhone pareado.
 
-## B3 investments and income tax
+## Investimentos da B3 e Imposto de Renda
 
-![Investments: allocation by class and positions](docs/screenshots/investments.png)
+![Investimentos: alocação por classe e posições](docs/screenshots/investments.png)
 
-Import the spreadsheets from the B3 investor area (*Extratos → Movimentação* or
-*Negociação*, downloaded in Excel). Jabuti rebuilds each position at weighted average
-cost (the Brazilian rule), values it at the exchange's latest close and shows:
+Importe as planilhas da área do investidor da B3 (*Extratos → Movimentação* ou
+*Negociação*, baixadas em Excel). O Jabuti reconstrói cada posição a preço médio (a regra
+brasileira), avalia pelo último fechamento da bolsa e mostra:
 
-- **Returns**: what the portfolio earned on its own, month by month (modified Dietz,
-  chained), next to the CDI and the Ibovespa (via BOVA11, whose fee keeps it slightly
-  below the index).
-- **Income**: dividends, JCP and fund income per month.
-- **What the tax return asks for**: assets on 31 December at cost, exempt and withheld
-  income.
-- **Monthly tax on sales**: stocks 15% (exempt when the month's ordinary stock sales stay
-  under R$ 20,000), ETFs, BDRs and options 15%, day trades and real estate funds 20%. Each
-  kind of loss is carried forward against its own gains; a DARF under R$ 10 waits for the
-  next one; the due date is the last business day of the following month.
-- **Options**: bought or written, closed, day-traded or left to expire worthless (the
-  writer keeps the premium, the holder loses it).
-- **Tax withheld by the broker** (0.005% of a day's sales, 1% of day-trade gains) is
-  estimated from the sales and taken off the DARF.
-- **Brokerage notes** (PDF, in the SINACOR layout most brokers use; checked against real
-  notes in the usual layout, Clear's and Inter's), imported with the
-  same button as the statements: the day's fees go into the cost of what was bought and
-  come off what a sale brought, and the tax the note says was withheld replaces the
-  estimate. A note whose numbers don't add up to its net amount is refused, not guessed.
-  The year's notes are listed there, and each can be removed.
+- **Rentabilidade**: o que a carteira rendeu por conta própria, mês a mês (Dietz
+  modificado, encadeado), ao lado do CDI e do Ibovespa (pelo BOVA11, cuja taxa o deixa um
+  pouco abaixo do índice).
+- **Proventos**: dividendos, JCP e rendimentos de fundos por mês.
+- **O que a declaração pede**: bens em 31 de dezembro pelo custo, rendimentos isentos e
+  com imposto retido.
+- **Imposto mensal sobre vendas**: ações 15% (isentas quando as vendas comuns de ações no
+  mês ficam abaixo de R$ 20 mil), ETFs, BDRs e opções 15%, day trade e fundos
+  imobiliários 20%. Cada tipo de prejuízo é levado adiante contra os ganhos do mesmo
+  tipo; um DARF abaixo de R$ 10 espera o próximo; o vencimento é o último dia útil do mês
+  seguinte.
+- **Opções**: compradas ou lançadas, encerradas, em day trade ou que viraram pó (o
+  lançador fica com o prêmio, o titular perde).
+- **Imposto retido pela corretora** (0,005% das vendas do dia, 1% do ganho em day trade):
+  estimado a partir das vendas e descontado do DARF.
+- **Notas de corretagem** (PDF, no modelo SINACOR que a maioria das corretoras usa;
+  conferido com notas reais no modelo usual, da Clear e do Inter), importadas com o mesmo
+  botão dos extratos: as taxas do dia entram no custo do que foi comprado e saem do que a
+  venda rendeu, e o imposto que a nota diz ter sido retido substitui a estimativa. Uma
+  nota cujos números não fecham com o líquido é recusada, não adivinhada. As notas do ano
+  ficam listadas ali, e cada uma pode ser removida.
 
-It is a base to check: without the notes the withholding is an estimate and fees are left
-out, an exercised option is flagged for you to adjust, and futures, forwards and gold are
-left out. Notes are new: compare the first ones you import with the PDF.
+É uma base para conferir: sem as notas o imposto retido é estimativa e as taxas ficam de
+fora, uma opção exercida é sinalizada para você ajustar, e futuros, termo e ouro não
+entram. As notas são novidade: compare as primeiras que importar com o PDF.
 
-![Returns next to the CDI and the Ibovespa](docs/screenshots/returns.png)
+![Rentabilidade ao lado do CDI e do Ibovespa](docs/screenshots/returns.png)
 
-![Income tax: assets on 31 December at cost](docs/screenshots/tax.png)
+![Imposto de Renda: bens em 31 de dezembro pelo custo](docs/screenshots/tax.png)
 
-## Ask your AI about your money (MCP)
+## Pergunte à sua IA sobre o seu dinheiro (MCP)
 
-Jabuti ships a read-only [MCP](https://modelcontextprotocol.io) server inside the app itself.
-Turn it on under **Your data → AI assistants**, choosing what assistants may read:
+O Jabuti traz um servidor [MCP](https://modelcontextprotocol.io) só de leitura dentro do
+próprio app. Ligue em **Seus dados → Assistentes de IA**, escolhendo o que os assistentes
+podem ler:
 
-| Level | What an assistant sees |
+| Nível | O que o assistente vê |
 |---|---|
-| Off (default) | nothing |
-| Summaries | balances, spending per category, money flow, investments with returns vs CDI and Ibovespa, tax on sales; no transaction text |
-| Everything | also transactions and subscriptions; CPF/CNPJ numbers are always masked |
+| Desligado (padrão) | nada |
+| Resumos | saldos, gasto por categoria, fluxo do dinheiro, investimentos com rentabilidade contra CDI e Ibovespa, imposto sobre vendas; nenhum texto de transação |
+| Tudo | também transações e assinaturas; CPF e CNPJ aparecem sempre mascarados |
 
-Then click **Add to Claude Desktop**: Jabuti adds itself to Claude's MCP servers, keeping the
-rest of Claude's settings (the old file stays next to it as a backup), and you restart Claude.
-For Claude Code, Cursor or others, the app shows the command and this snippet with the right
-path and a copy button:
+Depois clique em **Adicionar ao Claude Desktop**: o Jabuti se adiciona aos servidores MCP
+do Claude, mantendo o resto das configurações dele (o arquivo antigo fica ao lado como
+cópia de segurança), e você reinicia o Claude. Para Claude Code, Cursor ou outros, o app
+mostra o comando e este trecho com o caminho certo e um botão de copiar:
 
 ```json
 { "mcpServers": { "jabuti": { "command": "/Applications/Jabuti.app/Contents/MacOS/jabuti-desktop", "args": ["--mcp"] } } }
 ```
 
-It opens the database read-only and checks the level on every call, so switching it off works at once.
+Ele abre o banco de dados só para leitura e confere o nível a cada chamada, então desligar
+vale na hora.
 
-### Or ask inside the app
+### Ou pergunte dentro do app
 
-The **Assistant** page chats with the same read-only tools and the same level. Pick where
-it runs: **Claude** with your own API key (kept in the system keychain; your question and
-what it reads go to Anthropic), or **Ollama** on your computer, where nothing leaves it
-(`ollama pull qwen3`, or any model with tool calling).
+A página **Assistente** conversa com as mesmas ferramentas de leitura e o mesmo nível.
+Escolha onde ele roda: **Claude**, com a sua chave de API (guardada no chaveiro do
+sistema; a pergunta e o que ele lê vão para a Anthropic), ou **Ollama** no seu computador,
+de onde nada sai (`ollama pull qwen3`, ou qualquer modelo com chamada de ferramentas).
 
-## Roadmap
+## O que vem pela frente
 
-- iPhone app on the App Store and TestFlight
-- Self-hosted web version
+- App de iPhone na App Store e no TestFlight
+- Versão web para hospedar no seu próprio servidor
 
-## Development
+## Desenvolvimento
 
-Needs Rust (stable), Node 24 and pnpm 10. On macOS, Xcode command line tools; on Linux, the
-[Tauri system packages](https://v2.tauri.app/start/prerequisites/#linux) plus `libdbus-1-dev`.
+Precisa de Rust (stable), Node 24 e pnpm 10. No macOS, as ferramentas de linha de comando
+do Xcode; no Linux, os
+[pacotes de sistema do Tauri](https://v2.tauri.app/start/prerequisites/#linux) mais
+`libdbus-1-dev`.
 
 ```sh
 pnpm install
-pnpm dev      # opens the desktop app with hot reload
-pnpm check    # typecheck, translations, fmt, clippy, tests (same as CI)
+pnpm dev      # abre o app de computador com recarga automática
+pnpm check    # tipos, traduções, fmt, clippy, testes (o mesmo do CI)
 ```
 
 ```text
-crates/core      domain types and rules (pure, no I/O)
-crates/storage   SQLite storage and migrations
-crates/import    statements: OFX, CSV, B3 spreadsheets, B3 daily prices
-crates/pluggy    Open Finance client (Pluggy)
-crates/mcp       read-only MCP server (stdio)
-crates/sync      Mac ↔ iPhone sync over the local network (Noise)
-crates/relay     optional relay for syncing away from home (sees only ciphertext)
-apps/desktop     Tauri shell (macOS, Windows, Linux, iOS) + React UI
-docs/adr         architecture decisions
+crates/core      tipos e regras do domínio (puro, sem I/O)
+crates/storage   armazenamento SQLite e migrações
+crates/import    extratos: OFX, CSV, planilhas da B3, preços diários da B3
+crates/pluggy    cliente de Open Finance (Pluggy)
+crates/mcp       servidor MCP só de leitura (stdio)
+crates/sync      sincronização Mac ↔ iPhone pela rede local (Noise)
+crates/relay     relay opcional para sincronizar fora de casa (só vê texto cifrado)
+apps/desktop     casca Tauri (macOS, Windows, Linux, iOS) + interface em React
+docs/adr         decisões de arquitetura
 ```
 
-Money is never a float: amounts are `rust_decimal` in Rust and strings in the UI. The UI
-is written in English and translated to Portuguese (`apps/desktop/src/lib/pt.ts`);
-`pnpm check` fails on a missing translation.
+Dinheiro nunca é float: os valores são `rust_decimal` no Rust e strings na interface. A
+interface é escrita em inglês e traduzida para o português
+(`apps/desktop/src/lib/pt.ts`); o `pnpm check` falha se faltar uma tradução.
 
-Releases: bump the version in `apps/desktop/src-tauri/tauri.conf.json`, push a tag like
-`v0.1.0`, and the Release workflow runs the tests on macOS, Windows and Linux, builds the
-installers, installs and starts each one, and attaches them to a draft release. Run it by
-hand from the Actions tab to get the installers without a release.
+Versões: mude a versão em `apps/desktop/src-tauri/tauri.conf.json`, envie uma tag como
+`v0.1.0`, e o workflow Release roda os testes em macOS, Windows e Linux, gera os
+instaladores, instala e abre cada um, e os anexa a uma versão em rascunho. Rode-o à mão
+pela aba Actions para ter os instaladores sem lançar uma versão.
 
-The app updates itself: at launch it reads `latest.json` from the latest release and offers
-the new version, which it installs only if it is signed with the project's updater key
-(public half in `tauri.conf.json`; private half in the `TAURI_SIGNING_PRIVATE_KEY` secret).
-Lose that key and installed apps can no longer update, so keep a backup of it.
+O app se atualiza sozinho: ao abrir, lê o `latest.json` da última versão e oferece a
+nova, que só instala se estiver assinada com a chave de atualização do projeto (metade
+pública em `tauri.conf.json`; metade privada no segredo `TAURI_SIGNING_PRIVATE_KEY`).
+Perdendo essa chave, os apps instalados não conseguem mais atualizar, então guarde uma
+cópia.
 
-## License
+## Contribuir
 
-[MIT](LICENSE). Bank logos are trademarks of their banks, used only to identify accounts: see
-[where each comes from](apps/desktop/src/assets/banks/README.md).
+Relatos de erro, ideias e pull requests são bem-vindos: veja o
+[CONTRIBUTING.md](CONTRIBUTING.md). Dúvidas e sugestões soltas cabem nas
+[Discussions](https://github.com/lgili/jabuti/discussions).
+
+## Licença
+
+[MIT](LICENSE). Os logotipos dos bancos são marcas dos respectivos bancos, usados só para
+identificar as contas: veja
+[de onde vem cada um](apps/desktop/src/assets/banks/README.md).
