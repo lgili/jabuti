@@ -1,0 +1,43 @@
+name: Erro (bug)
+description: Algo não funciona como deveria
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        O repositório é público: **não anexe extratos, notas de corretagem nem prints com valores reais ou CPF**. Use os dados de demonstração do app para mostrar o problema.
+  - type: textarea
+    id: what
+    attributes:
+      label: O que aconteceu
+      description: O que você fez, o que esperava e o que apareceu. Se houver mensagem de erro, copie o texto.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versão do Jabuti
+      description: Em Configurações → Sobre.
+      placeholder: "0.12.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Sistema
+      options:
+        - macOS
+        - Windows
+        - Linux
+        - Android
+        - iPhone
+    validations:
+      required: true
+  - type: dropdown
+    id: demo
+    attributes:
+      label: Acontece com os dados de demonstração?
+      options:
+        - "Sim"
+        - "Não"
+        - "Não testei"

@@ -27,6 +27,10 @@
 - The demo card's bill dates line up on any day of the month, and the web demo lives on the
   day its data is from.
 
+**Project**
+- The README is in Portuguese first (English in `README.en.md`), and there is a
+  contributing guide. Settings → About links to the repository for a star.
+
 ## [0.12.0]
 
 **Home**
