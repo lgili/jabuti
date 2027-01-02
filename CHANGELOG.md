@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.13.0]
 
 **Notifications**
 - On the phone, what the coming days bring is left scheduled with the system: a card bill
