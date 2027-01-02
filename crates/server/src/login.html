@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Jabuti Finanças</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+  form { width: min(22rem, 90vw); display: grid; gap: .75rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 .5rem; }
+  input, button { font: inherit; padding: .65rem .8rem; border-radius: .5rem; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); }
+  input:focus-visible, button:focus-visible { outline: 2px solid #2f7d4f; outline-offset: 2px; }
+  button { background: #2f7d4f; color: #fff; border-color: #2f7d4f; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  p { margin: 0; min-height: 1.5em; color: #b3261e; }
+  @media (prefers-color-scheme: dark) { p { color: #f2b8b5; } }
+</style>
+</head>
+<body>
+<form id="form">
+  <h1>Jabuti Finanças</h1>
+  <label for="password">Senha / Password</label>
+  <input id="password" type="password" autocomplete="current-password" required autofocus>
+  <button id="go">Entrar / Sign in</button>
+  <p id="error" role="alert"></p>
+</form>
+<script>
+  const form = document.getElementById("form");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const go = document.getElementById("go");
+    const error = document.getElementById("error");
+    go.disabled = true;
+    error.textContent = "";
+    try {
+      const r = await fetch("/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: document.getElementById("password").value }),
+      });
+      if (r.ok) return location.replace("/");
+      error.textContent = r.status === 401 ? "Senha errada / Wrong password" : "Erro / Error " + r.status;
+    } catch {
+      error.textContent = "Sem conexão / No connection";
+    }
+    go.disabled = false;
+  });
+</script>
+</body>
+</html>
