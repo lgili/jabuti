@@ -46,7 +46,12 @@ export function B3Import({
       .then(async (o) => {
         setFiles(null);
         const rejected = o.rejected.length ? ` ${o.rejected.join(" ")}` : "";
-        setMessage({ text: summary(o) + rejected, error: !read(o) });
+        // A note that was refused: say which layouts are read.
+        const pdf = o.rejected.length > 0 && chosen.some((f) => f.name.toLowerCase().endsWith(".pdf"));
+        const layouts = pdf
+          ? ` ${t("Brokerage notes read today: the usual SINACOR layout, Clear's and Inter's.")}`
+          : "";
+        setMessage({ text: summary(o) + rejected + layouts, error: !read(o) });
         // First import: fetch prices now so positions show their market value.
         await api.refreshQuotes(false).catch((e) => setMessage({ text: String(e), error: true }));
         onImported(read(o));

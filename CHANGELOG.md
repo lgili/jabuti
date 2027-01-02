@@ -21,6 +21,7 @@
   blocks of labels, marks and amounts. Each block has to add up to its own total.
 - A PDF whose text can't be read says so, instead of "not a brokerage note". Órama's
   layout is still refused (never read wrong).
+- When a note is refused, the message names the layouts that are read.
 
 **Demo**
 - The demo card's bill dates line up on any day of the month, and the web demo lives on the

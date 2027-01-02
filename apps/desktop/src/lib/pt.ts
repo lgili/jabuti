@@ -99,6 +99,7 @@ export const PT: Record<string, string> = {
   "Connect bank": "Conectar banco",
   "Scheduled to arrive with the app closed: {n}, next on {date}": "Agendados para chegar com o app fechado: {n}, próximo em {date}",
   "Nothing scheduled to arrive with the app closed in the next 30 days": "Nada agendado para chegar com o app fechado nos próximos 30 dias",
+  "Brokerage notes read today: the usual SINACOR layout, Clear's and Inter's.": "Notas de corretagem lidas hoje: o modelo SINACOR usual, o da Clear e o do Inter.",
   "Card bill closes {date}": "Fatura do cartão fecha {date}",
   "{amount} so far": "{amount} até agora",
   "{amount} a day": "{amount} por dia",
