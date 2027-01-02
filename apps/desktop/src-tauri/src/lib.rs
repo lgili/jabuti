@@ -902,16 +902,11 @@ fn search_transactions(
         let categories = store.list_categories().map_err(err)?;
         let txs: Vec<Transaction> = all.iter().map(|r| r.transaction.clone()).collect();
         let today = Local::now().date_naive();
-        let dues: Vec<NaiveDate> = store
-            .bill_history()
-            .map_err(err)?
-            .iter()
-            .filter(|b| b.account_id == card)
-            .map(|b| b.due_date)
-            .collect();
+        let mut bills = store.bill_history().map_err(err)?;
+        bills.retain(|b| b.account_id == card);
         // The same days the card on Home adds up.
         let day = closing_day(&store, card)?;
-        let dates = jabuti_core::bill_dates(&txs, &categories, card, &dues, day, today);
+        let dates = jabuti_core::bill_dates(&txs, &categories, card, &bills, day, today);
         let (since, until) = (
             dates.and_then(|d| d.opens),
             dates.map_or(today, |d| d.last_day(today)),
@@ -1999,9 +1994,8 @@ fn card_outlooks(
             .filter(|(_, total)| *total > Decimal::ZERO)
             .map(|(month, total)| MonthTotal { month, total })
             .collect();
-        let dues: Vec<NaiveDate> = bills.iter().map(|b| b.due_date).collect();
         let closing_day = closing_day(store, a.id)?;
-        let dates = jabuti_core::bill_dates(&recent, categories, a.id, &dues, closing_day, today);
+        let dates = jabuti_core::bill_dates(&recent, categories, a.id, &bills, closing_day, today);
         let until = dates.map_or(today, |d| d.last_day(today));
         let since = dates.and_then(|d| d.opens);
         let open_cycle = jabuti_core::open_cycle(&recent, categories, a.id, since, until);

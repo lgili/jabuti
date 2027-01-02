@@ -206,9 +206,8 @@ pub fn open_cycle_rows<'a>(
     // A pending row older than the last closed purchase is a leftover, not this cycle.
     let closed = bought().filter(|t| !t.pending).map(|t| t.date).max();
     match since {
-        // shortcut: a bank that does mark them, right after closing a bill, also has none
-        // pending; a purchase it dated on the closing day and put on the closed bill would
-        // count here. Upgrade if a bank is seen doing that.
+        // Which bill the closing day's own purchases go to is in `since` and `until`
+        // already: see `BillDates::closing_day_in`.
         Some(since) if !bought().any(|t| t.pending) => {
             bought().filter(|t| t.date >= since).collect()
         }
@@ -226,6 +225,9 @@ pub struct BillDates {
     pub closes: Option<NaiveDate>,
     /// The first day of the open bill, when the user said which day the card closes on.
     pub opens: Option<NaiveDate>,
+    /// Whether this bank puts a purchase made on the closing day itself on the bill that
+    /// closes, not on the next (the usual): read from the last closed bill.
+    pub closing_day_in: bool,
     /// Whether the card's own purchases pin `closes` to within a day.
     pub exact: bool,
 }
@@ -234,7 +236,13 @@ impl BillDates {
     /// The last day whose purchases land on the open bill, for [`open_cycle`].
     pub fn last_day(&self, today: NaiveDate) -> NaiveDate {
         self.closes
-            .and_then(|c| c.pred_opt())
+            .and_then(|c| {
+                if self.closing_day_in {
+                    Some(c)
+                } else {
+                    c.pred_opt()
+                }
+            })
             .map_or(today, |d| d.max(today))
     }
 }
@@ -247,15 +255,18 @@ const USUAL_CLOSING_GAP: i64 = 7;
 /// past bills' due dates (`dues`) give the day of the month, and the line the bank draws
 /// between purchases on a closed bill and pending ones gives how long before it a bill closes.
 /// A card used every day pins that to the day; one used rarely only bounds it, so the user can
-/// say the day instead (`closing_day`, 1 to 31).
+/// say the day instead (`closing_day`, 1 to 31). With that day, the last closed bill's total
+/// tells which bill the closing day's own purchases go to: only one way of cutting the
+/// purchases by date adds up to it.
 pub fn bill_dates(
     txs: &[Transaction],
     categories: &[Category],
     card: Uuid,
-    dues: &[NaiveDate],
+    bills: &[CardBill],
     closing_day: Option<u32>,
     today: NaiveDate,
 ) -> Option<BillDates> {
+    let dues: Vec<NaiveDate> = bills.iter().map(|b| b.due_date).collect();
     let last = *dues.iter().max()?;
     // The usual day is the earliest: a due date on a weekend or holiday is pushed later (past
     // the end of the month, for a card due on its last days).
@@ -290,10 +301,32 @@ pub fn bill_dates(
             _ => due,
         };
         let closes = before(due);
+        let opens = closes.and_then(before);
+        // The bill the bank closed last, when it is the one right before the open bill.
+        let closed = bills
+            .iter()
+            .filter(|b| b.account_id == card && b.due_date == last)
+            .map(|b| b.total)
+            .next()
+            .filter(|_| last < due && (due - last).num_days() <= 40);
+        let bought = |from: NaiveDate, to: NaiveDate| {
+            -txs.iter()
+                .filter(|t| t.account_id == card && !is_payment(t, categories))
+                .filter(|t| t.date >= from && t.date <= to)
+                .map(|t| t.amount)
+                .sum::<Decimal>()
+        };
+        let closing_day_in = (|| {
+            let (closed, opens) = (closed?, opens?);
+            let (from, next) = (before(opens)?, Days::new(1));
+            Some(bought(from + next, opens) == closed && bought(from, opens - next) != closed)
+        })()
+        .unwrap_or(false);
         return Some(BillDates {
             due,
             closes,
-            opens: closes.and_then(before),
+            opens: opens.map(|o| if closing_day_in { o + Days::new(1) } else { o }),
+            closing_day_in,
             exact: true,
         });
     }
@@ -335,6 +368,7 @@ pub fn bill_dates(
         due,
         closes,
         opens: None,
+        closing_day_in: false,
         exact: closes.is_some() && most.is_some_and(|most| most - least <= 1),
     })
 }
@@ -401,6 +435,17 @@ mod tests {
             counterpart: None,
             installment: None,
         };
+        let billed = |dues: &[NaiveDate], total: &str| -> Vec<CardBill> {
+            dues.iter()
+                .map(|d| CardBill {
+                    account_id: card,
+                    due_date: *d,
+                    total: total.parse().unwrap(),
+                    minimum: None,
+                })
+                .collect()
+        };
+        let bills = |dues: &[NaiveDate]| billed(dues, "0");
         // Due on the 12th, pushed to Monday when it falls on a weekend.
         let dues = ["2026-09-14", "2026-10-13", "2026-11-12", "2026-12-14"].map(day);
         let today = day("2027-01-01");
@@ -412,7 +457,7 @@ mod tests {
             tx("2027-01-03", true), // an installment that lands before the bill closes
             tx("2027-01-07", true), // and one for the bill after
         ];
-        let dates = bill_dates(&txs, &[], card, &dues, None, today).unwrap();
+        let dates = bill_dates(&txs, &[], card, &bills(&dues), None, today).unwrap();
         assert_eq!(
             (dates.due, dates.closes, dates.exact),
             (day("2027-01-12"), Some(day("2027-01-05")), true)
@@ -425,17 +470,18 @@ mod tests {
         // A card used rarely: the usual week, within what its purchases allow, and not exact.
         let dues = ["2026-11-11", "2026-12-11"].map(day);
         let rare = vec![tx("2026-11-27", false), tx("2026-12-18", true)];
-        let dates = bill_dates(&rare, &[], card, &dues, None, today).unwrap();
+        let dates = bill_dates(&rare, &[], card, &bills(&dues), None, today).unwrap();
         assert_eq!(
             (dates.due, dates.closes, dates.exact),
             (day("2027-01-11"), Some(day("2027-01-04")), false)
         );
         // A purchase today says the bill has not closed: a closing day behind us is dropped.
         let late = vec![tx("2026-11-27", false), tx("2026-12-18", true)];
-        let dates = bill_dates(&late, &[], card, &dues, None, day("2027-01-06")).unwrap();
+        let dates = bill_dates(&late, &[], card, &bills(&dues), None, day("2027-01-06")).unwrap();
         assert_eq!((dates.due, dates.closes), (day("2027-01-11"), None));
         // The user's own day wins: the last one before the due date, or the next once it passed.
-        let set = |day, today| bill_dates(&rare, &[], card, &dues, Some(day), today).unwrap();
+        let set =
+            |day, today| bill_dates(&rare, &[], card, &bills(&dues), Some(day), today).unwrap();
         let dates = set(1, today);
         assert_eq!(
             (dates.due, dates.closes, dates.exact),
@@ -453,7 +499,7 @@ mod tests {
         );
         // No bills, no dates; nothing pending, no closing day.
         assert_eq!(bill_dates(&txs, &[], card, &[], None, today), None);
-        let dates = bill_dates(&txs[..2], &[], card, &dues, None, today).unwrap();
+        let dates = bill_dates(&txs[..2], &[], card, &bills(&dues), None, today).unwrap();
         assert_eq!(dates.closes, None);
 
         // A bank that marks nothing as pending: with the user's closing day, the open bill is
@@ -469,6 +515,20 @@ mod tests {
             open_cycle(&plain, &[], card, dates.opens, until),
             Some("20.00".parse().unwrap())
         );
+        // The last closed bill adds up only with the closing day's own purchase on it
+        // (11-04 to 12-04: two of 10.00): so this bank puts that day on the bill that closes.
+        let dates = bill_dates(&plain, &[], card, &billed(&dues, "20.00"), Some(4), today).unwrap();
+        assert_eq!(
+            (dates.opens, dates.last_day(today), dates.closing_day_in),
+            (Some(day("2026-12-05")), day("2027-01-04"), true)
+        );
+        assert_eq!(
+            open_cycle(&plain, &[], card, dates.opens, dates.last_day(today)),
+            Some("20.00".parse().unwrap())
+        );
+        // A total neither cut adds up to says nothing: the usual stays.
+        let dates = bill_dates(&plain, &[], card, &billed(&dues, "99.00"), Some(4), today).unwrap();
+        assert!(!dates.closing_day_in);
         // Where the bank does mark them, its own line between the bills is the one used.
         let marked = [
             tx("2026-12-03", false),

@@ -7,6 +7,11 @@
   about to fall due or to close, and a DARF, are told at 9 in the morning of their day with
   the app closed. The amounts are the ones known when the app was last opened.
 
+**Cards**
+- With your closing day said, the last closed bill tells whether a purchase made on the
+  closing day itself goes on the bill that closes or on the next one, and the open bill is
+  cut the same way.
+
 ## [0.12.0]
 
 **Home**
